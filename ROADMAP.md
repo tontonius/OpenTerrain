@@ -38,7 +38,16 @@ Details in [crates/terrain-wgpu](crates/terrain-wgpu/README.md).
   benchmarks of the two.
 - **Done when:** every GPU node passes its parity test on Apple Silicon.
 
-### M2: Viewport (3–4 weeks)
+### M2: Viewport (3–4 weeks). ✅ Target met
+
+**Result (2026-11-28):** the `viewport` crate renders a 4096² terrain at a
+steady 120 fps (2240×1800, shadows on, p99 9.7 ms) inside the GPUI app.
+- Geometry clipmaps, a GPU height mipmap and a compute shadow map.
+- One wgpu device is shared with `terrain-wgpu`, so GPU-evaluated heights
+  never leave the GPU.
+- The material, edges and anti-aliasing are still basic (see
+  [crates/viewport](crates/viewport/README.md)).
+
 - One wgpu device shared by compute and rendering.
 - A clipmap terrain mesh, a material built from the graph's splat and colour
   outputs, sun shadows, sky, and an orbit camera.
@@ -52,7 +61,31 @@ Details in [crates/terrain-wgpu](crates/terrain-wgpu/README.md).
 - **Done when:** alpine_range can be rebuilt from scratch in the UI, and
   dragging a slider takes under 50 ms at preview resolution.
 
-### M4: Erosion. What sets OpenTerrain apart; runs alongside everything else.
+### M4: Erosion. What sets OpenTerrain apart; runs alongside everything else. 🚧 In progress
+
+**Status (2026-11-28): first slice built, look not there yet.**
+
+Built:
+- **`simulate.fluvial`** (GPU kernel plus CPU reference):
+  - multiple-flow-direction routing;
+  - parallel lake filling;
+  - implicit stream-power erosion with a channel threshold;
+  - rock strata evaluated inside the loop, slumping angle by rock type, creep
+    and uplift;
+  - Flow, Wear, Deposition, Strata and Rock masks.
+- **Speed and parity:** 6× faster on the GPU than the CPU, matching to ~1e-6
+  on identical inputs.
+- **Viewport:** colours from the masks (banded rock, sediment, channels,
+  water) and a snowline setting.
+- **Samples and diagnostics:** `assets/samples/`, and the `fluvial_health`
+  example for checking the drainage network.
+
+Open problem: the lake solver raises lakes very slowly (Jacobi depression
+filling converges fast downwards but only ~1.6 mm per pass upwards). Under
+uplift and slumping, lakes trap most of the rain, so rivers can't keep up and
+the terrain comes out pitted or over-smoothed rather than in branching
+valleys.
+
 - Reference scenes with golden images, so changes in quality can be measured.
 - On the GPU:
   - multiple-flow-direction routing, which removes the staircase artifacts;

@@ -1,9 +1,11 @@
 //! Erosion nodes: Hydraulic Erosion, Thermal Erosion and Rock Hardness. The
 //! simulations are in `terrain_sim::erosion`.
+mod fluvial;
 mod hardness;
 mod hydraulic;
 mod thermal;
 
+pub use fluvial::Fluvial;
 pub use hardness::RockHardness;
 pub use hydraulic::Hydraulic;
 pub use thermal::Thermal;

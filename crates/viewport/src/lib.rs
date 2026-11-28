@@ -1,6 +1,807 @@
 //! Real-time terrain viewport on wgpu.
 //!
-//! Planned: heightfield rendering with clipmap LOD, a PBR-lite terrain
-//! material driven by the graph's masks, sun shadows and a sky. It renders
-//! into a texture owned by the shared wgpu device so any UI host (GPUI via
-//! IOSurface, or egui) can composite it.
+//! [`Viewport`] draws a heightfield with geometry-clipmap LOD (see
+//! [`clipmap`]), a slope- and height-based material (or a colour map from the
+//! graph), a soft sun shadow map, sky and aerial haze. It records into a
+//! caller's command encoder and renders to any texture view, so a UI host
+//! (GPUI, egui, a test harness) only provides the target.
+//!
+//! The device must support [`REQUIRED_FEATURES`]. Heights can come from the
+//! CPU ([`Viewport::set_heightfield`]) or straight from a GPU buffer on the
+//! same device ([`Viewport::set_heightfield_from_buffer`]), e.g. a result of
+//! `terrain-wgpu`, with no CPU round trip.
+
+pub mod clipmap;
+
+pub use glam;
+
+use glam::{Mat4, Vec3};
+
+use clipmap::{ClipmapMesh, Level, MAX_LEVELS};
+
+/// Features the device must be opened with: filtering of 32-bit float
+/// textures (height and shadow maps).
+pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::FLOAT32_FILTERABLE;
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Largest shadow map side; bigger heightfields get a downscaled one.
+const MAX_SHADOW_SIZE: u32 = 2048;
+
+/// An orbit camera, in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub target: Vec3,
+    /// Around the vertical axis, radians.
+    pub yaw: f32,
+    /// Above the horizon, radians.
+    pub pitch: f32,
+    pub distance: f32,
+    pub fov_y_deg: f32,
+}
+
+impl Camera {
+    pub fn eye(&self) -> Vec3 {
+        self.target
+            + self.distance
+                * Vec3::new(
+                    self.pitch.cos() * self.yaw.cos(),
+                    self.pitch.sin(),
+                    self.pitch.cos() * self.yaw.sin(),
+                )
+    }
+
+    /// Orbit by a drag of `dx`, `dy` (radians).
+    pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.yaw += dx;
+        self.pitch = (self.pitch + dy).clamp(-0.05, 1.55);
+    }
+
+    /// Zoom by a factor (< 1 moves closer).
+    pub fn zoom(&mut self, factor: f32) {
+        self.distance = (self.distance * factor).clamp(5.0, 1.0e6);
+    }
+
+    /// Move the target across the ground by `right`, `forward` metres.
+    pub fn pan(&mut self, right: f32, forward: f32) {
+        let fwd = Vec3::new(-self.yaw.cos(), 0.0, -self.yaw.sin());
+        let side = Vec3::new(-fwd.z, 0.0, fwd.x);
+        self.target += side * right + fwd * forward;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lighting {
+    pub sun_azimuth_deg: f32,
+    pub sun_elevation_deg: f32,
+    pub vertical_exaggeration: f32,
+    pub shadows: bool,
+    /// Snow above this share of the world's height range (0..1); 1 or more
+    /// for none.
+    pub snow_line: f32,
+}
+
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            sun_azimuth_deg: 300.0,
+            sun_elevation_deg: 25.0,
+            vertical_exaggeration: 1.0,
+            shadows: true,
+            snow_line: 0.78,
+        }
+    }
+}
+
+impl Lighting {
+    fn sun_dir(&self) -> Vec3 {
+        let (az, el) = (self.sun_azimuth_deg.to_radians(), self.sun_elevation_deg.to_radians());
+        Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin()).normalize()
+    }
+}
+
+/// Describes a heightfield: square, `res` × `res` samples covering
+/// `size_m` metres, heights in metres within `height_range_m` (used for the
+/// material and to bound shadow rays).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainInfo {
+    pub res: u32,
+    pub size_m: f32,
+    pub height_range_m: [f32; 2],
+}
+
+/// What the last frame did.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenderStats {
+    pub levels: usize,
+    pub triangles: u64,
+    /// Whether the shadow map was recomputed this frame.
+    pub shadow_pass: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct FrameUniforms {
+    view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    cam_pos: [f32; 4],
+    sun_dir: [f32; 4],
+    terrain: [f32; 4],
+    heights: [f32; 4],
+    material: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Dims {
+    src: [u32; 2],
+    dst: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShadowParams {
+    sun_dir: [f32; 4],
+    terrain: [f32; 4],
+    size: [f32; 4],
+}
+
+struct Terrain {
+    info: TerrainInfo,
+    heights: wgpu::Texture,
+    mips: u32,
+    shadow: wgpu::Texture,
+    shadow_size: u32,
+    bind_group: wgpu::BindGroup,
+    shadow_bind_group: wgpu::BindGroup,
+    shadow_params: Option<ShadowParams>,
+    has_albedo: bool,
+}
+
+pub struct Viewport {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    mesh: ClipmapMesh,
+    terrain_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
+    render_layout: wgpu::BindGroupLayout,
+    copy_pipeline: wgpu::ComputePipeline,
+    downsample_pipeline: wgpu::ComputePipeline,
+    shadow_pipeline: wgpu::ComputePipeline,
+    frame_buffer: wgpu::Buffer,
+    levels_buffer: wgpu::Buffer,
+    shadow_buffer: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    blank: wgpu::TextureView,
+    depth: Option<(wgpu::TextureView, (u32, u32))>,
+    terrain: Option<Terrain>,
+    albedo: Option<wgpu::TextureView>,
+    masks: Option<wgpu::TextureView>,
+    pack_pipeline: wgpu::ComputePipeline,
+}
+
+/// Erosion masks on the GPU, each `res` × `res` `f32`s in 0..1 (see
+/// [`Viewport::set_masks_from_buffers`]).
+#[derive(Clone, Copy, Default)]
+pub struct MaskBuffers<'a> {
+    /// Drained area (river channels and water).
+    pub flow: Option<&'a wgpu::Buffer>,
+    /// Sediment laid down (valley floors, fans).
+    pub deposition: Option<&'a wgpu::Buffer>,
+    /// Rock layer, for banded colours.
+    pub strata: Option<&'a wgpu::Buffer>,
+    /// Rock hardness at the surface (where rock shows).
+    pub rock: Option<&'a wgpu::Buffer>,
+}
+
+/// The same masks on the CPU.
+#[derive(Clone, Copy, Default)]
+pub struct Masks<'a> {
+    pub flow: Option<&'a [f32]>,
+    pub deposition: Option<&'a [f32]>,
+    pub strata: Option<&'a [f32]>,
+    pub rock: Option<&'a [f32]>,
+}
+
+impl Viewport {
+    /// A viewport rendering to targets of `format` on `device`, which must
+    /// support [`REQUIRED_FEATURES`].
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let render_module = device.create_shader_module(wgpu::include_wgsl!("terrain.wgsl"));
+        let compute_module = device.create_shader_module(wgpu::include_wgsl!("compute.wgsl"));
+
+        let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let render_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("viewport"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture_entry(2),
+                texture_entry(3),
+                texture_entry(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                texture_entry(6),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("viewport"),
+            bind_group_layouts: &[Some(&render_layout)],
+            immediate_size: 0,
+        });
+        // Reversed depth: near is 1, far is 0, cleared to 0.
+        let depth = |write: bool| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
+        let render = |label, vs, fs, write| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &render_module,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &render_module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth(write)),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let terrain_pipeline = render("terrain", "terrain_vs", "terrain_fs", true);
+        let sky_pipeline = render("sky", "sky_vs", "sky_fs", false);
+
+        let compute = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &compute_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let buffer = |label, size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let blank = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("blank"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            mesh: ClipmapMesh::new(device),
+            terrain_pipeline,
+            sky_pipeline,
+            render_layout,
+            copy_pipeline: compute("copy_cs"),
+            downsample_pipeline: compute("downsample_cs"),
+            shadow_pipeline: compute("shadow_cs"),
+            frame_buffer: buffer("frame", size_of::<FrameUniforms>() as u64, wgpu::BufferUsages::UNIFORM),
+            levels_buffer: buffer(
+                "levels",
+                (size_of::<Level>() * MAX_LEVELS) as u64,
+                wgpu::BufferUsages::STORAGE,
+            ),
+            shadow_buffer: buffer("shadow params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("linear"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            }),
+            blank,
+            depth: None,
+            terrain: None,
+            albedo: None,
+            masks: None,
+            pack_pipeline: compute("pack_cs"),
+        }
+    }
+
+    /// Colour the terrain from erosion masks on the CPU (`res` × `res` each);
+    /// all `None` goes back to the built-in material.
+    pub fn set_masks(&mut self, masks: Masks, res: u32) {
+        use wgpu::util::DeviceExt as _;
+        let upload = |data: Option<&[f32]>| {
+            data.map(|d| {
+                assert_eq!(d.len(), (res * res) as usize, "mask size");
+                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mask upload"),
+                    contents: bytemuck::cast_slice(d),
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+            })
+        };
+        let (f, d, s, r) = (upload(masks.flow), upload(masks.deposition), upload(masks.strata), upload(masks.rock));
+        self.set_masks_from_buffers(
+            MaskBuffers {
+                flow: f.as_ref(),
+                deposition: d.as_ref(),
+                strata: s.as_ref(),
+                rock: r.as_ref(),
+            },
+            res,
+        );
+    }
+
+    /// Colour the terrain from erosion masks already on this device, e.g.
+    /// `terrain-wgpu` results; all `None` goes back to the built-in material.
+    pub fn set_masks_from_buffers(&mut self, masks: MaskBuffers, res: u32) {
+        let sources = [masks.flow, masks.deposition, masks.strata, masks.rock];
+        if sources.iter().all(Option::is_none) {
+            self.masks = None;
+            self.rebuild_bind_group();
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("erosion masks"),
+            size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        use wgpu::util::DeviceExt as _;
+        let present = sources
+            .iter()
+            .enumerate()
+            .fold(0u32, |bits, (i, s)| bits | ((s.is_some() as u32) << i));
+        let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("pack params"),
+            contents: bytemuck::cast_slice(&[res, res, present, 0u32]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let dummy = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("no mask"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() }];
+        for (i, s) in sources.iter().enumerate() {
+            entries.push(wgpu::BindGroupEntry {
+                binding: i as u32 + 1,
+                resource: s.unwrap_or(&dummy).as_entire_binding(),
+            });
+        }
+        entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&view) });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pack masks"),
+            layout: &self.pack_pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pack_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(res.div_ceil(8), res.div_ceil(8), 1);
+        }
+        self.queue.submit([encoder.finish()]);
+        self.masks = Some(view);
+        self.rebuild_bind_group();
+    }
+
+    fn rebuild_bind_group(&mut self) {
+        if let Some(t) = &self.terrain {
+            let heights_view = t.heights.create_view(&Default::default());
+            let shadow_view = t.shadow.create_view(&Default::default());
+            let bind_group = self.render_bind_group(&heights_view, &shadow_view);
+            let t = self.terrain.as_mut().expect("checked above");
+            t.bind_group = bind_group;
+            t.has_albedo = self.albedo.is_some();
+        }
+    }
+
+    pub fn terrain(&self) -> Option<TerrainInfo> {
+        self.terrain.as_ref().map(|t| t.info)
+    }
+
+    /// A camera looking at the whole terrain from the south-east.
+    pub fn default_camera(&self) -> Camera {
+        let (size, mid) = self
+            .terrain
+            .as_ref()
+            .map_or((1000.0, 0.0), |t| {
+                (t.info.size_m, (t.info.height_range_m[0] + t.info.height_range_m[1]) * 0.3)
+            });
+        Camera {
+            target: Vec3::new(size * 0.5, mid, size * 0.5),
+            yaw: 0.8,
+            pitch: 0.5,
+            distance: size * 1.1,
+            fov_y_deg: 45.0,
+        }
+    }
+
+    /// Upload heights from the CPU: `res` × `res` samples, row-major.
+    pub fn set_heightfield(&mut self, heights: &[f32], info: TerrainInfo) {
+        assert_eq!(heights.len(), (info.res * info.res) as usize, "heightfield size");
+        use wgpu::util::DeviceExt as _;
+        let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("heights upload"),
+            contents: bytemuck::cast_slice(heights),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        self.set_heightfield_from_buffer(&buffer, info);
+    }
+
+    /// Take heights from a storage buffer of `res` × `res` `f32`s on this
+    /// device, e.g. a `terrain-wgpu` result. Nothing goes through the CPU.
+    pub fn set_heightfield_from_buffer(&mut self, buffer: &wgpu::Buffer, info: TerrainInfo) {
+        let res = info.res;
+        let mips = 32 - res.leading_zeros();
+        let heights = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("heights"),
+            size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+            mip_level_count: mips,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let mip_view = |m| {
+            heights.create_view(&wgpu::TextureViewDescriptor {
+                base_mip_level: m,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut size = res;
+        for m in 0..mips {
+            let dims = if m == 0 {
+                Dims { src: [res, res], dst: [res, res] }
+            } else {
+                let next = (size / 2).max(1);
+                let d = Dims { src: [size, size], dst: [next, next] };
+                size = next;
+                d
+            };
+            use wgpu::util::DeviceExt as _;
+            let dims_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dims"),
+                contents: bytemuck::bytes_of(&dims),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let (pipeline, source) = if m == 0 {
+                (&self.copy_pipeline, buffer.as_entire_binding())
+            } else {
+                (&self.downsample_pipeline, wgpu::BindingResource::TextureView(&mip_view(m - 1)))
+            };
+            let dst = mip_view(m);
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: dims_buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: source },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&dst) },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(dims.dst[0].div_ceil(8), dims.dst[1].div_ceil(8), 1);
+        }
+        self.queue.submit([encoder.finish()]);
+
+        let shadow_size = res.min(MAX_SHADOW_SIZE);
+        let shadow = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow"),
+            size: wgpu::Extent3d { width: shadow_size, height: shadow_size, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let heights_view = heights.create_view(&Default::default());
+        let shadow_view = shadow.create_view(&Default::default());
+        let shadow_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow"),
+            layout: &self.shadow_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.shadow_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&heights_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        let has_albedo = self.albedo.is_some();
+        let bind_group = self.render_bind_group(&heights_view, &shadow_view);
+        self.terrain = Some(Terrain {
+            info,
+            heights,
+            mips,
+            shadow,
+            shadow_size,
+            bind_group,
+            shadow_bind_group,
+            shadow_params: None,
+            has_albedo,
+        });
+    }
+
+    /// Colour the terrain from an RGBA map (values 0..1, display colours),
+    /// `res` × `res` samples; `None` goes back to the built-in material.
+    pub fn set_albedo(&mut self, rgba: Option<(&[f32], u32)>) {
+        self.albedo = rgba.map(|(data, res)| {
+            assert_eq!(data.len(), (res * res * 4) as usize, "albedo size");
+            let bytes: Vec<u8> = data.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect();
+            use wgpu::util::DeviceExt as _;
+            self.device
+                .create_texture_with_data(
+                    &self.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("albedo"),
+                        size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &bytes,
+                )
+                .create_view(&Default::default())
+        });
+        self.rebuild_bind_group();
+    }
+
+    fn render_bind_group(&self, heights: &wgpu::TextureView, shadow: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("viewport"),
+            layout: &self.render_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.frame_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.levels_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(heights) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow) },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(self.albedo.as_ref().unwrap_or(&self.blank)),
+                },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(self.masks.as_ref().unwrap_or(&self.blank)),
+                },
+            ],
+        })
+    }
+
+    fn depth_view(&mut self, size: (u32, u32)) -> wgpu::TextureView {
+        if let Some((view, s)) = &self.depth
+            && *s == size
+        {
+            return view.clone();
+        }
+        let view = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        self.depth = Some((view.clone(), size));
+        view
+    }
+
+    /// Record one frame into `encoder`, drawing to `target` (`size` pixels).
+    pub fn render(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        camera: &Camera,
+        lighting: &Lighting,
+    ) -> RenderStats {
+        let size = (size.0.max(1), size.1.max(1));
+        let depth = self.depth_view(size);
+        let mut stats = RenderStats::default();
+
+        let eye = camera.eye();
+        let view = Mat4::look_at_rh(eye, camera.target, Vec3::Y);
+        let aspect = size.0 as f32 / size.1 as f32;
+        let near = (camera.distance * 0.001).clamp(0.1, 10.0);
+        let proj = Mat4::perspective_infinite_reverse_rh(camera.fov_y_deg.to_radians(), aspect, near);
+        let view_proj = proj * view;
+        let sun = lighting.sun_dir();
+
+        let Some(terrain) = &mut self.terrain else {
+            // Sky only.
+            self.queue.write_buffer(
+                &self.frame_buffer,
+                0,
+                bytemuck::bytes_of(&FrameUniforms {
+                    view_proj: view_proj.to_cols_array_2d(),
+                    inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+                    cam_pos: eye.extend(1.0).to_array(),
+                    sun_dir: sun.extend(0.0).to_array(),
+                    terrain: [1.0, 1.0, 1.0, 1.0],
+                    heights: [0.0, 1.0, 0.0, 1.0],
+                    material: [0.0; 4],
+                }),
+            );
+            clear(encoder, target, &depth);
+            return stats;
+        };
+        let info = terrain.info;
+        let texel_m = info.size_m / (info.res - 1) as f32;
+        let ex = lighting.vertical_exaggeration;
+
+        // Shadow map: only when the sun, heights or exaggeration change.
+        let shadow_params = ShadowParams {
+            sun_dir: sun.extend(0.0).to_array(),
+            terrain: [info.res as f32, texel_m, ex, terrain.mips as f32],
+            size: [
+                terrain.shadow_size as f32,
+                terrain.shadow_size as f32,
+                (info.height_range_m[1].max(info.height_range_m[0] + 1.0)) * ex * 1.5 + 1.0,
+                0.0,
+            ],
+        };
+        if lighting.shadows && terrain.shadow_params != Some(shadow_params) {
+            self.queue.write_buffer(&self.shadow_buffer, 0, bytemuck::bytes_of(&shadow_params));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("shadow"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &terrain.shadow_bind_group, &[]);
+            pass.dispatch_workgroups(terrain.shadow_size.div_ceil(8), terrain.shadow_size.div_ceil(8), 1);
+            terrain.shadow_params = Some(shadow_params);
+            stats.shadow_pass = true;
+        }
+
+        // Clipmap levels around the point of the terrain under the camera.
+        let focus = [
+            (eye.x / texel_m).clamp(0.0, (info.res - 1) as f32),
+            (eye.z / texel_m).clamp(0.0, (info.res - 1) as f32),
+        ];
+        let count = clipmap::level_count(info.res);
+        let (levels, variants) = clipmap::place(focus, count);
+        self.queue.write_buffer(&self.levels_buffer, 0, bytemuck::cast_slice(&levels));
+        self.queue.write_buffer(
+            &self.frame_buffer,
+            0,
+            bytemuck::bytes_of(&FrameUniforms {
+                view_proj: view_proj.to_cols_array_2d(),
+                inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+                cam_pos: eye.extend(1.0).to_array(),
+                sun_dir: sun.extend(if lighting.shadows { 1.0 } else { 0.0 }).to_array(),
+                terrain: [info.res as f32, texel_m, ex, terrain.mips as f32],
+                heights: [
+                    info.height_range_m[0],
+                    info.height_range_m[1],
+                    if terrain.has_albedo { 1.0 } else { 0.0 },
+                    info.size_m,
+                ],
+                material: [if self.masks.is_some() { 1.0 } else { 0.0 }, lighting.snow_line, 0.0, 0.0],
+            }),
+        );
+
+        let mut pass = begin(encoder, target, &depth);
+        pass.set_bind_group(0, &terrain.bind_group, &[]);
+        pass.set_pipeline(&self.terrain_pipeline);
+        for (l, &variant) in variants.iter().enumerate() {
+            let (buffer, count) = if l == 0 {
+                (&self.mesh.full, self.mesh.full_count)
+            } else {
+                (&self.mesh.rings[variant], self.mesh.ring_counts[variant])
+            };
+            pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..count, 0, l as u32..l as u32 + 1);
+            stats.triangles += count as u64 / 3;
+        }
+        pass.set_pipeline(&self.sky_pipeline);
+        pass.draw(0..3, 0..1);
+        stats.levels = count;
+        stats
+    }
+}
+
+fn begin<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("viewport"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
+}
+
+fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView) {
+    drop(begin(encoder, target, depth));
+}

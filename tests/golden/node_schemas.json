@@ -3212,6 +3212,171 @@
     },
     "type_version": 1
   },
+  "simulate.fluvial": {
+    "inputs": {
+      "hardness": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      },
+      "uplift": {
+        "optional": true,
+        "type": "mask"
+      },
+      "warp": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "rock": {
+        "optional": false,
+        "type": "mask"
+      },
+      "strata": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "channel_area_m2": {
+        "default": 20000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000000.0,
+        "min": 0.0
+      },
+      "creep_m2_yr": {
+        "default": 0.01,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "duration_kyr": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "erosion": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      },
+      "flow_concentration": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 8.0,
+        "min": 0.5
+      },
+      "hard_fraction": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "layer_thickness_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 1.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "strata": {
+        "default": 0.7,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "talus_hard_deg": {
+        "default": 72.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 89.0,
+        "min": 5.0
+      },
+      "talus_soft_deg": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 80.0,
+        "min": 5.0
+      },
+      "tilt_azimuth_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "tilt_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 60.0,
+        "min": 0.0
+      },
+      "time_steps": {
+        "default": 600,
+        "drivable": false,
+        "kind": "int",
+        "max": 20000,
+        "min": 10
+      },
+      "uplift_mm_yr": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "simulate.grazing": {
     "inputs": {
       "allowed": {

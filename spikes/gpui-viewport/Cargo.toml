@@ -12,12 +12,12 @@ publish = false
 [dependencies]
 terrain-core = { path = "../../crates/terrain-core" }
 terrain-nodes = { path = "../../crates/terrain-nodes" }
+terrain-wgpu = { path = "../../crates/terrain-wgpu" }
+viewport = { path = "../../crates/viewport" }
 gpui-kit = "0.11"
 wgpu = "30"
 pollster = "0.4"
 anyhow = "1"
-bytemuck = { version = "1", features = ["derive"] }
-glam = { version = "0.30", features = ["bytemuck"] }
 raw-window-handle = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry"] }

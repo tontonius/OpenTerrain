@@ -1,3 +1,17 @@
+# GPUI app spike
+
+> **Update (M2):** the spike now hosts the `viewport` crate (clipmap LOD,
+> shadow map, sky) on one wgpu device shared with `terrain-wgpu`. It has
+> controls for resolution (1024–4096²), CPU or GPU evaluation, panning and
+> shadows. It holds 120 fps at 4096²; see
+> [crates/viewport](../../crates/viewport/README.md).
+> `OT_RES=4096 OT_GPU=1 OT_BENCH_SECS=8` benchmarks it, and `OT_BENCH_SUN=1`
+> also moves the sun every frame.
+>
+> ![The app at M2](screenshot-m2.jpg)
+>
+> The M0 write-up follows.
+
 # M0 spike: wgpu terrain inside a GPUI window
 
 **Result: passed.** A wgpu-rendered heightfield runs inside a GPUI window on

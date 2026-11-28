@@ -111,6 +111,7 @@ pub fn registry() -> NodeRegistry {
     // Simulate
     r.register(erosion::Hydraulic::default());
     r.register(erosion::Thermal::default());
+    r.register(erosion::Fluvial::default());
     r.register(water::Lakes::default());
     r.register(water::Rivers::default());
     r.register(water::Sea::default());

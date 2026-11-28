@@ -15,7 +15,7 @@ current node library) is forked from LibreTerrain; see [UPSTREAM.md](UPSTREAM.md
 | `terrain-core` | Node graph, evaluator, cache, tiling, project files, export, `GpuDevice` trait (forked) |
 | `terrain-nodes` | Node library (forked) |
 | `terrain-wgpu` | wgpu `GpuDevice`: runs the engine's GPU nodes on Metal |
-| `viewport` | Real-time wgpu terrain renderer (to do) |
+| `viewport` | Real-time wgpu terrain renderer: clipmap LOD, shadows, sky |
 | `openterrain-cli` | Headless `openterrain` binary |
 
 ## Try it
@@ -23,12 +23,15 @@ current node library) is forked from LibreTerrain; see [UPSTREAM.md](UPSTREAM.md
 ```bash
 cargo run --release -p openterrain-cli -- info tests/format/v1/river_coast.lterrain
 cargo run --release -p openterrain-cli -- render tests/format/v1/river_coast.lterrain output/river.png --res 2048 --node n_0006 --port height
+cargo run --release -p openterrain-cli -- shot tests/format/v1/river_coast.lterrain output/shot.png --res 4096 --node n_0006 --port height
 ```
+
+The interactive app (GPUI, macOS) lives in [spikes/gpui-viewport](spikes/gpui-viewport/README.md).
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). M0 (wgpu viewport inside GPUI at 120 fps) has
-passed; see [spikes/gpui-viewport](spikes/gpui-viewport/README.md).
+See [ROADMAP.md](ROADMAP.md). Done so far: M0 (wgpu inside GPUI), M1 (GPU
+nodes on wgpu) and M2 (4096² viewport at 120 fps).
 
 ## License
 

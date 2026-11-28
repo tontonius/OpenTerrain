@@ -40,10 +40,16 @@ pub const THERMAL: Kernel = Kernel {
     parts: &[COMMON_GLSL, include_str!("../../../shaders/thermal.comp")],
 };
 
+/// Fluvial erosion over rock strata (OpenTerrain).
+pub const FLUVIAL: Kernel = Kernel {
+    name: "fluvial",
+    parts: &[COMMON_GLSL, include_str!("../../../shaders/fluvial.comp")],
+};
+
 /// Every kernel the app uses, core ones included (to compile them all at
 /// start-up and in self-tests).
 pub fn all() -> Vec<Kernel> {
     let mut all = gpu::KERNELS.to_vec();
-    all.extend([NOISE, ADJUST, DATA, THERMAL]);
+    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL]);
     all
 }

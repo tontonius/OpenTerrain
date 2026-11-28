@@ -1,0 +1,187 @@
+{
+  "format_version": 2,
+  "app_version": "0.1.0",
+  "world": {
+    "size_m": [
+      8192.0,
+      8192.0
+    ],
+    "height_range_m": [
+      0.0,
+      1600.0
+    ],
+    "seed": 4021
+  },
+  "next_node_id": 7,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "primitive.gradient",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "angle_deg": 90.0,
+        "height_m": 350.0
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "base_m": 250.0,
+        "feature_size_m": 1800.0,
+        "height_m": 90.0
+      }
+    },
+    {
+      "id": "n_0003",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        200.0,
+        0.0
+      ],
+      "params": {}
+    },
+    {
+      "id": "n_0004",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        200.0,
+        0.0
+      ],
+      "params": {
+        "feature_size_m": 1800.0,
+        "height_m": 50.0
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "simulate.fluvial",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {
+        "duration_kyr": 1000.0,
+        "erosion": 6.0,
+        "hard_fraction": 0.45,
+        "layer_thickness_m": 40.0,
+        "strata": 0.9,
+        "talus_hard_deg": 80.0,
+        "tilt_deg": 0.6,
+        "time_steps": 1000,
+        "uplift_mm_yr": 0.8
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "simulate.hydraulic",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {
+        "duration_kyr": 1000.0
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "warp"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0005",
+      "port": "height",
+      "format": "png16"
+    },
+    {
+      "node": "n_0005",
+      "port": "flow",
+      "format": "png8"
+    },
+    {
+      "node": "n_0005",
+      "port": "deposition",
+      "format": "png8"
+    },
+    {
+      "node": "n_0005",
+      "port": "strata",
+      "format": "png8"
+    },
+    {
+      "node": "n_0005",
+      "port": "rock",
+      "format": "png8"
+    }
+  ],
+  "build": {
+    "resolution": 2048,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {
+    "viewed_node": "n_0005"
+  }
+}

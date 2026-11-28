@@ -1,0 +1,294 @@
+// Fluvial erosion over rock strata (crates/terrain-sim/src/erosion/fluvial.rs,
+// the CPU reference). One pass per dispatch, chosen by u[4]; every pass
+// reads bindings 0..6 and writes binding 7, so no buffer is bound twice
+// for writing.
+//
+// u[4] pass:
+//   0 flow weights:   0 water surface                            -> 7 weights
+//   1 drainage area:  0 water surface, 1 weights, 2 area         -> 7 area
+//   2 erosion step:   0 height, 1 area, 2 strength, 3 hardness,
+//                     4 warp, 5 uplift, 6 water surface          -> 7 height
+//   3 output mask:    0 height, 1 height before, 2 area,
+//                     3 hardness, 4 warp, 5 uplift, 6 water      -> 7 mask
+//                     (u[5] = 0 flow, 1 wear, 2 deposition, 3 strata, 4 rock)
+//   4 to full grid:   0 simulated value, 1 simulated start height,
+//                     2 full-resolution terrain                  -> 7 value
+//                     (u[5] = 0 add the change to the terrain, 1 resample;
+//                      u[11], u[12] simulation grid size)
+//   5 lake filling:   0 height, 1 water surface                  -> 7 water surface
+//   6 carry lakes:    0 new height, 1 water surface, 2 old height,
+//                     5 uplift                                    -> 7 water surface
+// u[6..9]: strength, hardness, warp, uplift connected. u[10]: strata seed.
+// f[0], f[1] cell size; f[2] diagonal; f[3] K·dt; f[4] flow exponent;
+// f[5], f[6] talus slope of soft and hard rock; f[7] creep; f[8] uplift·dt;
+// f[9] strata strength; f[10] layer thickness; f[11] hard fraction;
+// f[12], f[13] layer tilt (m/m); f[14] total uplift; f[15] √ channel area.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer B0 { float b0[]; };
+layout(set = 0, binding = 1, std430) readonly buffer B1 { float b1[]; };
+layout(set = 0, binding = 2, std430) readonly buffer B2 { float b2[]; };
+layout(set = 0, binding = 3, std430) readonly buffer B3 { float b3[]; };
+layout(set = 0, binding = 4, std430) readonly buffer B4 { float b4[]; };
+layout(set = 0, binding = 5, std430) readonly buffer B5 { float b5[]; };
+layout(set = 0, binding = 6, std430) readonly buffer B6 { float b6[]; };
+layout(set = 0, binding = 7, std430) writeonly buffer Out { float result[]; };
+
+const float THERMAL_RATE = 0.08;
+const float LAKE_SLOPE = 1.0e-4;
+const float LAKE_MIN_DEPTH = 0.01;
+const float LAKE_INFILL = 0.02;
+const float LAKE_WATER_M = 1.0;
+const float FLOW_LO_M2 = 5.0e3;
+const float FLOW_HI_M2 = 5.0e7;
+const float WEAR_HALF_M = 30.0;
+const float DEPOSITION_HALF_M = 10.0;
+
+// W, E, N, S, NW, NE, SW, SE (the CPU's OFFSETS).
+const ivec2 OFFSETS[8] = ivec2[8](
+    ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1),
+    ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1)
+);
+
+float dist(uint k) {
+    return k < 2u ? pc.f[0] : (k < 4u ? pc.f[1] : pc.f[2]);
+}
+
+bool valid(ivec2 p) {
+    return p.x >= 0 && p.y >= 0 && p.x < int(WIDTH) && p.y < int(HEIGHT);
+}
+
+bool is_edge(ivec2 p) {
+    return p.x == 0 || p.y == 0 || p.x == int(WIDTH) - 1 || p.y == int(HEIGHT) - 1;
+}
+
+uint idx(ivec2 p) {
+    return uint(p.y) * WIDTH + uint(p.x);
+}
+
+uint pcg(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float hash01(uint v) {
+    return float(pcg(v) >> 8u) * (1.0 / 16777216.0);
+}
+
+float smoothstep_t(float e0, float e1, float x) {
+    float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// (hardness, band) of the strata at height z (fluvial::strata_at).
+vec2 strata_at(float z, float warp, float x, float y) {
+    float phase = (z + warp + pc.f[12] * x + pc.f[13] * y) / pc.f[10];
+    float layer = floor(phase);
+    float f = phase - layer;
+    uint id = uint(int(layer));
+    float r = hash01(id ^ pc.u[10]);
+    float hf = min(pc.f[11] * (0.5 + r), 0.95);
+    float hard = 1.0 - smoothstep_t(hf - 0.04, hf + 0.04, f);
+    float band = hash01((id * 2u + 1u) ^ pc.u[10]);
+    return vec2(hard * pc.f[9], band);
+}
+
+// Rock hardness at cell p with its surface at z. Warp is binding 4, the
+// hardness input binding 3, in both the erosion and the mask passes.
+float hardness(ivec2 p, float z) {
+    uint i = idx(p);
+    float warp = pc.u[8] != 0u ? b4[i] : 0.0;
+    float s = strata_at(z, warp, float(p.x) * pc.f[0], float(p.y) * pc.f[1]).x;
+    float h = pc.u[7] != 0u ? clamp(b3[i], 0.0, 1.0) : 0.0;
+    return max(s, h);
+}
+
+void flow_weights(ivec2 p) {
+    uint i = idx(p);
+    float wi = b0[i];
+    float sum = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        ivec2 q = p + OFFSETS[k];
+        if (!valid(q)) {
+            continue;
+        }
+        float s = (wi - b0[idx(q)]) / dist(k);
+        if (s > 0.0) {
+            sum += pow(s, pc.f[4]);
+        }
+    }
+    result[i] = sum;
+}
+
+void drainage(ivec2 p) {
+    uint i = idx(p);
+    float wi = b0[i];
+    float a = pc.f[0] * pc.f[1];
+    for (uint k = 0u; k < 8u; k++) {
+        ivec2 q = p + OFFSETS[k];
+        if (!valid(q) || is_edge(q)) {
+            continue;
+        }
+        uint j = idx(q);
+        float wj = b1[j];
+        if (wj <= 0.0) {
+            continue;
+        }
+        float s = (b0[j] - wi) / dist(k);
+        if (s > 0.0) {
+            a += b2[j] * pow(s, pc.f[4]) / wj;
+        }
+    }
+    result[i] = a;
+}
+
+void erosion_step(ivec2 p) {
+    uint i = idx(p);
+    float hi = b0[i];
+    if (is_edge(p)) {
+        result[i] = hi;
+        return;
+    }
+    float hard_i = hardness(p, hi);
+    float tan_i = pc.f[5] + (pc.f[6] - pc.f[5]) * hard_i;
+    float steepest = 0.0;
+    float receiver_h = hi;
+    float receiver_d = 1.0;
+    float d = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        ivec2 q = p + OFFSETS[k];
+        float hj = b0[idx(q)];
+        float dk = dist(k);
+        float wj = b6[idx(q)];
+        float s = (hi - wj) / dk;
+        if (s > steepest) {
+            steepest = s;
+            receiver_h = wj;
+            receiver_d = dk;
+        }
+        float hard_j = hardness(q, hj);
+        float tan_j = pc.f[5] + (pc.f[6] - pc.f[5]) * hard_j;
+        float w = (k < 4u ? 2.0 / 3.0 : 1.0 / 3.0) * THERMAL_RATE;
+        float out_flux = max(hi - hj - tan_i * dk, 0.0);
+        float in_flux = max(hj - hi - tan_j * dk, 0.0);
+        d += w * (in_flux - out_flux);
+        if (k < 4u) {
+            d += pc.f[7] * (hj - hi);
+        }
+    }
+    float lake = b6[i] - hi;
+    if (lake > LAKE_MIN_DEPTH) {
+        d += LAKE_INFILL * lake;
+    } else if (steepest > 0.0) {
+        float soft = 1.0 - 0.9 * hard_i;
+        float f = pc.f[3] * soft * max(sqrt(b1[i]) - pc.f[15], 0.0) / receiver_d;
+        d -= (hi - receiver_h) * f / (1.0 + f);
+    }
+    d += pc.f[8] * (pc.u[9] != 0u ? b5[i] : 1.0);
+    float strength = pc.u[6] != 0u ? clamp(b2[i], 0.0, 1.0) : 1.0;
+    float next = hi + strength * d;
+    result[i] = lake > 0.0 ? min(next, b6[i]) : next;
+}
+
+void output_mask(ivec2 p) {
+    uint i = idx(p);
+    uint kind = pc.u[5];
+    float v;
+    if (kind == 0u) {
+        float t = (log(b2[i]) - log(FLOW_LO_M2)) / (log(FLOW_HI_M2) - log(FLOW_LO_M2));
+        v = b6[i] - b0[i] > LAKE_WATER_M ? 1.0 : clamp(t, 0.0, 1.0);
+    } else if (kind == 1u) {
+        float w = max(b1[i] - b0[i], 0.0);
+        v = w / (WEAR_HALF_M + w);
+    } else if (kind == 2u) {
+        float up = pc.u[9] != 0u ? b5[i] : 1.0;
+        float w = max(b0[i] - b1[i] - pc.f[14] * up, 0.0);
+        v = w / (DEPOSITION_HALF_M + w);
+    } else if (kind == 3u) {
+        float warp = pc.u[8] != 0u ? b4[i] : 0.0;
+        v = strata_at(b0[i], warp, float(p.x) * pc.f[0], float(p.y) * pc.f[1]).y;
+    } else {
+        v = hardness(p, b0[i]);
+    }
+    result[i] = v;
+}
+
+// Bilinear sample of a simulation-grid buffer at full-grid cell p.
+float sample_sim(uint which, ivec2 p) {
+    uint sw = pc.u[11];
+    uint sh = pc.u[12];
+    float fx = WIDTH > 1u ? float(p.x) * float(sw - 1u) / float(WIDTH - 1u) : 0.0;
+    float fy = HEIGHT > 1u ? float(p.y) * float(sh - 1u) / float(HEIGHT - 1u) : 0.0;
+    uint x0 = min(uint(floor(fx)), sw - 1u);
+    uint y0 = min(uint(floor(fy)), sh - 1u);
+    uint x1 = min(x0 + 1u, sw - 1u);
+    uint y1 = min(y0 + 1u, sh - 1u);
+    float tx = fx - float(x0);
+    float ty = fy - float(y0);
+    float v00, v10, v01, v11;
+    if (which == 0u) {
+        v00 = b0[y0 * sw + x0]; v10 = b0[y0 * sw + x1]; v01 = b0[y1 * sw + x0]; v11 = b0[y1 * sw + x1];
+    } else {
+        v00 = b0[y0 * sw + x0] - b1[y0 * sw + x0];
+        v10 = b0[y0 * sw + x1] - b1[y0 * sw + x1];
+        v01 = b0[y1 * sw + x0] - b1[y1 * sw + x0];
+        v11 = b0[y1 * sw + x1] - b1[y1 * sw + x1];
+    }
+    return mix(mix(v00, v10, tx), mix(v01, v11, tx), ty);
+}
+
+void to_full_grid(ivec2 p) {
+    uint i = idx(p);
+    if (pc.u[5] == 0u) {
+        result[i] = b2[i] + sample_sim(1u, p);
+    } else {
+        result[i] = clamp(sample_sim(0u, p), 0.0, 1.0);
+    }
+}
+
+void lake_fill(ivec2 p) {
+    uint i = idx(p);
+    if (is_edge(p)) {
+        result[i] = b0[i];
+        return;
+    }
+    float lowest = 3.0e38;
+    for (uint k = 0u; k < 8u; k++) {
+        lowest = min(lowest, b1[idx(p + OFFSETS[k])] + LAKE_SLOPE * dist(k));
+    }
+    result[i] = max(b0[i], lowest);
+}
+
+void carry_surface(ivec2 p) {
+    uint i = idx(p);
+    if (b1[i] > b2[i]) {
+        float lift = is_edge(p) ? 0.0 : pc.f[8] * (pc.u[9] != 0u ? b5[i] : 1.0);
+        result[i] = max(b1[i] + lift, b0[i]);
+    } else {
+        result[i] = b0[i];
+    }
+}
+
+void main() {
+    uvec2 g = gl_GlobalInvocationID.xy;
+    if (g.x >= WIDTH || g.y >= HEIGHT) {
+        return;
+    }
+    ivec2 p = ivec2(g);
+    uint pass_id = pc.u[4];
+    if (pass_id == 0u) {
+        flow_weights(p);
+    } else if (pass_id == 1u) {
+        drainage(p);
+    } else if (pass_id == 2u) {
+        erosion_step(p);
+    } else if (pass_id == 3u) {
+        output_mask(p);
+    } else if (pass_id == 4u) {
+        to_full_grid(p);
+    } else if (pass_id == 5u) {
+        lake_fill(p);
+    } else {
+        carry_surface(p);
+    }
+}

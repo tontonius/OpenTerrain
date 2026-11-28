@@ -1,8 +1,13 @@
-//! M0 spike: a wgpu terrain viewport inside a GPUI window on macOS.
+//! Spike app: the `viewport` crate inside a GPUI window on macOS.
 //!
 //! wgpu renders into a plain `NSView` that GPUI hosts with `NativeView`.
 //! GPUI composites its own content over that view, so the transparent layer
-//! on top takes mouse input for the orbit camera and draws the stats overlay.
+//! on top takes mouse input for the camera and draws the stats overlay. One
+//! wgpu device serves the window, the engine's GPU nodes and the viewport.
+//!
+//! Benchmark: `OT_BENCH_SECS=N` spins for N seconds, prints frame timings
+//! and quits. `OT_RES=4096` and `OT_GPU=1` pick the start-up resolution and
+//! evaluation device.
 
 mod renderer;
 
@@ -19,8 +24,10 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use terrain_core::gpu::GpuDevice as _;
+use viewport::{Camera, Lighting, TerrainInfo};
 
-use renderer::{Camera, Heightfield, Lighting, Renderer};
+use renderer::Renderer;
 
 /// Sample projects: (label, file, node, port).
 const SAMPLES: &[(&str, &str, &str, &str)] = &[
@@ -28,14 +35,23 @@ const SAMPLES: &[(&str, &str, &str, &str)] = &[
     ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain", "n_0016", "height"),
     ("Alpine range", "tests/format/v1/alpine_range.lterrain", "n_000d", "out"),
 ];
-const RESOLUTION: u32 = 1024;
+const RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
 
-fn load_sample(index: usize) -> anyhow::Result<(Heightfield, Duration)> {
+/// How a heightfield was produced, for the overlay.
+struct Loaded {
+    took: Duration,
+    on_gpu: bool,
+    /// The result stayed on the GPU and went to the viewport directly.
+    zero_copy: bool,
+}
+
+/// Evaluate a sample project and hand its heights to the viewport.
+fn load_sample(r: &mut Renderer, index: usize, res: u32, use_gpu: bool) -> anyhow::Result<Loaded> {
     let (_, file, node, port) = SAMPLES[index];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = terrain_nodes::registry();
     let (project, _) = terrain_core::Project::load(&root.join(file), &registry)?;
-    let spec = terrain_core::GridSpec::full_world(&project.world, RESOLUTION)?;
+    let spec = terrain_core::GridSpec::full_world(&project.world, res)?;
     let start = Instant::now();
     let outputs = terrain_core::evaluate_node(
         &project.graph,
@@ -43,36 +59,57 @@ fn load_sample(index: usize) -> anyhow::Result<(Heightfield, Duration)> {
         &project.world,
         spec,
         node,
-        &Default::default(),
-    )?;
-    let took = start.elapsed();
-    let grid = outputs
-        .get(port)
-        .ok_or_else(|| anyhow::anyhow!("{node} has no output {port}"))?
-        .grid();
-    Ok((
-        Heightfield {
-            res: RESOLUTION,
-            heights: grid.data.clone(),
-            size: project.world.size_m[0] as f32,
+        &terrain_core::EvalOptions {
+            gpu: use_gpu.then_some(&r.gpu),
+            ..Default::default()
         },
-        took,
-    ))
+    )?;
+    let value = outputs
+        .get(port)
+        .ok_or_else(|| anyhow::anyhow!("{node} has no output {port}"))?;
+    let info = TerrainInfo {
+        res,
+        size_m: project.world.size_m[0] as f32,
+        height_range_m: project.world.height_range_m,
+    };
+    let zero_copy = match value {
+        terrain_core::Value::Gpu(_, grid) => {
+            r.compute.flush()?;
+            let buffer = r
+                .compute
+                .raw_buffer(grid.buffer.id())
+                .ok_or_else(|| anyhow::anyhow!("GPU result buffer missing"))?;
+            r.viewport.set_heightfield_from_buffer(&buffer, info);
+            true
+        }
+        other => {
+            r.viewport.set_heightfield(&other.grid().data, info);
+            false
+        }
+    };
+    Ok(Loaded {
+        took: start.elapsed(),
+        on_gpu: use_gpu,
+        zero_copy,
+    })
 }
 
-struct Viewport {
+struct Editor {
     renderer: Rc<RefCell<Renderer>>,
     native: NativeView,
     _ns_view: Retained<NSView>,
     camera: Camera,
-    drag_from: Option<Point<Pixels>>,
+    drag: Option<(Point<Pixels>, MouseButton)>,
     spinning: bool,
     last_spin: Option<Instant>,
     sun_azimuth: Entity<SliderState>,
     sun_elevation: Entity<SliderState>,
     exaggeration: Entity<SliderState>,
     sample: usize,
-    eval_time: Duration,
+    res: u32,
+    use_gpu: bool,
+    shadows: bool,
+    loaded: Option<Loaded>,
     /// Smoothed frame interval, for the overlay.
     avg_interval: f32,
     error: Option<String>,
@@ -93,20 +130,21 @@ impl Bench {
         Some(Self { seconds, started: None, intervals_ms: Vec::new(), cpu_ms: Vec::new() })
     }
 
-    fn report(&self, size: (u32, u32)) {
+    fn report(&self, size: (u32, u32), res: u32, triangles: u64) {
         let mut sorted = self.intervals_ms.clone();
         sorted.sort_by(f32::total_cmp);
         let pct = |p: f32| sorted[((sorted.len() - 1) as f32 * p) as usize];
         let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
         let over = |ms: f32| sorted.iter().filter(|&&v| v > ms).count();
         println!(
-            "bench: {} frames at {}x{} px over {:.1} s\n  \
+            "bench: {} frames at {}x{} px, {res}² heightfield, {:.2} M triangles, over {:.1} s\n  \
              frame interval ms: mean {:.2}  p50 {:.2}  p95 {:.2}  p99 {:.2}  max {:.2}  ({:.0} fps)\n  \
              frames > 8.33 ms: {}   > 16.7 ms: {}\n  \
              wgpu encode+present ms: mean {:.2}  max {:.2}",
             sorted.len(),
             size.0,
             size.1,
+            triangles as f64 / 1e6,
             self.seconds,
             mean(&sorted),
             pct(0.5),
@@ -122,7 +160,7 @@ impl Bench {
     }
 }
 
-impl Viewport {
+impl Editor {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mtm = MainThreadMarker::new().expect("GPUI runs windows on the main thread");
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
@@ -132,8 +170,10 @@ impl Viewport {
 
         // SAFETY: `_ns_view` keeps the view alive as long as the renderer.
         let mut renderer = unsafe { Renderer::new(ptr) }.expect("wgpu renderer");
-        let (field, eval_time) = load_sample(0).expect("load sample project");
-        renderer.set_heightfield(&field);
+        let res = std::env::var("OT_RES").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
+        let use_gpu = std::env::var_os("OT_GPU").is_some();
+        let loaded = load_sample(&mut renderer, 0, res, use_gpu).expect("load sample project");
+        let camera = renderer.viewport.default_camera();
         // SAFETY: the view is live and in no other view hierarchy.
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
         native.set_background(rgb(0xb8cce4), cx);
@@ -150,14 +190,17 @@ impl Viewport {
             renderer: Rc::new(RefCell::new(renderer)),
             native,
             _ns_view: ns_view,
-            camera: Camera::default(),
-            drag_from: None,
+            camera,
+            drag: None,
             last_spin: None,
             sun_azimuth: slider(0.0, 360.0, 300.0, cx),
             sun_elevation: slider(2.0, 80.0, 25.0, cx),
             exaggeration: slider(0.5, 4.0, 1.5, cx),
             sample: 0,
-            eval_time,
+            res,
+            use_gpu,
+            shadows: true,
+            loaded: Some(loaded),
             avg_interval: 0.0,
             error: None,
         }
@@ -167,20 +210,28 @@ impl Viewport {
         Lighting {
             sun_azimuth_deg: self.sun_azimuth.read(cx).value().start(),
             sun_elevation_deg: self.sun_elevation.read(cx).value().start(),
-            exaggeration: self.exaggeration.read(cx).value().start(),
+            vertical_exaggeration: self.exaggeration.read(cx).value().start(),
+            shadows: self.shadows,
+            ..Lighting::default()
         }
     }
 
-    fn select_sample(&mut self, index: usize, cx: &mut Context<Self>) {
-        match load_sample(index) {
-            Ok((field, took)) => {
-                self.renderer.borrow_mut().set_heightfield(&field);
-                self.sample = index;
-                self.eval_time = took;
+    fn reload(&mut self, sample: usize, res: u32, use_gpu: bool, cx: &mut Context<Self>) {
+        let mut r = self.renderer.borrow_mut();
+        match load_sample(&mut r, sample, res, use_gpu) {
+            Ok(loaded) => {
+                if sample != self.sample {
+                    self.camera = r.viewport.default_camera();
+                }
+                self.sample = sample;
+                self.res = res;
+                self.use_gpu = use_gpu;
+                self.loaded = Some(loaded);
                 self.error = None;
             }
             Err(e) => self.error = Some(e.to_string()),
         }
+        drop(r);
         cx.notify();
     }
 }
@@ -201,12 +252,16 @@ fn labelled(label: &str, value: String, slider: &Entity<SliderState>) -> impl In
         .child(Slider::new(slider))
 }
 
-impl Render for Viewport {
+fn section(title: &str) -> Div {
+    div().text_sm().text_color(rgb(0x8a8f98)).child(title.to_string())
+}
+
+impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.spinning {
             let now = Instant::now();
             if let Some(last) = self.last_spin {
-                self.camera.yaw += (now - last).as_secs_f32() * 0.4;
+                self.camera.yaw += (now - last).as_secs_f32() * 0.3;
             }
             self.last_spin = Some(now);
             window.request_animation_frame();
@@ -214,7 +269,13 @@ impl Render for Viewport {
             self.last_spin = None;
         }
 
-        let lighting = self.lighting(cx);
+        let mut lighting = self.lighting(cx);
+        // OT_BENCH_SUN=1: sweep the sun every frame (recomputes the shadow map).
+        if let Some(started) = self.bench.as_ref().and_then(|b| b.started)
+            && std::env::var_os("OT_BENCH_SUN").is_some()
+        {
+            lighting.sun_azimuth_deg += started.elapsed().as_secs_f32() * 40.0;
+        }
         let camera = self.camera;
         let stats = self.renderer.borrow().stats;
         let interval_ms = stats.interval.as_secs_f32() * 1000.0;
@@ -234,21 +295,27 @@ impl Render for Viewport {
                 bench.cpu_ms.push(stats.cpu.as_secs_f32() * 1000.0);
             }
             if (now - started).as_secs_f32() > bench.seconds + 0.5 && !bench.intervals_ms.is_empty() {
-                bench.report(stats.size);
+                bench.report(stats.size, self.res, stats.render.triangles);
                 self.bench = None;
                 cx.quit();
             }
         }
         let fps = if self.spinning && self.avg_interval > 0.0 { 1000.0 / self.avg_interval } else { 0.0 };
+        let loaded = self.loaded.as_ref();
         let overlay_text = format!(
-            "{}  ·  {}×{} px\nencode+present {:.2} ms  ·  {}\n{} at {RESOLUTION}² evaluated in {} ms (CPU)",
+            "{}  ·  {}×{} px  ·  {} levels, {:.2} M tris\nencode+present {:.2} ms  ·  {}\n{} at {}² evaluated in {} ms on the {}{}",
             self.renderer.borrow().adapter_name,
             stats.size.0,
             stats.size.1,
+            stats.render.levels,
+            stats.render.triangles as f64 / 1e6,
             stats.cpu.as_secs_f32() * 1000.0,
             if self.spinning { format!("{fps:.0} fps ({:.2} ms/frame)", self.avg_interval) } else { "idle (renders on change)".into() },
             SAMPLES[self.sample].0,
-            self.eval_time.as_millis(),
+            self.res,
+            loaded.map_or(0, |l| l.took.as_millis()),
+            if loaded.is_some_and(|l| l.on_gpu) { "GPU" } else { "CPU" },
+            if loaded.is_some_and(|l| l.zero_copy) { ", heights stayed on the GPU" } else { "" },
         );
 
         let renderer = self.renderer.clone();
@@ -264,22 +331,37 @@ impl Render for Viewport {
                     .inset_0()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, e: &MouseDownEvent, _, _| this.drag_from = Some(e.position)),
+                        cx.listener(|this, e: &MouseDownEvent, _, _| {
+                            let button = if e.modifiers.shift { MouseButton::Right } else { MouseButton::Left };
+                            this.drag = Some((e.position, button));
+                        }),
                     )
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.drag_from = None))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, e: &MouseDownEvent, _, _| this.drag = Some((e.position, MouseButton::Right))),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None))
+                    .on_mouse_up(MouseButton::Right, cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None))
                     .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                        let (Some(from), Some(MouseButton::Left)) = (this.drag_from, e.pressed_button) else {
+                        let Some((from, button)) = this.drag else { return };
+                        if e.pressed_button.is_none() {
+                            this.drag = None;
                             return;
-                        };
+                        }
                         let d = e.position - from;
-                        this.camera.yaw += f32::from(d.x) * 0.006;
-                        this.camera.pitch = (this.camera.pitch + f32::from(d.y) * 0.006).clamp(0.05, 1.5);
-                        this.drag_from = Some(e.position);
+                        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                        if button == MouseButton::Right {
+                            let k = this.camera.distance * 0.0015;
+                            this.camera.pan(-dx * k, dy * k);
+                        } else {
+                            this.camera.orbit(dx * 0.006, dy * 0.006);
+                        }
+                        this.drag = Some((e.position, button));
                         cx.notify();
                     }))
                     .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                         let dy = f32::from(e.delta.pixel_delta(px(16.0)).y);
-                        this.camera.distance = (this.camera.distance * (1.0 - dy * 0.004)).clamp(0.4, 8.0);
+                        this.camera.zoom((1.0 - dy * 0.004).clamp(0.5, 1.5));
                         cx.notify();
                     }))
                     .child(
@@ -289,7 +371,7 @@ impl Render for Viewport {
                                 let scale = window.scale_factor();
                                 let w = (f32::from(bounds.size.width) * scale).round() as u32;
                                 let h = (f32::from(bounds.size.height) * scale).round() as u32;
-                                if let Err(e) = renderer.borrow_mut().render(w, h, camera, lighting) {
+                                if let Err(e) = renderer.borrow_mut().render(w, h, &camera, &lighting) {
                                     eprintln!("frame skipped: {e}");
                                 }
                             },
@@ -315,13 +397,36 @@ impl Render for Viewport {
 
         let mut samples = div().flex().flex_col().gap_1();
         for (i, (label, ..)) in SAMPLES.iter().enumerate() {
-            let mut button = Button::new(("sample", i)).label(*label).on_click(cx.listener(move |this, _, _, cx| {
-                this.select_sample(i, cx)
-            }));
+            let (res, gpu) = (self.res, self.use_gpu);
+            let mut button = Button::new(("sample", i))
+                .label(*label)
+                .on_click(cx.listener(move |this, _, _, cx| this.reload(i, res, gpu, cx)));
             if i == self.sample {
                 button = button.primary();
             }
             samples = samples.child(button);
+        }
+        let mut resolutions = div().flex().gap_1();
+        for (i, &res) in RESOLUTIONS.iter().enumerate() {
+            let (sample, gpu) = (self.sample, self.use_gpu);
+            let mut button = Button::new(("res", i))
+                .label(format!("{res}²"))
+                .on_click(cx.listener(move |this, _, _, cx| this.reload(sample, res, gpu, cx)));
+            if res == self.res {
+                button = button.primary();
+            }
+            resolutions = resolutions.child(button);
+        }
+        let mut devices = div().flex().gap_1();
+        for (i, gpu) in [false, true].into_iter().enumerate() {
+            let (sample, res) = (self.sample, self.res);
+            let mut button = Button::new(("device", i))
+                .label(if gpu { "GPU" } else { "CPU" })
+                .on_click(cx.listener(move |this, _, _, cx| this.reload(sample, res, gpu, cx)));
+            if gpu == self.use_gpu {
+                button = button.primary();
+            }
+            devices = devices.child(button);
         }
 
         let panel = div()
@@ -329,29 +434,50 @@ impl Render for Viewport {
             .h_full()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .p_4()
             .bg(rgb(0x1d1f23))
             .text_color(rgb(0xe6e6e6))
-            .child(div().text_lg().child("OpenTerrain · M0"))
-            .child(div().text_sm().text_color(rgb(0x8a8f98)).child("Project"))
+            .child(div().text_lg().child("OpenTerrain · M2"))
+            .child(section("Project"))
             .child(samples)
+            .child(section("Resolution"))
+            .child(resolutions)
+            .child(section("Evaluate on"))
+            .child(devices)
             .child(labelled("Sun azimuth", format!("{:.0}°", lighting.sun_azimuth_deg), &self.sun_azimuth))
             .child(labelled("Sun elevation", format!("{:.0}°", lighting.sun_elevation_deg), &self.sun_elevation))
-            .child(labelled("Vertical exaggeration", format!("{:.1}×", lighting.exaggeration), &self.exaggeration))
+            .child(labelled(
+                "Vertical exaggeration",
+                format!("{:.1}×", lighting.vertical_exaggeration),
+                &self.exaggeration,
+            ))
             .child(
-                Button::new("spin")
-                    .label(if self.spinning { "Stop spinning" } else { "Spin (measure fps)" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.spinning = !this.spinning;
-                        cx.notify();
-                    })),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        Button::new("shadows")
+                            .label(if self.shadows { "Shadows on" } else { "Shadows off" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.shadows = !this.shadows;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("spin")
+                            .label(if self.spinning { "Stop" } else { "Spin" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.spinning = !this.spinning;
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(0x8a8f98))
-                    .child("Drag to orbit, scroll to zoom."),
+                    .child("Drag to orbit, right-drag (or shift-drag) to pan, scroll to zoom."),
             )
             .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(0xff6b6b)).child(e)));
 
@@ -366,12 +492,12 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("OpenTerrain M0".into()),
+                title: Some("OpenTerrain".into()),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Viewport::new(window, cx)))
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Editor::new(window, cx)))
             .expect("open window");
         cx.activate(true);
     });

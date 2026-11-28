@@ -15,3 +15,12 @@ path = "src/main.rs"
 [dependencies]
 terrain-core.workspace = true
 terrain-nodes.workspace = true
+terrain-sim.workspace = true
+terrain-wgpu.workspace = true
+viewport.workspace = true
+wgpu = "30"
+pollster = "0.4"
+png.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -3,7 +3,12 @@
 //! ```text
 //! openterrain info   <project>
 //! openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
+//! openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
+//!                    [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
+//!                    [--snow LINE (0..1, 1 = none)] [--no-shadows]
 //! ```
+//!
+//! `shot` renders a 3D view with the real-time viewport.
 //!
 //! `render` writes a hillshade by default, or the normalised heightfield as a
 //! 16-bit PNG with `--png16`. Without `--node` it renders the first exported
@@ -13,17 +18,22 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod shot;
+
 use terrain_core::{EvalCache, EvalOptions, Grid, GridSpec, Project, evaluate_node, export};
 
 const USAGE: &str = "usage:
   openterrain info   <project>
-  openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]";
+  openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
+  openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
+                     [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("info") if args.len() == 2 => info(&args[1]),
         Some("render") if args.len() >= 3 => render(&args[1], &args[2], &args[3..]),
+        Some("shot") if args.len() >= 3 => shot_command(&args[1], &args[2], &args[3..]),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -33,6 +43,51 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
+    let mut o = shot::ShotOptions {
+        res: 2048,
+        size: (1600, 1000),
+        node: None,
+        port: None,
+        gpu: false,
+        lighting: viewport::Lighting::default(),
+        yaw: None,
+        pitch: None,
+        zoom: 1.0,
+    };
+    let mut it = flags.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        let num = |v: String| v.parse::<f32>().map_err(|_| format!("{flag}: not a number: {v}"));
+        match flag.as_str() {
+            "--res" => o.res = value()?.parse().map_err(|_| "--res must be a number".to_string())?,
+            "--node" => o.node = Some(value()?),
+            "--port" => o.port = Some(value()?),
+            "--gpu" => o.gpu = true,
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v.split_once('x').ok_or("--size is WxH")?;
+                o.size = (w.parse().map_err(|_| "--size is WxH")?, h.parse().map_err(|_| "--size is WxH")?);
+            }
+            "--sun" => {
+                let v = value()?;
+                let (az, el) = v.split_once(',').ok_or("--sun is AZIMUTH,ELEVATION")?;
+                o.lighting.sun_azimuth_deg = num(az.to_string())?;
+                o.lighting.sun_elevation_deg = num(el.to_string())?;
+            }
+            "--exaggeration" => o.lighting.vertical_exaggeration = num(value()?)?,
+            "--yaw" => o.yaw = Some(num(value()?)?),
+            "--pitch" => o.pitch = Some(num(value()?)?),
+            "--zoom" => o.zoom = num(value()?)?,
+            "--no-shadows" => o.lighting.shadows = false,
+            "--snow" => o.lighting.snow_line = num(value()?)?,
+            _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
+        }
+    }
+    let project = load(path)?;
+    shot::shot(path, out, &o, &project)
 }
 
 fn load(path: &str) -> Result<Project, String> {

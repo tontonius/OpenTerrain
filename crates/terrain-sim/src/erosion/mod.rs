@@ -1,6 +1,7 @@
 //! Erosion: hydraulic (stream power on Priority-Flood routing), thermal
 //! (talus diffusion) and rock hardness, with fixed-order, deterministic passes.
 
+pub mod fluvial;
 pub mod hardness;
 pub mod hydraulic;
 pub mod thermal;
