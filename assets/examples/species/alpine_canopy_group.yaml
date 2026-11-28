@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/salgla
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Alpine canopy group
+node: vegetation.trees
+biome: alpine
+climate_group: alpine
+layer: canopy
+description: Estimated canopy community group for a alpine scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/salgla
+classification: group
+species: alpine_canopy_group
+coverage: 0.15 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 10 # estimated visual setting

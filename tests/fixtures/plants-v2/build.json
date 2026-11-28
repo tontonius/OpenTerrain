@@ -1,0 +1,193 @@
+{
+  "generator": "LibreTerrain",
+  "app_version": "2026.2.0",
+  "world_size_m": [
+    128.0,
+    128.0
+  ],
+  "height_range_m": [
+    -50.0,
+    100.0
+  ],
+  "resolution": [
+    33,
+    33
+  ],
+  "cell_size_m": [
+    4.0,
+    4.0
+  ],
+  "seed": 12345,
+  "orientation": "row 0 = world Y 0, column 0 = world X 0",
+  "compute": "cpu",
+  "files": [
+    {
+      "point_schema": {
+        "instance_layout": {
+          "small_height_m": 2.0,
+          "large_height_m": 10.0,
+          "lod_near_m": 100.0,
+          "lod_far_m": 500.0,
+          "wind_strength": 0.5
+        },
+        "version": 2,
+        "columns": [
+          "x",
+          "y",
+          "z",
+          "rotation_deg",
+          "scale",
+          "species",
+          "id",
+          "age_yr",
+          "height_m",
+          "canopy_radius_m",
+          "health",
+          "wind_stiffness",
+          "size_factor"
+        ],
+        "id_encoding": "hex_u64",
+        "nominal_asset": {
+          "height_m": 1.0,
+          "canopy_radius_m": 0.3,
+          "pivot": "base"
+        }
+      },
+      "file": "plants.plants.json",
+      "node": "plants",
+      "port": "points",
+      "data": "point_set",
+      "format": "json_attributed",
+      "encoding": "LibreTerrain attributed plants v2; world metres; hex u64 identity; physical size overrides uniform scale",
+      "data_min": -42.25,
+      "data_max": -42.25,
+      "points": 3,
+      "species": [
+        "synthetic",
+        "unknown_dimensions"
+      ]
+    },
+    {
+      "point_schema": {
+        "instance_layout": {
+          "small_height_m": 2.0,
+          "large_height_m": 10.0,
+          "lod_near_m": 100.0,
+          "lod_far_m": 500.0,
+          "wind_strength": 0.5
+        },
+        "version": 2,
+        "columns": [
+          "x",
+          "y",
+          "z",
+          "rotation_deg",
+          "scale",
+          "species",
+          "id",
+          "age_yr",
+          "height_m",
+          "canopy_radius_m",
+          "health",
+          "wind_stiffness",
+          "size_factor"
+        ],
+        "id_encoding": "hex_u64",
+        "nominal_asset": {
+          "height_m": 1.0,
+          "canopy_radius_m": 0.3,
+          "pivot": "base"
+        }
+      },
+      "file": "plants.plants.csv",
+      "node": "plants",
+      "port": "points",
+      "data": "point_set",
+      "format": "csv_attributed",
+      "encoding": "LibreTerrain attributed plants v2; world metres; hex u64 identity; physical size overrides uniform scale",
+      "data_min": -42.25,
+      "data_max": -42.25,
+      "points": 3,
+      "species": [
+        "synthetic",
+        "unknown_dimensions"
+      ]
+    },
+    {
+      "point_schema": {
+        "instance_layout": {
+          "small_height_m": 2.0,
+          "large_height_m": 10.0,
+          "lod_near_m": 100.0,
+          "lod_far_m": 500.0,
+          "wind_strength": 0.5
+        },
+        "version": 2,
+        "columns": [
+          "x",
+          "y",
+          "z",
+          "rotation_deg",
+          "scale",
+          "species",
+          "id",
+          "age_yr",
+          "height_m",
+          "canopy_radius_m",
+          "health",
+          "wind_stiffness",
+          "size_factor"
+        ],
+        "id_encoding": "hex_u64",
+        "nominal_asset": {
+          "height_m": 1.0,
+          "canopy_radius_m": 0.3,
+          "pivot": "base"
+        }
+      },
+      "file": "plants.points.exr",
+      "node": "plants",
+      "port": "points",
+      "data": "point_set",
+      "format": "exr_points",
+      "encoding": "LibreTerrain attributed plants v2; world metres; hex u64 identity; physical size overrides uniform scale",
+      "data_min": -42.25,
+      "data_max": -42.25,
+      "points": 3,
+      "species": [
+        "synthetic",
+        "unknown_dimensions"
+      ]
+    },
+    {
+      "file": "plants.csv",
+      "node": "plants",
+      "port": "points",
+      "data": "point_set",
+      "format": "csv",
+      "encoding": "x,y metres from the world origin (row 0 / column 0 corner); z metres; rotation_deg about vertical (0 = +X, 90 = +Y); scale; species",
+      "data_min": -42.25,
+      "data_max": -42.25,
+      "points": 3,
+      "species": [
+        "synthetic",
+        "unknown_dimensions"
+      ]
+    },
+    {
+      "file": "height.exr",
+      "node": "terrain",
+      "port": "out",
+      "data": "heightfield",
+      "format": "exr32",
+      "encoding": "metres",
+      "data_min": -42.25,
+      "data_max": -42.25
+    }
+  ],
+  "unreal": {
+    "xy_scale": 400.0,
+    "z_scale": 29.29732204165713,
+    "z_location": 2500.1144426642254
+  }
+}

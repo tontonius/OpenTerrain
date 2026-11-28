@@ -1,0 +1,1126 @@
+{
+  "format_version": 1,
+  "app_version": "0.2.0",
+  "world": {
+    "size_m": [
+      16384.0,
+      16384.0
+    ],
+    "height_range_m": [
+      0.0,
+      4800.0
+    ],
+    "seed": 47019
+  },
+  "next_node_id": 35,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "base_m": 850.0,
+        "basis": "simplex",
+        "feature_size_m": 11600.0,
+        "gain": 0.48,
+        "height_m": 1000.0,
+        "octaves": 5,
+        "seed": 412
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "noise.ridged",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        220.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "basis": "perlin",
+        "feature_size_m": 4960.0,
+        "gain": 0.5,
+        "height_m": 1050.0,
+        "octaves": 6,
+        "seed": 89
+      }
+    },
+    {
+      "id": "n_0003",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        340.0,
+        60.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_0004",
+      "type": "terrain.ridge",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        470.0
+      ],
+      "params": {
+        "angle_deg": 24.0,
+        "base_m": 0.0,
+        "height_m": 2750.0,
+        "length_m": 15280.0,
+        "meander_m": 800.0,
+        "pos_x_m": 8240.0,
+        "pos_y_m": 6480.0,
+        "ridges": 0.78,
+        "roughness": 0.58,
+        "seed": 27,
+        "width_m": 2640.0
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        370.0,
+        280.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        720.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "height_m": 2150.0,
+        "pos_x_m": 6600.0,
+        "pos_y_m": 9520.0,
+        "radius_m": 2720.0,
+        "ridges": 0.78,
+        "roughness": 0.65,
+        "seed": 101,
+        "style": "alpine"
+      }
+    },
+    {
+      "id": "n_0007",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        700.0,
+        280.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_0008",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        950.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "height_m": 2500.0,
+        "pos_x_m": 11440.0,
+        "pos_y_m": 6720.0,
+        "radius_m": 2280.0,
+        "ridges": 0.86,
+        "roughness": 0.62,
+        "seed": 73,
+        "style": "alpine"
+      }
+    },
+    {
+      "id": "n_0009",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        1010.0,
+        280.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_000a",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        1180.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "height_m": 1950.0,
+        "pos_x_m": 3840.0,
+        "pos_y_m": 5200.0,
+        "radius_m": 2160.0,
+        "ridges": 0.72,
+        "roughness": 0.55,
+        "seed": 208,
+        "style": "alpine"
+      }
+    },
+    {
+      "id": "n_000b",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        1320.0,
+        280.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_000c",
+      "type": "terrain.plateau",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        1420.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "cliff_m": 150.0,
+        "edge_m": 330.0,
+        "height_m": 650.0,
+        "pos_x_m": 3520.0,
+        "pos_y_m": 10080.0,
+        "radius_m": 1400.0,
+        "roughness": 0.42,
+        "seed": 66,
+        "talus_height": 0.42,
+        "talus_m": 900.0
+      }
+    },
+    {
+      "id": "n_000d",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        1630.0,
+        280.0
+      ],
+      "params": {
+        "mode": "max",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_000e",
+      "type": "terrain.crater",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        1660.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "depth_m": 680.0,
+        "floor": 0.34,
+        "pos_x_m": 11600.0,
+        "pos_y_m": 6840.0,
+        "radius_m": 1504.0,
+        "rim_height_m": 260.0,
+        "rim_width": 0.72,
+        "roughness": 0.34,
+        "seed": 319
+      }
+    },
+    {
+      "id": "n_000f",
+      "type": "terrain.canyon",
+      "type_version": 1,
+      "pos": [
+        1970.0,
+        280.0
+      ],
+      "params": {
+        "angle_deg": 12.0,
+        "depth_m": 440.0,
+        "floor_width_m": 168.0,
+        "meander_m": 920.0,
+        "meander_size_m": 4080.0,
+        "pos_x_m": 8080.0,
+        "pos_y_m": 3200.0,
+        "roughness": 0.62,
+        "seed": 53,
+        "steps": 4,
+        "surface_m": 0.0,
+        "width_m": 784.0
+      }
+    },
+    {
+      "id": "n_0010",
+      "type": "adjust.warp",
+      "type_version": 1,
+      "pos": [
+        2290.0,
+        280.0
+      ],
+      "params": {
+        "seed": 702,
+        "size_m": 6240.0,
+        "strength_m": 116.0
+      }
+    },
+    {
+      "id": "n_0011",
+      "type": "data.height_mask",
+      "type_version": 1,
+      "pos": [
+        2290.0,
+        520.0
+      ],
+      "params": {
+        "falloff_m": 550.0,
+        "high_m": 4800.0,
+        "low_m": 1050.0
+      }
+    },
+    {
+      "id": "n_0012",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        1970.0,
+        760.0
+      ],
+      "params": {
+        "base_m": -120.0,
+        "basis": "value",
+        "feature_size_m": 1000.0,
+        "gain": 0.52,
+        "height_m": 240.0,
+        "octaves": 4,
+        "seed": 901
+      }
+    },
+    {
+      "id": "n_0013",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        2610.0,
+        280.0
+      ],
+      "params": {
+        "mode": "add",
+        "ratio": 0.72
+      }
+    },
+    {
+      "id": "n_0014",
+      "type": "data.rock_hardness",
+      "type_version": 1,
+      "pos": [
+        2290.0,
+        900.0
+      ],
+      "params": {
+        "hard_hardness": 0.82,
+        "layer_thickness_m": 95.0,
+        "offset_m": 1050.0,
+        "soft_hardness": 0.12
+      }
+    },
+    {
+      "id": "n_0015",
+      "type": "simulate.hydraulic",
+      "type_version": 1,
+      "pos": [
+        2930.0,
+        280.0
+      ],
+      "params": {
+        "creep_m2_yr": 0.001,
+        "deposition_rate": 0.48,
+        "detail_m": 40.0,
+        "downcutting": 1.0,
+        "duration_kyr": 350.0,
+        "evaporation": 0.025,
+        "rainfall_m_yr": 1.7,
+        "rock_softness": 0.62,
+        "sediment_capacity": 1.65
+      }
+    },
+    {
+      "id": "n_0016",
+      "type": "simulate.thermal",
+      "type_version": 1,
+      "pos": [
+        3250.0,
+        280.0
+      ],
+      "params": {
+        "diffusivity_m2_s": 8.0,
+        "duration_s": 8.0,
+        "talus_angle_deg": 32.0
+      }
+    },
+    {
+      "id": "n_0017",
+      "type": "adjust.levels",
+      "type_version": 1,
+      "pos": [
+        3570.0,
+        280.0
+      ],
+      "params": {
+        "auto_input": true,
+        "gamma": 1.0,
+        "world_output": true
+      }
+    },
+    {
+      "id": "n_0018",
+      "type": "data.slope",
+      "type_version": 1,
+      "pos": [
+        3890.0,
+        520.0
+      ],
+      "params": {
+        "falloff_deg": 7.0,
+        "max_deg": 90.0,
+        "min_deg": 38.0
+      }
+    },
+    {
+      "id": "n_0019",
+      "type": "data.curvature",
+      "type_version": 1,
+      "pos": [
+        3890.0,
+        760.0
+      ],
+      "params": {
+        "mode": "both",
+        "radius_m": 260.0,
+        "range_m": 28.0
+      }
+    },
+    {
+      "id": "n_001a",
+      "type": "data.height_mask",
+      "type_version": 1,
+      "pos": [
+        3890.0,
+        1000.0
+      ],
+      "params": {
+        "falloff_m": 220.0,
+        "high_m": 4800.0,
+        "low_m": 2850.0
+      }
+    },
+    {
+      "id": "n_001b",
+      "type": "data.wetness",
+      "type_version": 1,
+      "pos": [
+        4210.0,
+        520.0
+      ],
+      "params": {
+        "reach_m": 200.0
+      }
+    },
+    {
+      "id": "n_001c",
+      "type": "vegetation.trees",
+      "type_version": 1,
+      "pos": [
+        4530.0,
+        280.0
+      ],
+      "params": {
+        "avoid_peaks": 0.4,
+        "coverage": 0.8,
+        "dead_slope_deg": 36.0,
+        "dead_zones": 0.6,
+        "height_falloff_m": 180.0,
+        "height_max_m": 2650.0,
+        "height_min_m": 600.0,
+        "patch_size_m": 260.0,
+        "patches": 0.4,
+        "scale_max": 1.3,
+        "scale_min": 0.8,
+        "slope_max_deg": 36.0,
+        "spacing_m": 9.0,
+        "species": "crown_pine",
+        "spread_m": 30.0,
+        "water_preference": -0.1
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_001d",
+      "type": "vegetation.trees",
+      "type_version": 1,
+      "pos": [
+        4530.0,
+        640.0
+      ],
+      "params": {
+        "avoid_peaks": 0.5,
+        "coverage": 0.75,
+        "dead_zones": 0.4,
+        "height_falloff_m": 150.0,
+        "height_max_m": 1500.0,
+        "patch_size_m": 120.0,
+        "patches": 0.5,
+        "scale_max": 1.15,
+        "scale_min": 0.7,
+        "slope_max_deg": 28.0,
+        "spacing_m": 8.0,
+        "species": "valley_birch",
+        "spread_m": 20.0,
+        "water_preference": 0.75
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_001e",
+      "type": "vegetation.shrubs",
+      "type_version": 1,
+      "pos": [
+        4850.0,
+        460.0
+      ],
+      "params": {
+        "coverage": 0.7,
+        "dead_zones": 0.4,
+        "height_falloff_m": 200.0,
+        "height_max_m": 3300.0,
+        "height_min_m": 1800.0,
+        "occupied_mode": "intermingle",
+        "patch_size_m": 80.0,
+        "patches": 0.55,
+        "scale_max": 1.4,
+        "scale_min": 0.6,
+        "slope_max_deg": 42.0,
+        "spacing_m": 5.0,
+        "species": "krummholz",
+        "water_preference": 0.1
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_001f",
+      "type": "vegetation.debris",
+      "type_version": 1,
+      "pos": [
+        4850.0,
+        820.0
+      ],
+      "params": {
+        "coverage": 0.8,
+        "dead_zone_weight": 0.8,
+        "reach_m": 100.0,
+        "scale_max": 2.5,
+        "scale_min": 0.4,
+        "slope_min_deg": 34.0,
+        "spacing_m": 6.0,
+        "species": "boulder"
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0020",
+      "type": "portal.height",
+      "type_version": 1,
+      "pos": [
+        4190.0,
+        100.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0021",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        4190.0,
+        240.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0022",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        4190.0,
+        900.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "out"
+      ],
+      "to": [
+        "n_0007",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "out"
+      ],
+      "to": [
+        "n_0007",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "out"
+      ],
+      "to": [
+        "n_0009",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0009",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0009",
+        "out"
+      ],
+      "to": [
+        "n_000b",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "out"
+      ],
+      "to": [
+        "n_000b",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_000b",
+        "out"
+      ],
+      "to": [
+        "n_000d",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "out"
+      ],
+      "to": [
+        "n_000d",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_000d",
+        "out"
+      ],
+      "to": [
+        "n_000e",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000e",
+        "out"
+      ],
+      "to": [
+        "n_000f",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "out"
+      ],
+      "to": [
+        "n_0010",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0010",
+        "out"
+      ],
+      "to": [
+        "n_0011",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0010",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0011",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "mask"
+      ]
+    },
+    {
+      "from": [
+        "n_0012",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0013",
+        "out"
+      ],
+      "to": [
+        "n_0014",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0013",
+        "out"
+      ],
+      "to": [
+        "n_0015",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0014",
+        "out"
+      ],
+      "to": [
+        "n_0015",
+        "hardness"
+      ]
+    },
+    {
+      "from": [
+        "n_0015",
+        "height"
+      ],
+      "to": [
+        "n_0016",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0016",
+        "debris"
+      ],
+      "to": [
+        "n_0022",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0016",
+        "height"
+      ],
+      "to": [
+        "n_0017",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_0018",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_0019",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_001a",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_001b",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_0020",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_001b",
+        "wetness"
+      ],
+      "to": [
+        "n_0021",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_001c",
+        "dead_zones"
+      ],
+      "to": [
+        "n_001f",
+        "dead_zones"
+      ]
+    },
+    {
+      "from": [
+        "n_001c",
+        "occupied"
+      ],
+      "to": [
+        "n_001d",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_001d",
+        "occupied"
+      ],
+      "to": [
+        "n_001e",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_0020",
+        "out"
+      ],
+      "to": [
+        "n_001c",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0020",
+        "out"
+      ],
+      "to": [
+        "n_001d",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0020",
+        "out"
+      ],
+      "to": [
+        "n_001e",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0020",
+        "out"
+      ],
+      "to": [
+        "n_001f",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0021",
+        "out"
+      ],
+      "to": [
+        "n_001c",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0021",
+        "out"
+      ],
+      "to": [
+        "n_001d",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0021",
+        "out"
+      ],
+      "to": [
+        "n_001e",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0022",
+        "out"
+      ],
+      "to": [
+        "n_001f",
+        "talus"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0015",
+      "port": "deposition",
+      "format": "png16"
+    },
+    {
+      "node": "n_0015",
+      "port": "flow",
+      "format": "png16"
+    },
+    {
+      "node": "n_0015",
+      "port": "sediment",
+      "format": "png16"
+    },
+    {
+      "node": "n_0015",
+      "port": "wear",
+      "format": "png16"
+    },
+    {
+      "node": "n_0016",
+      "port": "debris",
+      "format": "png16"
+    },
+    {
+      "node": "n_0017",
+      "port": "out",
+      "format": "exr32"
+    },
+    {
+      "node": "n_0017",
+      "port": "out",
+      "format": "png16"
+    },
+    {
+      "node": "n_0018",
+      "port": "out",
+      "format": "png16"
+    },
+    {
+      "node": "n_0019",
+      "port": "out",
+      "format": "png16"
+    },
+    {
+      "node": "n_001a",
+      "port": "out",
+      "format": "png16"
+    },
+    {
+      "node": "n_001c",
+      "port": "density",
+      "format": "png8"
+    },
+    {
+      "node": "n_001c",
+      "port": "points",
+      "format": "csv"
+    },
+    {
+      "node": "n_001d",
+      "port": "density",
+      "format": "png8"
+    },
+    {
+      "node": "n_001d",
+      "port": "points",
+      "format": "csv"
+    },
+    {
+      "node": "n_001e",
+      "port": "density",
+      "format": "png8"
+    },
+    {
+      "node": "n_001e",
+      "port": "points",
+      "format": "csv"
+    },
+    {
+      "node": "n_001f",
+      "port": "density",
+      "format": "png8"
+    },
+    {
+      "node": "n_001f",
+      "port": "points",
+      "format": "csv"
+    }
+  ],
+  "build": {
+    "resolution": 8065,
+    "folder": "output/asterfall_crown",
+    "tile_size": 1024,
+    "file_tiles": {
+      "size": 2017,
+      "pattern": "{name}_x{x}_y{y}"
+    }
+  },
+  "ui": {
+    "camera": {
+      "distance": 15565.0,
+      "pitch": -0.5585053606381855,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "yaw": -0.6108652381980153
+    },
+    "preview_resolution": 512,
+    "viewed_node": "n_0017"
+  }
+}

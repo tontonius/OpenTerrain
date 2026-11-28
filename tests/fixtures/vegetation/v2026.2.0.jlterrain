@@ -1,0 +1,357 @@
+{
+  "format_version": 1,
+  "app_version": "2026.2.0",
+  "world": {
+    "size_m": [
+      512.0,
+      512.0
+    ],
+    "height_range_m": [
+      0.0,
+      500.0
+    ],
+    "seed": 202601
+  },
+  "next_node_id": 8,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "feature_size_m": 160.0,
+        "height_m": 350.0
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "data.wetness",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {}
+    },
+    {
+      "id": "n_0003",
+      "type": "vegetation.trees",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "species": "release_pine"
+      },
+      "exposed": [
+        "coverage"
+      ]
+    },
+    {
+      "id": "n_0004",
+      "type": "vegetation.shrubs",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "species": "release_shrub"
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "vegetation.grass",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "species": "release_grass"
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "vegetation.debris",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "species": "release_rock"
+      }
+    },
+    {
+      "id": "n_0007",
+      "type": "output.pack_masks",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {}
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0002",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0004",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0003",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0003",
+        "p:coverage"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0003",
+        "snow"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0003",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0004",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0004",
+        "snow"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0004",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0005",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0005",
+        "snow"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0005",
+        "water"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "wetness"
+      ],
+      "to": [
+        "n_0006",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "dead_zones"
+      ],
+      "to": [
+        "n_0006",
+        "dead_zones"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "density"
+      ],
+      "to": [
+        "n_0007",
+        "r"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "occupied"
+      ],
+      "to": [
+        "n_0004",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "density"
+      ],
+      "to": [
+        "n_0007",
+        "g"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "occupied"
+      ],
+      "to": [
+        "n_0005",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "density"
+      ],
+      "to": [
+        "n_0007",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "density"
+      ],
+      "to": [
+        "n_0007",
+        "a"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0003",
+      "port": "points",
+      "format": "csv"
+    },
+    {
+      "node": "n_0003",
+      "port": "points",
+      "format": "json"
+    },
+    {
+      "node": "n_0007",
+      "port": "out",
+      "format": "png8"
+    }
+  ],
+  "build": {
+    "resolution": 2048,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {}
+}

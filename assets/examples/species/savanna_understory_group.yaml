@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/pinpal
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Savanna understory group
+node: vegetation.shrubs
+biome: savanna
+climate_group: savanna
+layer: understory
+description: Estimated understory community group for a savanna scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/pinpal
+classification: group
+species: savanna_understory_group
+coverage: 0.35 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 5 # estimated visual setting

@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/acesac
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Temperate Deciduous understory group
+node: vegetation.shrubs
+biome: temperate deciduous
+climate_group: temperate deciduous
+layer: understory
+description: Estimated understory community group for a temperate deciduous scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/acesac
+classification: group
+species: temperate_deciduous_understory_group
+coverage: 0.5 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 4 # estimated visual setting

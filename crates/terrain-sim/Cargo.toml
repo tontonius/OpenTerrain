@@ -1,0 +1,16 @@
+[package]
+name = "terrain-sim"
+description = "OpenTerrain engine (forked from LibreTerrain): simulations: erosion, hydrology, coast, snow and ecosystems."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+terrain-field.workspace = true
+libm.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true

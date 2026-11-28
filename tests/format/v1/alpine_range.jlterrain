@@ -1,0 +1,415 @@
+{
+  "format_version": 1,
+  "app_version": "0.2.0",
+  "world": {
+    "size_m": [
+      8192.0,
+      8192.0
+    ],
+    "height_range_m": [
+      0.0,
+      3000.0
+    ],
+    "seed": 2024
+  },
+  "next_node_id": 15,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "feature_size_m": 6500.0,
+        "gain": 0.45,
+        "height_m": 1500.0,
+        "octaves": 4,
+        "seed": 8
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "terrain.ridge",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        200.0
+      ],
+      "params": {
+        "angle_deg": 25.0,
+        "height_m": 1100.0,
+        "length_m": 7800.0,
+        "meander_m": 800.0,
+        "ridges": 0.6,
+        "seed": 3,
+        "width_m": 2800.0
+      }
+    },
+    {
+      "id": "n_0003",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        260.0,
+        80.0
+      ],
+      "params": {
+        "mode": "max"
+      }
+    },
+    {
+      "id": "n_0004",
+      "type": "data.height_mask",
+      "type_version": 1,
+      "pos": [
+        500.0,
+        240.0
+      ],
+      "params": {
+        "falloff_m": 600.0,
+        "high_m": 5000.0,
+        "low_m": 800.0
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "noise.ridged",
+      "type_version": 1,
+      "pos": [
+        500.0,
+        400.0
+      ],
+      "params": {
+        "feature_size_m": 3800.0,
+        "gain": 0.45,
+        "height_m": 1000.0,
+        "octaves": 8,
+        "seed": 11
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        760.0,
+        80.0
+      ],
+      "params": {
+        "mode": "add",
+        "ratio": 1.0
+      }
+    },
+    {
+      "id": "n_0007",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        760.0,
+        300.0
+      ],
+      "params": {
+        "height_m": 2300.0,
+        "pos_x_m": 1100.0,
+        "pos_y_m": -700.0,
+        "radius_m": 2300.0,
+        "ridges": 0.75,
+        "seed": 5
+      }
+    },
+    {
+      "id": "n_0008",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        1000.0,
+        120.0
+      ],
+      "params": {
+        "mode": "max"
+      }
+    },
+    {
+      "id": "n_0009",
+      "type": "adjust.warp",
+      "type_version": 1,
+      "pos": [
+        1240.0,
+        120.0
+      ],
+      "params": {
+        "seed": 2,
+        "size_m": 2000.0,
+        "strength_m": 200.0
+      }
+    },
+    {
+      "id": "n_000a",
+      "type": "adjust.curve",
+      "type_version": 1,
+      "pos": [
+        1480.0,
+        120.0
+      ],
+      "params": {
+        "curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.3,
+            0.12
+          ],
+          [
+            0.6,
+            0.5
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      }
+    },
+    {
+      "id": "n_000b",
+      "type": "data.curvature",
+      "type_version": 1,
+      "pos": [
+        1480.0,
+        320.0
+      ],
+      "params": {
+        "mode": "convex",
+        "radius_m": 300.0,
+        "range_m": 40.0
+      }
+    },
+    {
+      "id": "n_000c",
+      "type": "adjust.sharpen",
+      "type_version": 1,
+      "pos": [
+        1720.0,
+        120.0
+      ],
+      "params": {
+        "amount": 0.6,
+        "radius_m": 250.0
+      },
+      "exposed": [
+        "amount"
+      ]
+    },
+    {
+      "id": "n_000d",
+      "type": "adjust.levels",
+      "type_version": 1,
+      "pos": [
+        1960.0,
+        120.0
+      ],
+      "params": {
+        "auto_input": true,
+        "gamma": 1.1,
+        "world_output": true
+      }
+    },
+    {
+      "id": "n_000e",
+      "type": "data.slope",
+      "type_version": 1,
+      "pos": [
+        2200.0,
+        260.0
+      ],
+      "params": {
+        "falloff_deg": 6.0,
+        "max_deg": 90.0,
+        "min_deg": 35.0
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0004",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "mask"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "out"
+      ],
+      "to": [
+        "n_0008",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "out"
+      ],
+      "to": [
+        "n_0008",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0009",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0009",
+        "out"
+      ],
+      "to": [
+        "n_000a",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "out"
+      ],
+      "to": [
+        "n_000b",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "out"
+      ],
+      "to": [
+        "n_000c",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000b",
+        "out"
+      ],
+      "to": [
+        "n_000c",
+        "p:amount"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "out"
+      ],
+      "to": [
+        "n_000d",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000d",
+        "out"
+      ],
+      "to": [
+        "n_000e",
+        "in"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_000d",
+      "port": "out",
+      "format": "exr32"
+    },
+    {
+      "node": "n_000d",
+      "port": "out",
+      "format": "png16"
+    },
+    {
+      "node": "n_000e",
+      "port": "out",
+      "format": "png16"
+    }
+  ],
+  "build": {
+    "resolution": 2017,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {
+    "preview_resolution": 1024,
+    "viewed_node": "n_000d"
+  }
+}

@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/pinpal
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Savanna groundcover group
+node: vegetation.grass
+biome: savanna
+climate_group: savanna
+layer: groundcover
+description: Estimated groundcover community group for a savanna scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/pinpal
+classification: group
+species: savanna_groundcover_group
+coverage: 0.65 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 2 # estimated visual setting

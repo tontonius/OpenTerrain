@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/picmar
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Boreal groundcover group
+node: vegetation.grass
+biome: boreal
+climate_group: boreal
+layer: groundcover
+description: Estimated groundcover community group for a boreal scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/picmar
+classification: group
+species: boreal_groundcover_group
+coverage: 0.6 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 2 # estimated visual setting

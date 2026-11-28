@@ -1,0 +1,740 @@
+{
+  "format_version": 1,
+  "app_version": "0.2.0",
+  "world": {
+    "size_m": [
+      8192.0,
+      8192.0
+    ],
+    "height_range_m": [
+      0.0,
+      2000.0
+    ],
+    "seed": 5150
+  },
+  "next_node_id": 25,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "base_m": 0.0,
+        "height_m": 1600.0,
+        "radius_m": 3900.0,
+        "roughness": 0.8
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "simulate.hydraulic",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        0.0
+      ],
+      "params": {
+        "detail_m": 16.0
+      }
+    },
+    {
+      "id": "n_0003",
+      "type": "simulate.rivers",
+      "type_version": 1,
+      "pos": [
+        960.0,
+        0.0
+      ],
+      "params": {
+        "detail_m": 16.0,
+        "source_area_km2": 0.15
+      }
+    },
+    {
+      "id": "n_0004",
+      "type": "simulate.lakes",
+      "type_version": 1,
+      "pos": [
+        1280.0,
+        0.0
+      ],
+      "params": {
+        "detail_m": 16.0
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "simulate.sea",
+      "type_version": 1,
+      "pos": [
+        1600.0,
+        0.0
+      ],
+      "params": {
+        "sea_level_m": 120.0
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "simulate.snow",
+      "type_version": 1,
+      "pos": [
+        1920.0,
+        0.0
+      ],
+      "params": {
+        "snow_line_m": 800.0
+      }
+    },
+    {
+      "id": "n_0007",
+      "type": "terrain.crater",
+      "type_version": 1,
+      "pos": [
+        640.0,
+        0.0
+      ],
+      "params": {
+        "depth_m": 140.0,
+        "pos_x_m": -1500.0,
+        "pos_y_m": 1300.0,
+        "radius_m": 550.0,
+        "rim_height_m": 40.0
+      }
+    },
+    {
+      "id": "n_0008",
+      "type": "portal.height",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0009",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        160.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_000a",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        320.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_000b",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        480.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_000c",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        640.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_000d",
+      "type": "data.slope",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        -200.0
+      ],
+      "params": {
+        "falloff_deg": 8.0,
+        "max_deg": 90.0,
+        "min_deg": 28.0
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_000e",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        0.0
+      ],
+      "params": {
+        "high": 0.6,
+        "low": 0.0,
+        "preset": "grass"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_000f",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        200.0
+      ],
+      "params": {
+        "preset": "rock"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_0010",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        400.0
+      ],
+      "params": {
+        "preset": "sand"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_0011",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        600.0
+      ],
+      "params": {
+        "preset": "snow"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_0012",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        800.0
+      ],
+      "params": {
+        "high": 0.1,
+        "low": 0.0,
+        "preset": "water"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_0013",
+      "type": "colour.layers",
+      "type_version": 1,
+      "pos": [
+        700.0,
+        200.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0014",
+      "type": "colour.blend",
+      "type_version": 1,
+      "pos": [
+        1000.0,
+        300.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0015",
+      "type": "output.splat",
+      "type_version": 1,
+      "pos": [
+        1000.0,
+        -200.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0016",
+      "type": "output.normal_map",
+      "type_version": 1,
+      "pos": [
+        1000.0,
+        700.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0017",
+      "type": "portal.mask",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        800.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0018",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        320.0,
+        1000.0
+      ],
+      "params": {
+        "mode": "max"
+      },
+      "tab": "colour"
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0002",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "height"
+      ],
+      "to": [
+        "n_0007",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "height"
+      ],
+      "to": [
+        "n_0004",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "river"
+      ],
+      "to": [
+        "n_000b",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "height"
+      ],
+      "to": [
+        "n_0005",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "lakes"
+      ],
+      "to": [
+        "n_0017",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
+        "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "sea"
+      ],
+      "to": [
+        "n_0009",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "shoreline"
+      ],
+      "to": [
+        "n_000a",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "height"
+      ],
+      "to": [
+        "n_0008",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "snow"
+      ],
+      "to": [
+        "n_000c",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_000d",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_000e",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_000f",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0010",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0011",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0012",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "out"
+      ],
+      "to": [
+        "n_0016",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0009",
+        "out"
+      ],
+      "to": [
+        "n_0018",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "mask_2"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "out"
+      ],
+      "to": [
+        "n_0015",
+        "layer_3"
+      ]
+    },
+    {
+      "from": [
+        "n_000b",
+        "out"
+      ],
+      "to": [
+        "n_0014",
+        "mask"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "mask_3"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "out"
+      ],
+      "to": [
+        "n_0015",
+        "layer_4"
+      ]
+    },
+    {
+      "from": [
+        "n_000d",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "mask_1"
+      ]
+    },
+    {
+      "from": [
+        "n_000d",
+        "out"
+      ],
+      "to": [
+        "n_0015",
+        "layer_2"
+      ]
+    },
+    {
+      "from": [
+        "n_000e",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "base"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "color_1"
+      ]
+    },
+    {
+      "from": [
+        "n_0010",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "color_2"
+      ]
+    },
+    {
+      "from": [
+        "n_0011",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "color_3"
+      ]
+    },
+    {
+      "from": [
+        "n_0012",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "color_4"
+      ]
+    },
+    {
+      "from": [
+        "n_0012",
+        "out"
+      ],
+      "to": [
+        "n_0014",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0013",
+        "out"
+      ],
+      "to": [
+        "n_0014",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0017",
+        "out"
+      ],
+      "to": [
+        "n_0018",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0018",
+        "out"
+      ],
+      "to": [
+        "n_0013",
+        "mask_4"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0003",
+      "port": "river",
+      "format": "png16"
+    },
+    {
+      "node": "n_0004",
+      "port": "lakes",
+      "format": "png16"
+    },
+    {
+      "node": "n_0005",
+      "port": "sea",
+      "format": "png16"
+    },
+    {
+      "node": "n_0005",
+      "port": "shoreline",
+      "format": "png16"
+    },
+    {
+      "node": "n_0006",
+      "port": "height",
+      "format": "exr32"
+    },
+    {
+      "node": "n_0006",
+      "port": "height",
+      "format": "png16"
+    },
+    {
+      "node": "n_0006",
+      "port": "snow",
+      "format": "png16"
+    },
+    {
+      "node": "n_0014",
+      "port": "out",
+      "format": "png8"
+    },
+    {
+      "node": "n_0015",
+      "port": "weights_1_4",
+      "format": "png8"
+    },
+    {
+      "node": "n_0016",
+      "port": "out",
+      "format": "png8"
+    }
+  ],
+  "build": {
+    "resolution": 2049,
+    "folder": "output/river_coast",
+    "tile_size": 2048
+  },
+  "ui": {
+    "preview_resolution": 1024,
+    "viewed_node": "n_0006"
+  }
+}

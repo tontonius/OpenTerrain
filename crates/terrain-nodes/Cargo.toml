@@ -1,0 +1,22 @@
+[package]
+name = "terrain-nodes"
+description = "OpenTerrain engine (forked from LibreTerrain): node library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+terrain-core.workspace = true
+terrain-field.workspace = true
+terrain-sim.workspace = true
+serde_json.workspace = true
+libm.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+exr.workspace = true
+image.workspace = true

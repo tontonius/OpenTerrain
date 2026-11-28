@@ -1,0 +1,503 @@
+{
+  "exports": {
+    "trees-n_0003_points_65.csv": {
+      "bytes": 286,
+      "fnv64": "820452e27fbe7783"
+    },
+    "trees-n_0003_points_65.json": {
+      "bytes": 502,
+      "fnv64": "db7ab2d7fc7d99de"
+    }
+  },
+  "release": "v2026.1.0",
+  "schema": {
+    "output.pack_masks": {
+      "defaults": {},
+      "type_version": 1
+    },
+    "vegetation.debris": {
+      "defaults": {
+        "coverage": 0.8,
+        "dead_zone_weight": 1.0,
+        "patch_size_m": 50.0,
+        "patches": 0.4,
+        "reach_m": 60.0,
+        "rotation_max_deg": 360.0,
+        "rotation_min_deg": 0.0,
+        "scale_max": 1.8,
+        "scale_min": 0.4,
+        "seed": 0,
+        "slope_min_deg": 32.0,
+        "spacing_m": 4.0,
+        "species": "rock",
+        "talus_weight": 1.0
+      },
+      "type_version": 1
+    },
+    "vegetation.grass": {
+      "defaults": {
+        "avoid_peaks": 0.0,
+        "coverage": 0.8,
+        "dead_slope_deg": 38.0,
+        "dead_zones": 0.2,
+        "health": 0.8,
+        "height_falloff_m": 100.0,
+        "height_max_m": 2200.0,
+        "height_min_m": -10000.0,
+        "occupied_mode": "avoid",
+        "occupied_strength": 1.0,
+        "patch_size_m": 40.0,
+        "patches": 0.3,
+        "randomness": 0.3,
+        "rotation_max_deg": 360.0,
+        "rotation_min_deg": 0.0,
+        "scale_max": 1.4,
+        "scale_min": 0.6,
+        "seed": 0,
+        "slope_falloff_deg": 6.0,
+        "slope_max_deg": 45.0,
+        "slope_min_deg": 0.0,
+        "snow_tolerance": 0.2,
+        "spacing_m": 2.0,
+        "species": "grass",
+        "spread_m": 5.0,
+        "water_preference": 0.3
+      },
+      "type_version": 1
+    },
+    "vegetation.shrubs": {
+      "defaults": {
+        "avoid_peaks": 0.2,
+        "coverage": 0.8,
+        "dead_slope_deg": 38.0,
+        "dead_zones": 0.3,
+        "health": 0.8,
+        "height_falloff_m": 100.0,
+        "height_max_m": 1800.0,
+        "height_min_m": -10000.0,
+        "occupied_mode": "avoid",
+        "occupied_strength": 1.0,
+        "patch_size_m": 60.0,
+        "patches": 0.5,
+        "randomness": 0.3,
+        "rotation_max_deg": 360.0,
+        "rotation_min_deg": 0.0,
+        "scale_max": 1.3,
+        "scale_min": 0.7,
+        "seed": 0,
+        "slope_falloff_deg": 6.0,
+        "slope_max_deg": 42.0,
+        "slope_min_deg": 0.0,
+        "snow_tolerance": 0.2,
+        "spacing_m": 3.0,
+        "species": "shrub",
+        "spread_m": 10.0,
+        "water_preference": 0.1
+      },
+      "type_version": 1
+    },
+    "vegetation.trees": {
+      "defaults": {
+        "avoid_peaks": 0.4,
+        "coverage": 0.8,
+        "dead_slope_deg": 38.0,
+        "dead_zones": 0.5,
+        "health": 0.8,
+        "height_falloff_m": 100.0,
+        "height_max_m": 1400.0,
+        "height_min_m": -10000.0,
+        "occupied_mode": "avoid",
+        "occupied_strength": 1.0,
+        "patch_size_m": 150.0,
+        "patches": 0.4,
+        "randomness": 0.3,
+        "rotation_max_deg": 360.0,
+        "rotation_min_deg": 0.0,
+        "scale_max": 1.2,
+        "scale_min": 0.8,
+        "seed": 0,
+        "slope_falloff_deg": 6.0,
+        "slope_max_deg": 35.0,
+        "slope_min_deg": 0.0,
+        "snow_tolerance": 0.2,
+        "spacing_m": 7.0,
+        "species": "tree",
+        "spread_m": 20.0,
+        "water_preference": 0.2
+      },
+      "type_version": 1
+    }
+  },
+  "snapshot": {
+    "129": {
+      "output.pack_masks": {
+        "out": {
+          "bits_fnv64": "e530ebad40866aa7",
+          "count": 66564
+        }
+      },
+      "vegetation.debris": {
+        "density": {
+          "bits_fnv64": "564d39777577e728",
+          "count": 16641
+        },
+        "points": {
+          "bits_fnv64": "a362a299be43bae4",
+          "count": 545,
+          "species": [
+            "release_rock"
+          ]
+        }
+      },
+      "vegetation.grass": {
+        "dead_zones": {
+          "bits_fnv64": "7b4ab22363a1886a",
+          "count": 16641
+        },
+        "density": {
+          "bits_fnv64": "ddc1bcffb2faf71d",
+          "count": 16641
+        },
+        "occupied": {
+          "bits_fnv64": "285b527d24758428",
+          "count": 16641
+        },
+        "points": {
+          "bits_fnv64": "fd798b41d0cd3e85",
+          "count": 584,
+          "species": [
+            "release_grass"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "58ed7081201569d9",
+          "count": 16641
+        }
+      },
+      "vegetation.shrubs": {
+        "dead_zones": {
+          "bits_fnv64": "a324d03f35c9322c",
+          "count": 16641
+        },
+        "density": {
+          "bits_fnv64": "86f36aa09d7bc416",
+          "count": 16641
+        },
+        "occupied": {
+          "bits_fnv64": "53e86a74f53050ef",
+          "count": 16641
+        },
+        "points": {
+          "bits_fnv64": "689c954795cea260",
+          "count": 236,
+          "species": [
+            "release_shrub"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "58ed7081201569d9",
+          "count": 16641
+        }
+      },
+      "vegetation.trees": {
+        "dead_zones": {
+          "bits_fnv64": "3d70e4b5f2177df5",
+          "count": 16641
+        },
+        "density": {
+          "bits_fnv64": "2da0e351009eca6d",
+          "count": 16641
+        },
+        "occupied": {
+          "bits_fnv64": "291c47307f9e7e11",
+          "count": 16641
+        },
+        "points": {
+          "bits_fnv64": "b7a7bb4db3ccd4f1",
+          "count": 2,
+          "species": [
+            "release_pine"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "58ed7081201569d9",
+          "count": 16641
+        }
+      }
+    },
+    "65": {
+      "output.pack_masks": {
+        "out": {
+          "bits_fnv64": "d20337b3fd03728c",
+          "count": 16900
+        }
+      },
+      "vegetation.debris": {
+        "density": {
+          "bits_fnv64": "7b1f99c7f11acb91",
+          "count": 4225
+        },
+        "points": {
+          "bits_fnv64": "f1577353d6ae7d8e",
+          "count": 543,
+          "species": [
+            "release_rock"
+          ]
+        }
+      },
+      "vegetation.grass": {
+        "dead_zones": {
+          "bits_fnv64": "2993ae8b8aa2dee2",
+          "count": 4225
+        },
+        "density": {
+          "bits_fnv64": "8b7fabe00102769c",
+          "count": 4225
+        },
+        "occupied": {
+          "bits_fnv64": "799dbebf20bccc95",
+          "count": 4225
+        },
+        "points": {
+          "bits_fnv64": "4f9f503dfe3abbd9",
+          "count": 839,
+          "species": [
+            "release_grass"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "6dd9c888e0e55561",
+          "count": 4225
+        }
+      },
+      "vegetation.shrubs": {
+        "dead_zones": {
+          "bits_fnv64": "7c05430a8bfb8420",
+          "count": 4225
+        },
+        "density": {
+          "bits_fnv64": "465b9aaaa9fbb1fb",
+          "count": 4225
+        },
+        "occupied": {
+          "bits_fnv64": "bbfe76632ab8f2b6",
+          "count": 4225
+        },
+        "points": {
+          "bits_fnv64": "b37c5d400e701f5b",
+          "count": 341,
+          "species": [
+            "release_shrub"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "6dd9c888e0e55561",
+          "count": 4225
+        }
+      },
+      "vegetation.trees": {
+        "dead_zones": {
+          "bits_fnv64": "5b41ddff4444847d",
+          "count": 4225
+        },
+        "density": {
+          "bits_fnv64": "025b75681c28130b",
+          "count": 4225
+        },
+        "occupied": {
+          "bits_fnv64": "efa188d44c1d833a",
+          "count": 4225
+        },
+        "points": {
+          "bits_fnv64": "8327232692da44c3",
+          "count": 5,
+          "species": [
+            "release_pine"
+          ]
+        },
+        "water": {
+          "bits_fnv64": "6dd9c888e0e55561",
+          "count": 4225
+        }
+      }
+    }
+  },
+  "tiled": {
+    "n_0003.points.0.0": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.0.120": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.0.40": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.0.80": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.120.0": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.120.120": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.120.40": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.120.80": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.40.0": {
+      "bits_fnv64": "6fbf8e003e48930d",
+      "count": 1,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.40.120": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.40.40": {
+      "bits_fnv64": "3a14ba1635400f51",
+      "count": 1,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.40.80": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.80.0": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.80.120": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.80.40": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0003.points.80.80": {
+      "bits_fnv64": "cbf29ce484222325",
+      "count": 0,
+      "species": [
+        "release_pine"
+      ]
+    },
+    "n_0007.out.0.0": {
+      "bits_fnv64": "a6f46f90241a0e6a",
+      "count": 6400
+    },
+    "n_0007.out.0.120": {
+      "bits_fnv64": "ac410bc010784bc4",
+      "count": 1440
+    },
+    "n_0007.out.0.40": {
+      "bits_fnv64": "29bbf4c5aa404c21",
+      "count": 6400
+    },
+    "n_0007.out.0.80": {
+      "bits_fnv64": "d9707546f973b675",
+      "count": 6400
+    },
+    "n_0007.out.120.0": {
+      "bits_fnv64": "f62703e2fd6d869f",
+      "count": 1440
+    },
+    "n_0007.out.120.120": {
+      "bits_fnv64": "583ffd0c06ccd1a7",
+      "count": 324
+    },
+    "n_0007.out.120.40": {
+      "bits_fnv64": "0db5c14596233d60",
+      "count": 1440
+    },
+    "n_0007.out.120.80": {
+      "bits_fnv64": "efb7d3ff45f72395",
+      "count": 1440
+    },
+    "n_0007.out.40.0": {
+      "bits_fnv64": "7f848322622ae33b",
+      "count": 6400
+    },
+    "n_0007.out.40.120": {
+      "bits_fnv64": "6f235442f5d409c7",
+      "count": 1440
+    },
+    "n_0007.out.40.40": {
+      "bits_fnv64": "2f4faae650172081",
+      "count": 6400
+    },
+    "n_0007.out.40.80": {
+      "bits_fnv64": "6966e0177c3167d8",
+      "count": 6400
+    },
+    "n_0007.out.80.0": {
+      "bits_fnv64": "3404f30f25dadec0",
+      "count": 6400
+    },
+    "n_0007.out.80.120": {
+      "bits_fnv64": "66dbff70a63ba675",
+      "count": 1440
+    },
+    "n_0007.out.80.40": {
+      "bits_fnv64": "fc778d9b017f21b2",
+      "count": 6400
+    },
+    "n_0007.out.80.80": {
+      "bits_fnv64": "208d7b9f79795e99",
+      "count": 6400
+    }
+  }
+}

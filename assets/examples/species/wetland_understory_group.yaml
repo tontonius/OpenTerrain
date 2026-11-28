@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/caraqu
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Wetland understory group
+node: vegetation.shrubs
+biome: wetland
+climate_group: wetland
+layer: understory
+description: Estimated understory community group for a wetland scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/caraqu
+classification: group
+species: wetland_understory_group
+coverage: 0.5 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 4 # estimated visual setting

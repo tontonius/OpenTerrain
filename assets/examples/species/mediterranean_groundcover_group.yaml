@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/artcal
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Mediterranean groundcover group
+node: vegetation.grass
+biome: mediterranean
+climate_group: mediterranean
+layer: groundcover
+description: Estimated groundcover community group for a mediterranean scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/artcal
+classification: group
+species: mediterranean_groundcover_group
+coverage: 0.45 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 3 # estimated visual setting

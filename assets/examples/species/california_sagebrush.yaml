@@ -1,0 +1,16 @@
+# LibreTerrain sourced species preset. Taxon and habitat: https://research.fs.usda.gov/feis/species-reviews/artcal
+# Placement coverage and spacing below are visual estimates for a sample world,
+# not measured ecological densities. Adjust them for your scene.
+name: California sagebrush
+node: vegetation.shrubs
+biome: mediterranean
+climate_group: mediterranean
+description: Shrub of California coastal sage scrub with dry summers and wet winters.
+reference: https://research.fs.usda.gov/feis/species-reviews/artcal
+layer: understory
+classification: species
+taxon: Artemisia californica
+species: california_sagebrush
+coverage: 0.55 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 3 # estimated visual setting

@@ -1,0 +1,16 @@
+# LibreTerrain sourced species preset. Taxon and habitat: https://research.fs.usda.gov/feis/species-reviews/caraqu
+# Placement coverage and spacing below are visual estimates for a sample world,
+# not measured ecological densities. Adjust them for your scene.
+name: Water sedge
+node: vegetation.grass
+biome: wetland
+climate_group: wetland
+description: Sedge of boreal and arctic wetlands.
+reference: https://research.fs.usda.gov/feis/species-reviews/caraqu
+layer: groundcover
+classification: species
+taxon: Carex aquatilis
+species: water_sedge_wetland
+coverage: 0.7 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 2 # estimated visual setting

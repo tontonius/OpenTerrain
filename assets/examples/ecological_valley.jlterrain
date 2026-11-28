@@ -1,0 +1,1005 @@
+{
+  "format_version": 2,
+  "app_version": "2026.3.0",
+  "world": {
+    "size_m": [
+      1024.0,
+      1024.0
+    ],
+    "height_range_m": [
+      -50.0,
+      1400.0
+    ],
+    "seed": 202603
+  },
+  "next_node_id": 20,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "height_m": 900.0,
+        "radius_m": 450.0,
+        "roughness": 0.35
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "data.climate",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "base_precip_mm": 1200.0,
+        "sea_level_temp_c": 12.0
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0003",
+      "type": "data.sun_aspect",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        400.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0004",
+      "type": "data.soil",
+      "type_version": 2,
+      "pos": [
+        350.0,
+        400.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0005",
+      "type": "vegetation.biome",
+      "type_version": 1,
+      "pos": [
+        350.0,
+        0.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0006",
+      "type": "vegetation.trees",
+      "type_version": 2,
+      "pos": [
+        750.0,
+        0.0
+      ],
+      "params": {
+        "coverage": 0.75,
+        "health": 0.8,
+        "response_moisture_mode": "gaussian",
+        "response_moisture_optimum": 0.65,
+        "response_moisture_tolerance": 0.4,
+        "response_temperature_mode": "gaussian",
+        "response_temperature_optimum": 12.0,
+        "response_temperature_tolerance": 12.0,
+        "spacing_m": 24.0,
+        "species": "sugar_maple_deciduous"
+      },
+      "species_traits": {
+        "classification": "species",
+        "taxon": "Acer saccharum",
+        "values": {
+          "evergreen": {
+            "value": false,
+            "source": "https://research.fs.usda.gov/feis/species-reviews/acesac"
+          },
+          "maximum_height_m": {
+            "value": 40,
+            "source": "https://research.fs.usda.gov/feis/species-reviews/acesac",
+            "estimated": true
+          },
+          "shade_tolerance": {
+            "value": 5,
+            "source": "https://research.fs.usda.gov/feis/species-reviews/acesac",
+            "estimated": true
+          }
+        }
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0007",
+      "type": "vegetation.shrubs",
+      "type_version": 2,
+      "pos": [
+        1100.0,
+        100.0
+      ],
+      "params": {
+        "coverage": 0.5,
+        "health": 0.8,
+        "response_moisture_mode": "gaussian",
+        "response_moisture_optimum": 0.6,
+        "response_moisture_tolerance": 0.4,
+        "response_temperature_mode": "gaussian",
+        "response_temperature_optimum": 10.0,
+        "response_temperature_tolerance": 12.0,
+        "spacing_m": 18.0,
+        "species": "temperate_deciduous_understory_group"
+      },
+      "species_traits": {
+        "classification": "group"
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0008",
+      "type": "vegetation.grass",
+      "type_version": 2,
+      "pos": [
+        1450.0,
+        200.0
+      ],
+      "params": {
+        "coverage": 0.6,
+        "health": 0.8,
+        "response_moisture_mode": "gaussian",
+        "response_moisture_optimum": 0.5,
+        "response_moisture_tolerance": 0.4,
+        "response_temperature_mode": "gaussian",
+        "response_temperature_optimum": 14.0,
+        "response_temperature_tolerance": 12.0,
+        "spacing_m": 14.0,
+        "species": "temperate_deciduous_groundcover_group"
+      },
+      "species_traits": {
+        "classification": "group"
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0009",
+      "type": "vegetation.merge_plants",
+      "type_version": 1,
+      "pos": [
+        1900.0,
+        300.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_000a",
+      "type": "vegetation.ecosystem",
+      "type_version": 1,
+      "pos": [
+        2250.0,
+        300.0
+      ],
+      "params": {
+        "dispersal_m": 20.0,
+        "max_plants": 50000,
+        "seeds_per_parent": 1,
+        "species_config": "[{\"name\":\"sugar_maple_deciduous\",\"maximum_height_m\":25.0,\"canopy_radius_m\":5.0,\"lifespan_yr\":120.0,\"growth_rate_m_per_yr\":0.65,\"maturity_yr\":15.0,\"shade_tolerance\":0.5,\"drought_tolerance\":0.4,\"optimum_temperature_c\":12.0,\"temperature_tolerance_c\":12.0,\"source\":\"\",\"estimated\":true},{\"name\":\"temperate_deciduous_understory_group\",\"maximum_height_m\":3.0,\"canopy_radius_m\":1.2,\"lifespan_yr\":35.0,\"growth_rate_m_per_yr\":0.4,\"maturity_yr\":5.0,\"shade_tolerance\":0.85,\"drought_tolerance\":0.5,\"optimum_temperature_c\":10.0,\"temperature_tolerance_c\":12.0,\"source\":\"\",\"estimated\":true},{\"name\":\"temperate_deciduous_groundcover_group\",\"maximum_height_m\":1.0,\"canopy_radius_m\":0.4,\"lifespan_yr\":15.0,\"growth_rate_m_per_yr\":0.25,\"maturity_yr\":2.0,\"shade_tolerance\":0.65,\"drought_tolerance\":0.6,\"optimum_temperature_c\":14.0,\"temperature_tolerance_c\":12.0,\"source\":\"\",\"estimated\":true}]",
+        "treeline": true,
+        "years": 8
+      },
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_000b",
+      "type": "primitive.shape",
+      "type_version": 1,
+      "pos": [
+        1500.0,
+        1000.0
+      ],
+      "params": {
+        "base_m": -50.0,
+        "falloff_m": 30.0,
+        "height_m": 1400.0,
+        "size_m": 140.0
+      }
+    },
+    {
+      "id": "n_000c",
+      "type": "simulate.fire",
+      "type_version": 1,
+      "pos": [
+        1900.0,
+        1000.0
+      ],
+      "params": {
+        "event_year": 5,
+        "observation_year": 8,
+        "steps": 4
+      }
+    },
+    {
+      "id": "n_000d",
+      "type": "portal.scalar.years",
+      "type_version": 1,
+      "pos": [
+        2200.0,
+        900.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_000e",
+      "type": "vegetation.instances",
+      "type_version": 1,
+      "pos": [
+        2600.0,
+        300.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_000f",
+      "type": "vegetation.ground_layers",
+      "type_version": 1,
+      "pos": [
+        2600.0,
+        800.0
+      ],
+      "params": {},
+      "tab": "vegetation"
+    },
+    {
+      "id": "n_0010",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0011",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        400.0
+      ],
+      "params": {
+        "preset": "grass"
+      },
+      "tab": "colour"
+    },
+    {
+      "id": "n_0012",
+      "type": "colour.layers",
+      "type_version": 1,
+      "pos": [
+        800.0,
+        0.0
+      ],
+      "params": {},
+      "tab": "colour"
+    },
+    {
+      "id": "n_0013",
+      "type": "output.splat",
+      "type_version": 1,
+      "pos": [
+        800.0,
+        400.0
+      ],
+      "params": {},
+      "tab": "colour"
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0002",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0004",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0007",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0008",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_000a",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_000c",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0010",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "growing_season"
+      ],
+      "to": [
+        "n_000a",
+        "growing_season"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "precipitation"
+      ],
+      "to": [
+        "n_0004",
+        "precipitation"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "precipitation"
+      ],
+      "to": [
+        "n_0005",
+        "precipitation"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "precipitation"
+      ],
+      "to": [
+        "n_0006",
+        "precipitation"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "precipitation"
+      ],
+      "to": [
+        "n_0007",
+        "precipitation"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "precipitation"
+      ],
+      "to": [
+        "n_0008",
+        "precipitation"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "temperature"
+      ],
+      "to": [
+        "n_0005",
+        "temperature"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "temperature"
+      ],
+      "to": [
+        "n_0006",
+        "temperature"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "temperature"
+      ],
+      "to": [
+        "n_0007",
+        "temperature"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "temperature"
+      ],
+      "to": [
+        "n_0008",
+        "temperature"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "temperature"
+      ],
+      "to": [
+        "n_000a",
+        "temperature"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "potential_radiation"
+      ],
+      "to": [
+        "n_0006",
+        "insolation"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "potential_radiation"
+      ],
+      "to": [
+        "n_0007",
+        "insolation"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "potential_radiation"
+      ],
+      "to": [
+        "n_0008",
+        "insolation"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_depth"
+      ],
+      "to": [
+        "n_0006",
+        "soil_depth"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_depth"
+      ],
+      "to": [
+        "n_0007",
+        "soil_depth"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_depth"
+      ],
+      "to": [
+        "n_0008",
+        "soil_depth"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_moisture"
+      ],
+      "to": [
+        "n_0006",
+        "soil_moisture"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_moisture"
+      ],
+      "to": [
+        "n_0007",
+        "soil_moisture"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_moisture"
+      ],
+      "to": [
+        "n_0008",
+        "soil_moisture"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_moisture"
+      ],
+      "to": [
+        "n_000a",
+        "moisture"
+      ]
+    },
+    {
+      "from": [
+        "n_0004",
+        "soil_moisture"
+      ],
+      "to": [
+        "n_000f",
+        "moisture"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "temperate_deciduous"
+      ],
+      "to": [
+        "n_0006",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "temperate_deciduous"
+      ],
+      "to": [
+        "n_0007",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "temperate_deciduous"
+      ],
+      "to": [
+        "n_0008",
+        "area"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "density"
+      ],
+      "to": [
+        "n_000c",
+        "fuel"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "occupied"
+      ],
+      "to": [
+        "n_0007",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_0006",
+        "points"
+      ],
+      "to": [
+        "n_0009",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "occupied"
+      ],
+      "to": [
+        "n_0008",
+        "occupied"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "points"
+      ],
+      "to": [
+        "n_0009",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "density"
+      ],
+      "to": [
+        "n_000f",
+        "undergrowth"
+      ]
+    },
+    {
+      "from": [
+        "n_0008",
+        "points"
+      ],
+      "to": [
+        "n_0009",
+        "c"
+      ]
+    },
+    {
+      "from": [
+        "n_0009",
+        "points"
+      ],
+      "to": [
+        "n_000a",
+        "initial"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "age_class"
+      ],
+      "to": [
+        "n_000f",
+        "age"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "canopy_cover"
+      ],
+      "to": [
+        "n_000f",
+        "canopy"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "light_at_ground"
+      ],
+      "to": [
+        "n_000f",
+        "light"
+      ]
+    },
+    {
+      "from": [
+        "n_000a",
+        "points"
+      ],
+      "to": [
+        "n_000e",
+        "plants"
+      ]
+    },
+    {
+      "from": [
+        "n_000b",
+        "out"
+      ],
+      "to": [
+        "n_000c",
+        "trigger"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "event_year"
+      ],
+      "to": [
+        "n_000d",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000c",
+        "severity"
+      ],
+      "to": [
+        "n_000a",
+        "disturbance"
+      ]
+    },
+    {
+      "from": [
+        "n_000d",
+        "out"
+      ],
+      "to": [
+        "n_000a",
+        "event_year"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "bare"
+      ],
+      "to": [
+        "n_0013",
+        "layer_6"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "dry"
+      ],
+      "to": [
+        "n_0013",
+        "layer_5"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "litter"
+      ],
+      "to": [
+        "n_0013",
+        "layer_2"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "moss"
+      ],
+      "to": [
+        "n_0011",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "moss"
+      ],
+      "to": [
+        "n_0012",
+        "mask_1"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "moss"
+      ],
+      "to": [
+        "n_0013",
+        "layer_3"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "undergrowth"
+      ],
+      "to": [
+        "n_0013",
+        "layer_1"
+      ]
+    },
+    {
+      "from": [
+        "n_000f",
+        "wet"
+      ],
+      "to": [
+        "n_0013",
+        "layer_4"
+      ]
+    },
+    {
+      "from": [
+        "n_0010",
+        "out"
+      ],
+      "to": [
+        "n_0012",
+        "base"
+      ]
+    },
+    {
+      "from": [
+        "n_0011",
+        "out"
+      ],
+      "to": [
+        "n_0012",
+        "color_1"
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "id": "f_0001",
+      "title": "temperate_deciduous biome bundle v1: sugar_maple_deciduous, temperate_deciduous_understory_group, temperate_deciduous_groundcover_group",
+      "pos": [
+        -30.0,
+        -60.0
+      ],
+      "size": [
+        1850.0,
+        1100.0
+      ],
+      "tab": "vegetation"
+    },
+    {
+      "id": "f_0002",
+      "title": "Ecological valley v1 — numeric plant traits are illustrative estimates",
+      "pos": [
+        -50.0,
+        -70.0
+      ],
+      "size": [
+        3100.0,
+        1400.0
+      ],
+      "tab": "vegetation",
+      "nodes": [
+        "n_0002",
+        "n_0003",
+        "n_0004",
+        "n_0005",
+        "n_0006",
+        "n_0007",
+        "n_0008",
+        "n_0009",
+        "n_000a",
+        "n_000d",
+        "n_000e",
+        "n_000f"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0001",
+      "port": "out",
+      "format": "exr32"
+    },
+    {
+      "node": "n_0004",
+      "port": "soil_moisture",
+      "format": "png16"
+    },
+    {
+      "node": "n_000a",
+      "port": "canopy_height",
+      "format": "exr32"
+    },
+    {
+      "node": "n_000a",
+      "port": "light_at_ground",
+      "format": "png16"
+    },
+    {
+      "node": "n_000e",
+      "port": "points",
+      "format": "exr_points"
+    },
+    {
+      "node": "n_000e",
+      "port": "points",
+      "format": "json_attributed"
+    },
+    {
+      "node": "n_0012",
+      "port": "out",
+      "format": "png8"
+    },
+    {
+      "node": "n_0013",
+      "port": "weights_1_4",
+      "format": "png8"
+    }
+  ],
+  "build": {
+    "resolution": 513,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {
+    "graph_tab": "vegetation",
+    "preview_resolution": 512,
+    "viewed_node": "n_000e",
+    "viewed_port": "points"
+  }
+}

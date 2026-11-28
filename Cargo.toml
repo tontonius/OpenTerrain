@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = [
+    # Engine, forked from LibreTerrain (see UPSTREAM.md).
+    "crates/terrain-field",
+    "crates/terrain-core",
+    "crates/terrain-sim",
+    "crates/terrain-nodes",
+    # OpenTerrain's own crates.
+    "crates/terrain-wgpu",
+    "crates/viewport",
+    "crates/openterrain-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+authors = ["OpenTerrain contributors", "EllisonDigital (LibreTerrain engine)"]
+publish = false
+
+[workspace.dependencies]
+terrain-field = { path = "crates/terrain-field" }
+terrain-core = { path = "crates/terrain-core" }
+terrain-sim = { path = "crates/terrain-sim" }
+terrain-nodes = { path = "crates/terrain-nodes" }
+terrain-wgpu = { path = "crates/terrain-wgpu" }
+viewport = { path = "crates/viewport" }
+
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+libm = "0.2"
+exr = "1.73"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+png = "0.18"
+rmp-serde = "1"
+flate2 = "1"
+
+[profile.dev]
+# Terrain maths is far too slow unoptimised; keep debug info but optimise.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

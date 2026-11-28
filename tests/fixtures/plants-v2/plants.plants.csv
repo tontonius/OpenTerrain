@@ -1,0 +1,4 @@
+x,y,z,rotation_deg,scale,species,id,age_yr,height_m,canopy_radius_m,health,wind_stiffness,size_factor
+20,32,-42.25,90,2,synthetic,0000000000000001,10,12,3,0.8,0.25,
+60,32,-42.25,90,2,unknown_dimensions,0123456789abcdef,10,,,0.8,0.25,
+40,32,-42.25,90,2,synthetic,fffffffffffffffe,10,12,3,0.8,0.25,

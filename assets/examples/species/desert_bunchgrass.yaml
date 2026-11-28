@@ -1,0 +1,23 @@
+# LibreTerrain species preset. Altitudes are metres
+# for a world about 0-2,000 m high: adjust them to your world's height range.
+name: Desert bunchgrass
+node: vegetation.grass
+biome: desert
+description: Sparse tussocks gathering in washes and shallow hollows where water collects.
+species: desert_bunchgrass
+coverage: 0.5
+health: 0.5
+water_preference: 0.7
+spread_m: 8
+patches: 0.5
+patch_size_m: 60
+randomness: 0.5
+slope_max_deg: 25
+height_max_m: 1600
+snow_tolerance: 0
+occupied_mode: near
+occupied_strength: 0.5
+dead_zones: 0.2
+spacing_m: 3
+scale_min: 0.5
+scale_max: 1.3

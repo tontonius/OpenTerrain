@@ -1,0 +1,16 @@
+# LibreTerrain sourced species preset. Taxon and habitat: https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A320783-2/general-information
+# Placement coverage and spacing below are visual estimates for a sample world,
+# not measured ecological densities. Adjust them for your scene.
+name: Cacao
+node: vegetation.trees
+biome: tropical rainforest
+climate_group: tropical rainforest
+description: Wet tropical forest tree from Central and South America.
+reference: https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A320783-2/general-information
+layer: understory
+classification: species
+taxon: Theobroma cacao
+species: cacao_rainforest
+coverage: 0.45 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 6 # estimated visual setting

@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A320783-2/general-information
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Tropical Rainforest groundcover group
+node: vegetation.grass
+biome: tropical rainforest
+climate_group: tropical rainforest
+layer: groundcover
+description: Estimated groundcover community group for a tropical rainforest scene.
+reference: https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A320783-2/general-information
+classification: group
+species: tropical_rainforest_groundcover_group
+coverage: 0.7 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 2 # estimated visual setting

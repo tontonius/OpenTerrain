@@ -1,0 +1,20 @@
+# LibreTerrain sourced species preset. Taxon and habitat: https://research.fs.usda.gov/feis/species-reviews/progla
+# Placement coverage and spacing below are visual estimates for a sample world,
+# not measured ecological densities. Adjust them for your scene.
+# Height: FEIS reports a common single-stem form of 6-12 m; 12 m is an approximate display cap, not an absolute maximum.
+name: Honey mesquite
+node: vegetation.trees
+biome: desert
+climate_group: desert
+description: Desert tree or shrub with variable growth form.
+reference: https://research.fs.usda.gov/feis/species-reviews/progla
+layer: canopy
+classification: species
+taxon: Prosopis glandulosa
+species: honey_mesquite
+coverage: 0.3 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 7 # estimated visual setting
+trait_maximum_height_m: 12
+trait_maximum_height_m_source: https://research.fs.usda.gov/feis/species-reviews/progla
+trait_maximum_height_m_estimated: true

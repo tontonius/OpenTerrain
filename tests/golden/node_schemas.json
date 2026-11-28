@@ -1,0 +1,7054 @@
+{
+  "adjust.blur": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "radius_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.clamp": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "high_m": {
+        "default": 1500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "low_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.curve": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "kind": "curve"
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.invert": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "around": {
+        "default": "world",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "world",
+          "input",
+          "pivot"
+        ]
+      },
+      "pivot_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.levels": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "auto_input": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "clamp": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "gamma": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.1
+      },
+      "in_high_m": {
+        "default": 2000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "in_low_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "out_high_m": {
+        "default": 2000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "out_low_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "world_output": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.sharpen": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "amount": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "radius_m": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.terrace": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "offset_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "sharpness": {
+        "default": 0.7,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "step_m": {
+        "default": 120.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.1
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.transform": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "height_scale": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": -10.0
+      },
+      "move_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "move_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "rotation_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": -360.0
+      },
+      "scale": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.warp": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "octaves": {
+        "default": 4,
+        "drivable": false,
+        "kind": "int",
+        "max": 10,
+        "min": 1
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "size_m": {
+        "default": 1500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      },
+      "strength_m": {
+        "default": 300.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "colour.blend": {
+    "inputs": {
+      "a": {
+        "optional": false,
+        "type": "color_map"
+      },
+      "b": {
+        "optional": false,
+        "type": "color_map"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "mode": {
+        "default": "normal",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "normal",
+          "multiply",
+          "screen",
+          "overlay"
+        ]
+      },
+      "opacity": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "colour.colourise": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "gradient": {
+        "default": [
+          [
+            0.0,
+            0.2,
+            0.27,
+            0.13
+          ],
+          [
+            0.3,
+            0.36,
+            0.4,
+            0.2
+          ],
+          [
+            0.55,
+            0.47,
+            0.41,
+            0.31
+          ],
+          [
+            0.78,
+            0.55,
+            0.53,
+            0.5
+          ],
+          [
+            0.9,
+            0.88,
+            0.89,
+            0.91
+          ],
+          [
+            1.0,
+            0.97,
+            0.98,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "kind": "gradient"
+      },
+      "high": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "low": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "preset": {
+        "default": "terrain",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "custom",
+          "terrain",
+          "grass",
+          "rock",
+          "sand",
+          "snow",
+          "desert",
+          "water"
+        ]
+      }
+    },
+    "type_version": 1
+  },
+  "colour.image": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "brightness": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "flip_y": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "path": {
+        "default": "",
+        "drivable": false,
+        "filters": [
+          "*.png ; PNG image",
+          "*.jpg, *.jpeg ; JPEG image",
+          "*.exr ; OpenEXR image"
+        ],
+        "kind": "file"
+      },
+      "saturation": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "colour.layers": {
+    "inputs": {
+      "base": {
+        "optional": false,
+        "type": "color_map"
+      },
+      "color_1": {
+        "optional": true,
+        "type": "color_map"
+      },
+      "color_2": {
+        "optional": true,
+        "type": "color_map"
+      },
+      "color_3": {
+        "optional": true,
+        "type": "color_map"
+      },
+      "color_4": {
+        "optional": true,
+        "type": "color_map"
+      },
+      "mask_1": {
+        "optional": true,
+        "type": "mask"
+      },
+      "mask_2": {
+        "optional": true,
+        "type": "mask"
+      },
+      "mask_3": {
+        "optional": true,
+        "type": "mask"
+      },
+      "mask_4": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "combine.combine": {
+    "inputs": {
+      "a": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "b": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "mode": {
+        "default": "add",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "add",
+          "subtract",
+          "multiply",
+          "max",
+          "min",
+          "blend"
+        ]
+      },
+      "ratio": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.aspect": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "direction_deg": {
+        "default": 270.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "min_slope_deg": {
+        "default": 5.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "sharpness": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 16.0,
+        "min": 0.1
+      }
+    },
+    "type_version": 1
+  },
+  "data.climate": {
+    "inputs": {
+      "baseline_precipitation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "baseline_temperature": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "growing_season": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      },
+      "growing_season_preview": {
+        "optional": false,
+        "type": "mask"
+      },
+      "precipitation": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "precipitation_preview": {
+        "optional": false,
+        "type": "mask"
+      },
+      "temperature": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "temperature_preview": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 64.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 4.0
+      },
+      "base_precip_mm": {
+        "default": 1000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "gdd_base_c": {
+        "default": 5.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 30.0,
+        "min": -20.0
+      },
+      "height_offset_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_scale": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.001
+      },
+      "lapse_rate_c_per_km": {
+        "default": 6.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      },
+      "latitude_deg": {
+        "default": 45.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": -90.0
+      },
+      "north_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "orographic_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "sea_level_temp_c": {
+        "default": 15.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 50.0,
+        "min": -50.0
+      },
+      "seasonal_amplitude_c": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 30.0,
+        "min": 0.0
+      },
+      "transport_detail_m": {
+        "default": 64.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 4.0
+      },
+      "transport_distance_m": {
+        "default": 4000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.curvature": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "mode": {
+        "default": "convex",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "convex",
+          "concave",
+          "both"
+        ]
+      },
+      "radius_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "range_m": {
+        "default": 15.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.01
+      }
+    },
+    "type_version": 1
+  },
+  "data.distance": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "distance_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 0.01
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "mode": {
+        "default": "outside",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "outside",
+          "inside"
+        ]
+      },
+      "profile": {
+        "default": "linear",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "linear",
+          "smooth",
+          "round"
+        ]
+      },
+      "threshold": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.flow": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "accumulation": {
+        "optional": false,
+        "type": "mask"
+      },
+      "basins": {
+        "optional": false,
+        "type": "mask"
+      },
+      "direction": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "method": {
+        "default": "dinf",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "dinf",
+          "d8"
+        ]
+      }
+    },
+    "type_version": 1
+  },
+  "data.height_mask": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "falloff_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "high_m": {
+        "default": 2000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "low_m": {
+        "default": 1000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.occlusion": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "radius_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.rock_hardness": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "hard_hardness": {
+        "default": 0.9,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "layer_thickness_m": {
+        "default": 50.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.01
+      },
+      "offset_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -20000.0
+      },
+      "soft_hardness": {
+        "default": 0.1,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.select_range": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "falloff": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "high": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "low": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.slope": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "falloff_deg": {
+        "default": 5.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "max_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "min_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.soil": {
+    "inputs": {
+      "deposition": {
+        "optional": true,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "hardness": {
+        "optional": true,
+        "type": "mask"
+      },
+      "heat_load": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "precipitation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "wetness": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "bare_rock": {
+        "optional": false,
+        "type": "mask"
+      },
+      "fertility": {
+        "optional": false,
+        "type": "mask"
+      },
+      "scree": {
+        "optional": false,
+        "type": "mask"
+      },
+      "soil_depth": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "soil_moisture": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 64.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 4.0
+      },
+      "base_precip_mm": {
+        "default": 1000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "curvature_scale_m": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.001
+      },
+      "deposition_strength": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "drainage_mm": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "evaporation_mm": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "flow_strength": {
+        "default": 0.25,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "hardness_strength": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "heat_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "holding_capacity_mm_per_m": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 1.0
+      },
+      "legacy_math": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "max_depth_m": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.1
+      },
+      "min_depth_m": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "scree_slope_deg": {
+        "default": 35.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "slope_scale": {
+        "default": 0.7,
+        "drivable": false,
+        "kind": "float",
+        "max": 5.0,
+        "min": 0.01
+      }
+    },
+    "type_version": 2
+  },
+  "data.sun_aspect": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "aspect": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degrees"
+      },
+      "aspect_defined": {
+        "optional": false,
+        "type": "mask"
+      },
+      "heat_load": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "insolation": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre"
+      },
+      "potential_radiation": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      }
+    },
+    "params": {
+      "first_day": {
+        "default": 1,
+        "drivable": false,
+        "kind": "int",
+        "max": 365,
+        "min": 1
+      },
+      "horizon_azimuths": {
+        "default": 16,
+        "drivable": false,
+        "kind": "int",
+        "max": 64,
+        "min": 8
+      },
+      "horizon_distance_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "horizon_step_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "last_day": {
+        "default": 365,
+        "drivable": false,
+        "kind": "int",
+        "max": 365,
+        "min": 1
+      },
+      "latitude_deg": {
+        "default": 40.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 60.0,
+        "min": -60.0
+      },
+      "north_orientation_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 180.0,
+        "min": -180.0
+      },
+      "transmissivity": {
+        "default": 0.9,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "data.wetness": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "water": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "water_distance": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wetness": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "reach_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "stream_area_km2": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.001
+      }
+    },
+    "type_version": 1
+  },
+  "noise.billow": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "basis": {
+        "default": "perlin",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "perlin",
+          "simplex",
+          "value"
+        ]
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "gain": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "lacunarity": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 1.1
+      },
+      "octaves": {
+        "default": 6,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.domain_warp": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "basis": {
+        "default": "perlin",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "perlin",
+          "simplex",
+          "value"
+        ]
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "gain": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "lacunarity": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 1.1
+      },
+      "octaves": {
+        "default": 6,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "warp_m": {
+        "default": 2000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.fbm": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "basis": {
+        "default": "perlin",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "perlin",
+          "simplex",
+          "value"
+        ]
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "gain": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "lacunarity": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 1.1
+      },
+      "octaves": {
+        "default": 6,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.perlin": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.ridged": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "basis": {
+        "default": "perlin",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "perlin",
+          "simplex",
+          "value"
+        ]
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "gain": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "lacunarity": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 1.1
+      },
+      "octaves": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.simplex": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.value": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.voronoi": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "feature_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "jitter": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "mode": {
+        "default": "f1",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "f1",
+          "f1_inverted",
+          "f2_f1",
+          "cells"
+        ]
+      },
+      "offset_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "offset_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "output.normal_map": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "convention": {
+        "default": "opengl",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "opengl",
+          "directx"
+        ]
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "output.pack_masks": {
+    "inputs": {
+      "a": {
+        "optional": true,
+        "type": "mask"
+      },
+      "b": {
+        "optional": true,
+        "type": "mask"
+      },
+      "g": {
+        "optional": true,
+        "type": "mask"
+      },
+      "r": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "output.splat": {
+    "inputs": {
+      "layer_1": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_2": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_3": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_4": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_5": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_6": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_7": {
+        "optional": true,
+        "type": "mask"
+      },
+      "layer_8": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "weight_1": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_2": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_3": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_4": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_5": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_6": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_7": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weight_8": {
+        "optional": false,
+        "type": "mask"
+      },
+      "weights_1_4": {
+        "optional": false,
+        "type": "color_map"
+      },
+      "weights_5_8": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.height": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.mask": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.celsius": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.degree_days": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.degrees": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degrees"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degrees"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.megajoules_per_square_metre": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.megajoules_per_square_metre_per_year": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.metres": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.millimetres_per_year": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.unitless_index": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.watts_per_square_metre": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "portal.scalar.years": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "primitive.cone": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 1500.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "radius_m": {
+        "default": 2500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.constant": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "height_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.file": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "flip_y": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "high_m": {
+        "default": 1000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "low_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "path": {
+        "default": "",
+        "drivable": false,
+        "filters": [
+          "*.exr ; OpenEXR heightmap",
+          "*.png ; PNG heightmap"
+        ],
+        "kind": "file"
+      },
+      "values": {
+        "default": "auto",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "auto",
+          "metres",
+          "normalised"
+        ]
+      },
+      "world_range": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.gradient": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "angle_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "length_m": {
+        "default": 8192.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      },
+      "mode": {
+        "default": "linear",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "linear",
+          "radial"
+        ]
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "profile": {
+        "default": "linear",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "linear",
+          "smooth"
+        ]
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.hemisphere": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 1500.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "radius_m": {
+        "default": 2500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.polygons": {
+    "inputs": {},
+    "outputs": {
+      "mask": {
+        "optional": false,
+        "type": "mask"
+      },
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "falloff_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "overlap": {
+        "default": "top",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "top",
+          "max"
+        ]
+      },
+      "polygons": {
+        "default": [
+          {
+            "height_m": 500.0,
+            "name": "Land",
+            "points": [
+              [
+                -2600.0,
+                -900.0
+              ],
+              [
+                -1500.0,
+                -2300.0
+              ],
+              [
+                400.0,
+                -2500.0
+              ],
+              [
+                2300.0,
+                -1400.0
+              ],
+              [
+                2700.0,
+                700.0
+              ],
+              [
+                1300.0,
+                2400.0
+              ],
+              [
+                -900.0,
+                2100.0
+              ],
+              [
+                -2300.0,
+                1200.0
+              ]
+            ]
+          }
+        ],
+        "drivable": false,
+        "kind": "polygons"
+      }
+    },
+    "type_version": 1
+  },
+  "primitive.shape": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "falloff_m": {
+        "default": 800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 1000.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "rotation_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": -360.0
+      },
+      "shape": {
+        "default": "circle",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "circle",
+          "square",
+          "diamond",
+          "hexagon",
+          "triangle"
+        ]
+      },
+      "size_m": {
+        "default": 2500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.avalanche": {
+    "inputs": {
+      "allowed": {
+        "optional": true,
+        "type": "mask"
+      },
+      "depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "fuel": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "trigger": {
+        "optional": true,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "event_year": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "severity": {
+        "optional": false,
+        "type": "mask"
+      },
+      "time_since": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 2.0
+      },
+      "duration": {
+        "default": 24.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "observation_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "runout_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_threshold_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.fire": {
+    "inputs": {
+      "allowed": {
+        "optional": true,
+        "type": "mask"
+      },
+      "depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "fuel": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "trigger": {
+        "optional": true,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "event_year": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "severity": {
+        "optional": false,
+        "type": "mask"
+      },
+      "time_since": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 2.0
+      },
+      "duration": {
+        "default": 24.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "observation_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "runout_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_threshold_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.flood": {
+    "inputs": {
+      "allowed": {
+        "optional": true,
+        "type": "mask"
+      },
+      "depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "fuel": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "trigger": {
+        "optional": true,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "event_year": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "severity": {
+        "optional": false,
+        "type": "mask"
+      },
+      "time_since": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 2.0
+      },
+      "duration": {
+        "default": 24.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "observation_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "runout_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_threshold_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.grazing": {
+    "inputs": {
+      "allowed": {
+        "optional": true,
+        "type": "mask"
+      },
+      "depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "fuel": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "trigger": {
+        "optional": true,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "event_year": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "severity": {
+        "optional": false,
+        "type": "mask"
+      },
+      "time_since": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 2.0
+      },
+      "duration": {
+        "default": 24.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "observation_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "runout_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_threshold_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.hydraulic": {
+    "inputs": {
+      "hardness": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "sediment": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "creep_m2_yr": {
+        "default": 0.002,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "deposition_rate": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "downcutting": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "duration_kyr": {
+        "default": 1000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "evaporation": {
+        "default": 0.02,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "rainfall_m_yr": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "rock_softness": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "sediment_capacity": {
+        "default": 1.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.lakes": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "lakes": {
+        "optional": false,
+        "type": "mask"
+      },
+      "shore": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "infill": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "min_area_m2": {
+        "default": 5000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000000.0,
+        "min": 0.0
+      },
+      "min_depth_m": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "shore_width_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.landslide": {
+    "inputs": {
+      "allowed": {
+        "optional": true,
+        "type": "mask"
+      },
+      "depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "fuel": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "trigger": {
+        "optional": true,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "event_year": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "severity": {
+        "optional": false,
+        "type": "mask"
+      },
+      "time_since": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 2.0
+      },
+      "duration": {
+        "default": 24.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "observation_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "runout_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_threshold_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 8,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.rivers": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "river": {
+        "optional": false,
+        "type": "mask"
+      },
+      "riverbank": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "bank_width_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "depth_m": {
+        "default": 4.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 500.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "meander_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "source_area_km2": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.001
+      },
+      "width_m": {
+        "default": 40.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.1
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.sea": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "sea": {
+        "optional": false,
+        "type": "mask"
+      },
+      "shallow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "shoreline": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water_surface": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "beach_height_m": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "coastal_erosion": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "from_edges": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "sea_level_m": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "shallow_depth_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.1
+      },
+      "shore_width_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.snow": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "snow": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "depth_m": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.0
+      },
+      "max_slope_deg": {
+        "default": 45.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "melt": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "shade_direction_deg": {
+        "default": 270.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "shade_m": {
+        "default": 250.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "smoothing_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "snow_line_m": {
+        "default": 1200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "transition_m": {
+        "default": 250.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "simulate.thermal": {
+    "inputs": {
+      "hardness": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "debris": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "diffusivity_m2_s": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.0
+      },
+      "duration_s": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 600.0,
+        "min": 0.0
+      },
+      "talus_angle_deg": {
+        "default": 35.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 89.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.canyon": {
+    "inputs": {
+      "in": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "angle_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "depth_m": {
+        "default": 450.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "floor_width_m": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "meander_m": {
+        "default": 900.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "meander_size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 10.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "roughness": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "steps": {
+        "default": 3,
+        "drivable": false,
+        "kind": "int",
+        "max": 12,
+        "min": 0
+      },
+      "surface_m": {
+        "default": 800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "width_m": {
+        "default": 1800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.crater": {
+    "inputs": {
+      "in": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "depth_m": {
+        "default": 300.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "floor": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.9,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "radius_m": {
+        "default": 1200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      },
+      "rim_height_m": {
+        "default": 120.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "rim_width": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.05
+      },
+      "roughness": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.dunes": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "angle_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "asymmetry": {
+        "default": 0.75,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.95,
+        "min": 0.5
+      },
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 35.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "sinuosity_m": {
+        "default": 220.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "variation": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wavelength_m": {
+        "default": 450.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.mountain": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 1800.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "radius_m": {
+        "default": 3500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 10.0
+      },
+      "ridges": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "roughness": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "style": {
+        "default": "alpine",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "alpine",
+          "rounded"
+        ]
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.plateau": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "cliff_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "edge_m": {
+        "default": 600.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 500.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "radius_m": {
+        "default": 2200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 1.0
+      },
+      "roughness": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "talus_height": {
+        "default": 0.35,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "talus_m": {
+        "default": 700.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "terrain.ridge": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "angle_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "height_m": {
+        "default": 1200.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "length_m": {
+        "default": 6000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 10.0
+      },
+      "meander_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "ridges": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "roughness": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "width_m": {
+        "default": 1500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 10.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.biome": {
+    "inputs": {
+      "alpine": {
+        "optional": true,
+        "type": "mask"
+      },
+      "precipitation": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "temperature": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "wetland": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "alpine": {
+        "optional": false,
+        "type": "mask"
+      },
+      "biome": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "boreal": {
+        "optional": false,
+        "type": "mask"
+      },
+      "desert": {
+        "optional": false,
+        "type": "mask"
+      },
+      "mediterranean": {
+        "optional": false,
+        "type": "mask"
+      },
+      "savanna": {
+        "optional": false,
+        "type": "mask"
+      },
+      "temperate_deciduous": {
+        "optional": false,
+        "type": "mask"
+      },
+      "tropical_rainforest": {
+        "optional": false,
+        "type": "mask"
+      },
+      "tundra": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wetland": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "vegetation.canopy": {
+    "inputs": {
+      "plants": {
+        "optional": true,
+        "type": "point_set"
+      }
+    },
+    "outputs": {
+      "age_class": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "cover": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "light": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 16.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 1.0
+      },
+      "max_radius_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.debris": {
+    "inputs": {
+      "area": {
+        "optional": true,
+        "type": "mask"
+      },
+      "dead_zones": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "talus": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      }
+    },
+    "params": {
+      "coverage": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "dead_zone_weight": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "patch_size_m": {
+        "default": 50.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 5.0
+      },
+      "patches": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "reach_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 0.0
+      },
+      "rotation_max_deg": {
+        "default": 360.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "rotation_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "scale_max": {
+        "default": 1.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "scale_min": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_min_deg": {
+        "default": 32.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 4.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.25
+      },
+      "species": {
+        "default": "rock",
+        "drivable": false,
+        "kind": "text"
+      },
+      "talus_weight": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.ecosystem": {
+    "inputs": {
+      "disturbance": {
+        "optional": true,
+        "type": "mask"
+      },
+      "event_year": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "years"
+      },
+      "exposure": {
+        "optional": true,
+        "type": "mask"
+      },
+      "grazing": {
+        "optional": true,
+        "type": "mask"
+      },
+      "growing_season": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "initial": {
+        "optional": true,
+        "type": "point_set"
+      },
+      "light": {
+        "optional": true,
+        "type": "mask"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "seed_area": {
+        "optional": true,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "suitability": {
+        "optional": true,
+        "type": "mask"
+      },
+      "temperature": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "celsius"
+      }
+    },
+    "outputs": {
+      "age_class": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "canopy_cover": {
+        "optional": false,
+        "type": "mask"
+      },
+      "canopy_height": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "density_thinning": {
+        "optional": false,
+        "type": "mask"
+      },
+      "established": {
+        "optional": false,
+        "type": "mask"
+      },
+      "health": {
+        "optional": false,
+        "type": "mask"
+      },
+      "light_at_ground": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      },
+      "rejected_habitat": {
+        "optional": false,
+        "type": "mask"
+      },
+      "seed_arrival": {
+        "optional": false,
+        "type": "mask"
+      },
+      "seed_limited": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 16.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 1.0
+      },
+      "dispersal_m": {
+        "default": 50.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "event_year": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "exposure_strength": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "grazing_duration": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      },
+      "grazing_selectivity": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "grazing_start": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 255,
+        "min": 0
+      },
+      "initialize_legacy": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "interaction_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 200.0,
+        "min": 0.0
+      },
+      "max_plants": {
+        "default": 250000,
+        "drivable": false,
+        "kind": "int",
+        "max": 2000000,
+        "min": 1
+      },
+      "minimum_gdd": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 1.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "seed_rain": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed_spacing_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 1.0
+      },
+      "seeds_per_parent": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 0
+      },
+      "self_thinning": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "snow_strength": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "species_config": {
+        "default": "[]",
+        "drivable": false,
+        "kind": "text"
+      },
+      "treeline": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "wind_strength": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_to_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "years": {
+        "default": 10,
+        "drivable": false,
+        "kind": "int",
+        "max": 256,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.grass": {
+    "inputs": {
+      "area": {
+        "optional": true,
+        "type": "mask"
+      },
+      "aspect": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "degrees"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "insolation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      },
+      "light": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      },
+      "occupied": {
+        "optional": true,
+        "type": "mask"
+      },
+      "precipitation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "soil_depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "soil_moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "temperature": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "water": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "dead_zones": {
+        "optional": false,
+        "type": "mask"
+      },
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "limiting_factor": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "occupied": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      },
+      "suitability_altitude": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_aspect": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_light": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_moisture": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_precipitation": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_slope": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_soil_depth": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_temperature": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "avoid_peaks": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "coverage": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "dead_slope_deg": {
+        "default": 38.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "dead_zones": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "health": {
+        "default": 0.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_falloff_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "height_max_m": {
+        "default": 2200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "height_min_m": {
+        "default": -10000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "occupied_mode": {
+        "default": "avoid",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "avoid",
+          "intermingle",
+          "near"
+        ]
+      },
+      "occupied_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "patch_size_m": {
+        "default": 40.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 5.0
+      },
+      "patches": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "randomness": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_altitude_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_altitude_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_altitude_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "response_altitude_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 30000.0,
+        "min": 0.001
+      },
+      "response_aspect_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_aspect_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_aspect_optimum": {
+        "default": 180.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "response_aspect_tolerance": {
+        "default": 45.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 180.0,
+        "min": 0.001
+      },
+      "response_combination": {
+        "default": "product",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "product",
+          "geometric_mean",
+          "minimum"
+        ]
+      },
+      "response_light_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_light_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_light_optimum": {
+        "default": 700.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.0
+      },
+      "response_light_tolerance": {
+        "default": 350.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.001
+      },
+      "response_moisture_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_moisture_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_moisture_optimum": {
+        "default": 0.5,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_moisture_tolerance": {
+        "default": 0.25,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.001
+      },
+      "response_precipitation_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_precipitation_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_precipitation_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "response_precipitation_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.001
+      },
+      "response_slope_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_slope_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_slope_optimum": {
+        "default": 30.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "response_slope_tolerance": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.001
+      },
+      "response_soil_depth_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_soil_depth_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_soil_depth_optimum": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "response_soil_depth_tolerance": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.001
+      },
+      "response_temperature_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_temperature_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_temperature_optimum": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 50.0,
+        "min": -50.0
+      },
+      "response_temperature_tolerance": {
+        "default": 10.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.001
+      },
+      "rotation_max_deg": {
+        "default": 360.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "rotation_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "scale_max": {
+        "default": 1.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "scale_min": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_falloff_deg": {
+        "default": 6.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "slope_max_deg": {
+        "default": 45.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "slope_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "snow_tolerance": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.25
+      },
+      "species": {
+        "default": "grass",
+        "drivable": false,
+        "kind": "text"
+      },
+      "spread_m": {
+        "default": 5.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 0.0
+      },
+      "water_preference": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    "type_version": 2
+  },
+  "vegetation.ground_layers": {
+    "inputs": {
+      "age": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "canopy": {
+        "optional": true,
+        "type": "mask"
+      },
+      "light": {
+        "optional": true,
+        "type": "mask"
+      },
+      "moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "undergrowth": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "bare": {
+        "optional": false,
+        "type": "mask"
+      },
+      "dry": {
+        "optional": false,
+        "type": "mask"
+      },
+      "litter": {
+        "optional": false,
+        "type": "mask"
+      },
+      "moss": {
+        "optional": false,
+        "type": "mask"
+      },
+      "undergrowth": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wet": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "litter_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      },
+      "moss_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.instances": {
+    "inputs": {
+      "plants": {
+        "optional": true,
+        "type": "point_set"
+      }
+    },
+    "outputs": {
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      },
+      "size_class": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "wind": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 16.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 1.0
+      },
+      "large_height_m": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 150.0,
+        "min": 0.01
+      },
+      "lod_far_m": {
+        "default": 500.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.1
+      },
+      "lod_near_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "small_height_m": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.0
+      },
+      "wind_strength": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.merge_plants": {
+    "inputs": {
+      "a": {
+        "optional": true,
+        "type": "point_set"
+      },
+      "b": {
+        "optional": true,
+        "type": "point_set"
+      },
+      "c": {
+        "optional": true,
+        "type": "point_set"
+      }
+    },
+    "outputs": {
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      }
+    },
+    "params": {
+      "analysis_detail_m": {
+        "default": 16.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1024.0,
+        "min": 1.0
+      }
+    },
+    "type_version": 1
+  },
+  "vegetation.shrubs": {
+    "inputs": {
+      "area": {
+        "optional": true,
+        "type": "mask"
+      },
+      "aspect": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "degrees"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "insolation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      },
+      "light": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      },
+      "occupied": {
+        "optional": true,
+        "type": "mask"
+      },
+      "precipitation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "soil_depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "soil_moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "temperature": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "water": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "dead_zones": {
+        "optional": false,
+        "type": "mask"
+      },
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "limiting_factor": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "occupied": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      },
+      "suitability_altitude": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_aspect": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_light": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_moisture": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_precipitation": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_slope": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_soil_depth": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_temperature": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "avoid_peaks": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "coverage": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "dead_slope_deg": {
+        "default": 38.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "dead_zones": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "health": {
+        "default": 0.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_falloff_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "height_max_m": {
+        "default": 1800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "height_min_m": {
+        "default": -10000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "occupied_mode": {
+        "default": "avoid",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "avoid",
+          "intermingle",
+          "near"
+        ]
+      },
+      "occupied_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "patch_size_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 5.0
+      },
+      "patches": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "randomness": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_altitude_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_altitude_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_altitude_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "response_altitude_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 30000.0,
+        "min": 0.001
+      },
+      "response_aspect_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_aspect_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_aspect_optimum": {
+        "default": 180.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "response_aspect_tolerance": {
+        "default": 45.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 180.0,
+        "min": 0.001
+      },
+      "response_combination": {
+        "default": "product",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "product",
+          "geometric_mean",
+          "minimum"
+        ]
+      },
+      "response_light_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_light_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_light_optimum": {
+        "default": 700.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.0
+      },
+      "response_light_tolerance": {
+        "default": 350.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.001
+      },
+      "response_moisture_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_moisture_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_moisture_optimum": {
+        "default": 0.5,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_moisture_tolerance": {
+        "default": 0.25,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.001
+      },
+      "response_precipitation_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_precipitation_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_precipitation_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "response_precipitation_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.001
+      },
+      "response_slope_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_slope_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_slope_optimum": {
+        "default": 30.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "response_slope_tolerance": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.001
+      },
+      "response_soil_depth_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_soil_depth_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_soil_depth_optimum": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "response_soil_depth_tolerance": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.001
+      },
+      "response_temperature_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_temperature_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_temperature_optimum": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 50.0,
+        "min": -50.0
+      },
+      "response_temperature_tolerance": {
+        "default": 10.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.001
+      },
+      "rotation_max_deg": {
+        "default": 360.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "rotation_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "scale_max": {
+        "default": 1.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "scale_min": {
+        "default": 0.7,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_falloff_deg": {
+        "default": 6.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "slope_max_deg": {
+        "default": 42.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "slope_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "snow_tolerance": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 3.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.25
+      },
+      "species": {
+        "default": "shrub",
+        "drivable": false,
+        "kind": "text"
+      },
+      "spread_m": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 0.0
+      },
+      "water_preference": {
+        "default": 0.1,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    "type_version": 2
+  },
+  "vegetation.trees": {
+    "inputs": {
+      "area": {
+        "optional": true,
+        "type": "mask"
+      },
+      "aspect": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "degrees"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "insolation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      },
+      "light": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      },
+      "occupied": {
+        "optional": true,
+        "type": "mask"
+      },
+      "precipitation": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      },
+      "snow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "soil_depth": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "metres"
+      },
+      "soil_moisture": {
+        "optional": true,
+        "type": "mask"
+      },
+      "temperature": {
+        "optional": true,
+        "type": "scalar_field",
+        "unit": "celsius"
+      },
+      "water": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "dead_zones": {
+        "optional": false,
+        "type": "mask"
+      },
+      "density": {
+        "optional": false,
+        "type": "mask"
+      },
+      "limiting_factor": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      },
+      "occupied": {
+        "optional": false,
+        "type": "mask"
+      },
+      "points": {
+        "optional": false,
+        "type": "point_set"
+      },
+      "suitability_altitude": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_aspect": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_light": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_moisture": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_precipitation": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_slope": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_soil_depth": {
+        "optional": false,
+        "type": "mask"
+      },
+      "suitability_temperature": {
+        "optional": false,
+        "type": "mask"
+      },
+      "water": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "avoid_peaks": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "coverage": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "dead_slope_deg": {
+        "default": 38.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "dead_zones": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "health": {
+        "default": 0.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_falloff_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "height_max_m": {
+        "default": 1400.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "height_min_m": {
+        "default": -10000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "occupied_mode": {
+        "default": "avoid",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "avoid",
+          "intermingle",
+          "near"
+        ]
+      },
+      "occupied_strength": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "patch_size_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 5.0
+      },
+      "patches": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "randomness": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_altitude_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_altitude_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_altitude_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "response_altitude_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 30000.0,
+        "min": 0.001
+      },
+      "response_aspect_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_aspect_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_aspect_optimum": {
+        "default": 180.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "response_aspect_tolerance": {
+        "default": 45.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 180.0,
+        "min": 0.001
+      },
+      "response_combination": {
+        "default": "product",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "product",
+          "geometric_mean",
+          "minimum"
+        ]
+      },
+      "response_light_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_light_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_light_optimum": {
+        "default": 700.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.0
+      },
+      "response_light_tolerance": {
+        "default": 350.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1400.0,
+        "min": 0.001
+      },
+      "response_moisture_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_moisture_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_moisture_optimum": {
+        "default": 0.5,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "response_moisture_tolerance": {
+        "default": 0.25,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.001
+      },
+      "response_precipitation_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_precipitation_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_precipitation_optimum": {
+        "default": 1000.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "response_precipitation_tolerance": {
+        "default": 500.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.001
+      },
+      "response_slope_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_slope_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_slope_optimum": {
+        "default": 30.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "response_slope_tolerance": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.001
+      },
+      "response_soil_depth_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_soil_depth_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_soil_depth_optimum": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "response_soil_depth_tolerance": {
+        "default": 1.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.001
+      },
+      "response_temperature_curve": {
+        "default": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "curve"
+      },
+      "response_temperature_mode": {
+        "default": "legacy",
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "enum",
+        "options": [
+          "legacy",
+          "gaussian",
+          "curve"
+        ]
+      },
+      "response_temperature_optimum": {
+        "default": 15.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 50.0,
+        "min": -50.0
+      },
+      "response_temperature_tolerance": {
+        "default": 10.0,
+        "drivable": false,
+        "group": "Habitat responses",
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.001
+      },
+      "rotation_max_deg": {
+        "default": 360.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "rotation_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "scale_max": {
+        "default": 1.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "scale_min": {
+        "default": 0.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.01
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope_falloff_deg": {
+        "default": 6.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "slope_max_deg": {
+        "default": 35.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "slope_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 90.0,
+        "min": 0.0
+      },
+      "snow_tolerance": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 7.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.25
+      },
+      "species": {
+        "default": "tree",
+        "drivable": false,
+        "kind": "text"
+      },
+      "spread_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2000.0,
+        "min": 0.0
+      },
+      "water_preference": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    "type_version": 2
+  }
+}

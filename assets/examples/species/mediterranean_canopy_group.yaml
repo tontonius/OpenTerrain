@@ -1,0 +1,15 @@
+# Illustrated community group. Climate exemplar: https://research.fs.usda.gov/feis/species-reviews/artcal
+# Group composition and all placement values below are estimates, not field measurements.
+# This is not a species-level ecological calibration.
+name: Mediterranean canopy group
+node: vegetation.trees
+biome: mediterranean
+climate_group: mediterranean
+layer: canopy
+description: Estimated canopy community group for a mediterranean scene.
+reference: https://research.fs.usda.gov/feis/species-reviews/artcal
+classification: group
+species: mediterranean_canopy_group
+coverage: 0.35 # estimated visual setting
+health: 0.8 # estimated visual setting
+spacing_m: 12 # estimated visual setting

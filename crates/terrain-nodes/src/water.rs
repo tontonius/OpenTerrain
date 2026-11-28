@@ -1,0 +1,592 @@
+//! Water and hydrology nodes: flow, lakes, rivers, sea, snow and wetness.
+//! The simulations are in `terrain_sim::hydrology`, `coast` and `snow`.
+
+use std::sync::{Arc, Mutex, Weak};
+
+use terrain_core::error::{CoreError, Result};
+use terrain_core::{
+    EvalContext, Grid, GridSpec, NodeKind, NodeSchema, Outputs, ParamDef, PortDef, PortType, Value,
+};
+use terrain_sim::coast as sea;
+use terrain_sim::hydrology::drainage::{Drainage, simulation_spec};
+use terrain_sim::hydrology::{flow, lakes, rivers, wetness};
+use terrain_sim::snow;
+
+use crate::common::{Progress, solved};
+
+fn fail(ctx: &EvalContext, message: &str) -> CoreError {
+    CoreError::NodeFailed {
+        node: ctx.node_id.into(),
+        message: message.into(),
+    }
+}
+
+/// The terrain input, checked to be finite.
+fn terrain<'a>(ctx: &'a EvalContext) -> Result<&'a Grid> {
+    let g = ctx.input_grid("in")?.as_ref();
+    solved(ctx, terrain_sim::check_terrain(ctx.spec, g))?;
+    Ok(g)
+}
+
+/// "Detail size": the fixed grid drainage is computed on.
+fn detail_param(default: f64) -> ParamDef {
+    ParamDef::metres("detail_m", "Detail size", default, 1.0, 1000.0).describe(
+        "Cell size water is routed at, in metres: about the width of the smallest streams. Smaller is \
+         slower. The result is the same at any preview or build resolution.",
+    )
+}
+
+/// The terrain a world pass ran on.
+fn world_terrain<'w>(ctx: &EvalContext, world: &'w terrain_core::WorldPass) -> Result<&'w Arc<Grid>> {
+    world
+        .inputs
+        .get("in")
+        .map(|v| v.grid())
+        .ok_or_else(|| fail(ctx, "the world pass has no terrain"))
+}
+
+/// An analysis of a world pass's terrain (lakes, river courses), kept while
+/// that terrain exists so every tile of a build shares one.
+pub(crate) struct Memo<T> {
+    slot: Mutex<Option<(Weak<Grid>, Arc<T>)>>,
+}
+
+impl<T> Default for Memo<T> {
+    fn default() -> Self {
+        Self {
+            slot: Mutex::new(None),
+        }
+    }
+}
+
+impl<T> Memo<T> {
+    fn get(&self, terrain: &Arc<Grid>, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((held, value)) = slot.as_ref()
+            // Alive, so the same address is the same terrain.
+            && held.upgrade().is_some_and(|g| Arc::ptr_eq(&g, terrain))
+        {
+            return Ok(value.clone());
+        }
+        let value = Arc::new(make()?);
+        *slot = Some((Arc::downgrade(terrain), value.clone()));
+        Ok(value)
+    }
+}
+
+fn mask(grid: Grid) -> Value {
+    Value::Mask(Arc::new(grid.map(|v| v.clamp(0.0, 1.0))))
+}
+
+/// A Heightfield output.
+fn heightfield(grid: Grid) -> Value {
+    Value::Heightfield(Arc::new(grid))
+}
+
+// ---- Lakes ------------------------------------------------------------------
+
+/// Fill the terrain's depressions with water up to where each would spill.
+pub struct Lakes {
+    schema: NodeSchema,
+    memo: Memo<lakes::Plan>,
+}
+
+impl Default for Lakes {
+    fn default() -> Self {
+        Self {
+            memo: Memo::default(),
+            schema: NodeSchema {
+                type_id: "simulate.lakes".into(),
+                type_version: 1,
+                label: "Lakes".into(),
+                category: "Simulate".into(),
+                description:
+                    "Fills hollows with water up to the level where each would overflow. Height is the \
+                              lake bed (flattened by sediment), Water surface the lake level (the ground \
+                              elsewhere), Lakes is white on water and Shore along the waterline."
+                        .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("height", "Height", PortType::Heightfield),
+                    PortDef::new("water_surface", "Water surface", PortType::Heightfield),
+                    PortDef::new("lakes", "Lakes", PortType::Mask),
+                    PortDef::new("shore", "Shore", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::metres("min_depth_m", "Min depth", 1.0, 0.0, 1000.0)
+                        .describe("Hollows shallower than this at their deepest point stay dry."),
+                    ParamDef::float("min_area_m2", "Min area", 5000.0, 0.0, 1.0e9)
+                        .unit("m²")
+                        .describe("Lakes smaller than this stay dry, so puddles don't clutter the map."),
+                    ParamDef::float("infill", "Sediment infill", 0.3, 0.0, 1.0).describe(
+                        "Share of each lake's depth filled with sediment, giving it a flat floor. \
+                         0 keeps the original bed; 1 fills the lake to its surface.",
+                    ),
+                    ParamDef::metres("shore_width_m", "Shore width", 30.0, 0.0, 10_000.0)
+                        .describe("Width of the Shore mask on each side of the waterline, in metres."),
+                    detail_param(8.0),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+fn lake_settings(ctx: &EvalContext) -> lakes::Settings {
+    lakes::Settings {
+        min_depth_m: ctx.f64("min_depth_m"),
+        min_area_m2: ctx.f64("min_area_m2"),
+        infill: ctx.f64("infill"),
+        shore_width_m: ctx.f64("shore_width_m"),
+    }
+}
+
+fn lake_outputs(out: lakes::Output) -> Outputs {
+    Outputs::from([
+        ("height".into(), heightfield(out.height)),
+        ("water_surface".into(), heightfield(out.water_surface)),
+        ("lakes".into(), mask(out.lakes)),
+        ("shore".into(), mask(out.shore)),
+    ])
+}
+
+impl NodeKind for Lakes {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
+        Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
+    }
+    fn finish_reach(&self, ctx: &EvalContext) -> f64 {
+        ctx.f64("shore_width_m") + 2.0 * crate::common::cell_m(ctx)
+    }
+    fn finish_tile(&self, ctx: &EvalContext, world: &terrain_core::WorldPass) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        let coarse = world_terrain(ctx, world)?;
+        let s = lake_settings(ctx);
+        let plan = self.memo.get(coarse, || {
+            solved(ctx, lakes::plan(&Drainage::whole(coarse), &s, &Progress(ctx)))
+        })?;
+        Ok(lake_outputs(lakes::draw(ctx.spec, t, &plan, &s)))
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        ctx.report_progress(0.0);
+        let s = lake_settings(ctx);
+        let drainage = Drainage::new(t, ctx.f64("detail_m"));
+        let plan = solved(ctx, lakes::plan(&drainage, &s, &Progress(ctx)))?;
+        let outputs = lake_outputs(lakes::draw(ctx.spec, t, &plan, &s));
+        ctx.report_progress(1.0);
+        Ok(outputs)
+    }
+}
+
+// ---- Rivers -----------------------------------------------------------------
+
+/// Carve river channels where enough water collects.
+pub struct Rivers {
+    schema: NodeSchema,
+    memo: Memo<Vec<rivers::Reach>>,
+}
+
+impl Default for Rivers {
+    fn default() -> Self {
+        Self {
+            memo: Memo::default(),
+            schema: NodeSchema {
+                type_id: "simulate.rivers".into(),
+                type_version: 1,
+                label: "Rivers".into(),
+                category: "Simulate".into(),
+                description: "Carves river channels where the water draining through a point exceeds Source \
+                              area, widening and deepening downstream. Rivers run to the world's edges, \
+                              crossing hollows at their spill level. Outputs the carved Height, the Water \
+                              surface, the River mask and a Riverbank mask."
+                    .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("height", "Height", PortType::Heightfield),
+                    PortDef::new("water_surface", "Water surface", PortType::Heightfield),
+                    PortDef::new("river", "River", PortType::Mask),
+                    PortDef::new("riverbank", "Riverbank", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::float("source_area_km2", "Source area", 0.5, 0.001, 10_000.0)
+                        .unit("km²")
+                        .describe(
+                            "Area that must drain through a point before a river starts there. Smaller \
+                             values give more, smaller streams.",
+                        ),
+                    ParamDef::metres("width_m", "Width", 40.0, 0.1, 5000.0).describe(
+                        "Width of the largest rivers (draining 1000 × Source area), in metres. Streams \
+                         start at a tenth of this.",
+                    ),
+                    ParamDef::metres("depth_m", "Depth", 4.0, 0.0, 500.0)
+                        .describe("Depth of the largest rivers below their water surface, in metres."),
+                    ParamDef::metres("bank_width_m", "Bank width", 20.0, 0.0, 5000.0)
+                        .describe("Width of the sloping bank beside each river, and of the Riverbank mask."),
+                    ParamDef::metres("meander_m", "Meander", 30.0, 0.0, 1000.0).describe(
+                        "How far rivers wander from the valley line, in metres, in bends about 12 times as \
+                         long. 0 follows the drainage exactly.",
+                    ),
+                    detail_param(8.0),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+fn river_settings(ctx: &EvalContext) -> rivers::Settings {
+    rivers::Settings {
+        source_area_km2: ctx.f64("source_area_km2"),
+        width_m: ctx.f64("width_m"),
+        depth_m: ctx.f64("depth_m"),
+        bank_width_m: ctx.f64("bank_width_m"),
+        meander_m: ctx.f64("meander_m"),
+    }
+}
+
+fn river_outputs(out: rivers::Output) -> Outputs {
+    Outputs::from([
+        ("height".into(), heightfield(out.height)),
+        ("water_surface".into(), heightfield(out.water_surface)),
+        ("river".into(), mask(out.river)),
+        ("riverbank".into(), mask(out.riverbank)),
+    ])
+}
+
+impl NodeKind for Rivers {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
+        Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
+    }
+    fn finish_tile(&self, ctx: &EvalContext, world: &terrain_core::WorldPass) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        let coarse = world_terrain(ctx, world)?;
+        let s = river_settings(ctx);
+        let reaches = self.memo.get(coarse, || {
+            solved(
+                ctx,
+                rivers::plan(&Drainage::whole(coarse), &s, ctx.seed, &Progress(ctx)),
+            )
+        })?;
+        Ok(river_outputs(rivers::draw(ctx.spec, t, &reaches, &s)))
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        ctx.report_progress(0.0);
+        let s = river_settings(ctx);
+        let drainage = Drainage::new(t, ctx.f64("detail_m"));
+        let reaches = solved(ctx, rivers::plan(&drainage, &s, ctx.seed, &Progress(ctx)))?;
+        ctx.report_progress(0.4);
+        let outputs = river_outputs(rivers::draw(ctx.spec, t, &reaches, &s));
+        ctx.report_progress(1.0);
+        Ok(outputs)
+    }
+}
+
+// ---- Sea --------------------------------------------------------------------
+
+/// Flood everything below sea level (that the sea can reach) and shape the coast.
+pub struct Sea {
+    schema: NodeSchema,
+}
+
+impl Default for Sea {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "simulate.sea".into(),
+                type_version: 1,
+                label: "Sea".into(),
+                category: "Simulate".into(),
+                description: "Floods the terrain below Sea level from the world's edges and wears the land \
+                              just above it into beaches. Outputs the coast-worn Height, the Water surface, \
+                              the Sea mask, a Shallows mask (fading with depth) and a Shoreline mask."
+                    .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("height", "Height", PortType::Heightfield),
+                    PortDef::new("water_surface", "Water surface", PortType::Heightfield),
+                    PortDef::new("sea", "Sea", PortType::Mask),
+                    PortDef::new("shallow", "Shallows", PortType::Mask),
+                    PortDef::new("shoreline", "Shoreline", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::metres("sea_level_m", "Sea level", 200.0, -10_000.0, 20_000.0)
+                        .describe("Height of the sea surface, in metres."),
+                    ParamDef::bool("from_edges", "Only from edges", true).describe(
+                        "Flood only ground the sea can reach from the world's edges. Off: everything below \
+                         sea level is sea, even inland hollows.",
+                    ),
+                    ParamDef::metres("shallow_depth_m", "Shallows depth", 30.0, 0.1, 10_000.0)
+                        .describe("Depth at which the Shallows mask fades to black."),
+                    ParamDef::metres("shore_width_m", "Shore width", 60.0, 0.0, 10_000.0).describe(
+                        "Width of the Shoreline mask on each side of the waterline, and how far inland \
+                         the coast is worn.",
+                    ),
+                    ParamDef::metres("beach_height_m", "Beach height", 10.0, 0.0, 1000.0)
+                        .describe("Land up to this far above sea level near the coast is worn into beaches."),
+                    ParamDef::float("coastal_erosion", "Coastal erosion", 0.6, 0.0, 1.0).describe(
+                        "How much the coast is flattened towards sea level. 0 leaves it unchanged.",
+                    ),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+impl NodeKind for Sea {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        let s = sea::Settings {
+            sea_level_m: ctx.f32("sea_level_m"),
+            from_edges: ctx.bool("from_edges"),
+            shallow_depth_m: ctx.f32("shallow_depth_m"),
+            shore_width_m: ctx.f64("shore_width_m"),
+            beach_height_m: ctx.f32("beach_height_m"),
+            coastal_erosion: ctx.f32("coastal_erosion"),
+        };
+        let out = solved(ctx, sea::solve(t, &s, &Progress(ctx)))?;
+        Ok(Outputs::from([
+            ("height".into(), heightfield(out.height)),
+            ("water_surface".into(), heightfield(out.water_surface)),
+            ("sea".into(), mask(out.sea)),
+            ("shallow".into(), mask(out.shallow)),
+            ("shoreline".into(), mask(out.shoreline)),
+        ]))
+    }
+}
+
+// ---- Snow -------------------------------------------------------------------
+
+/// Snow cover by altitude, slope and aspect, with melt.
+pub struct Snow {
+    schema: NodeSchema,
+}
+
+impl Default for Snow {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "simulate.snow".into(),
+                type_version: 1,
+                label: "Snow".into(),
+                category: "Simulate".into(),
+                description:
+                    "Snow settles above the Snow line, lower on slopes facing away from the sun, and \
+                              slides off cliffs; Melt clears thin snow first. Outputs the snow-covered \
+                              Height and the Snow mask."
+                        .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("height", "Height", PortType::Heightfield),
+                    PortDef::new("snow", "Snow", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::metres("snow_line_m", "Snow line", 1200.0, -10_000.0, 20_000.0)
+                        .describe("Height above which snow settles, in metres."),
+                    ParamDef::metres("transition_m", "Transition", 250.0, 0.0, 10_000.0)
+                        .describe("Height over which snow thins out around the snow line."),
+                    ParamDef::float("max_slope_deg", "Max slope", 45.0, 0.0, 90.0)
+                        .unit("°")
+                        .describe("Snow slides off ground steeper than this."),
+                    crate::common::angle_param(
+                        "shade_direction_deg",
+                        "Shaded side",
+                        270.0,
+                        "Direction the shaded slopes face (away from the sun). 270° is up in the 2D view.",
+                    ),
+                    ParamDef::metres("shade_m", "Shade effect", 250.0, 0.0, 10_000.0).describe(
+                        "How much lower the snow line is on slopes facing the shaded side (and higher on \
+                         sunny ones), in metres.",
+                    ),
+                    ParamDef::float("melt", "Melt", 0.2, 0.0, 1.0)
+                        .describe("Clears thin snow first. 1 melts everything."),
+                    ParamDef::metres("depth_m", "Depth", 2.0, 0.0, 100.0)
+                        .describe("Depth of full snow cover, added to the height, in metres."),
+                    ParamDef::metres("smoothing_m", "Smoothing", 20.0, 0.0, 1000.0)
+                        .describe("Softens the snow cover's edges over this distance, in metres."),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+impl NodeKind for Snow {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn reach(&self, ctx: &EvalContext) -> terrain_core::Reach {
+        let smoothing = ctx.f64("smoothing_m").max(0.0);
+        terrain_core::Reach::Local(crate::common::blur_reach(smoothing) + crate::common::cell_m(ctx))
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        let s = snow::Settings {
+            snow_line_m: ctx.f32("snow_line_m"),
+            transition_m: ctx.f32("transition_m"),
+            max_slope_deg: ctx.f32("max_slope_deg"),
+            shade_direction_deg: ctx.f64("shade_direction_deg"),
+            shade_m: ctx.f32("shade_m"),
+            melt: ctx.f32("melt"),
+            depth_m: ctx.f32("depth_m"),
+            smoothing_m: ctx.f64("smoothing_m"),
+        };
+        let out = snow::solve(t, &s);
+        Ok(Outputs::from([
+            ("height".into(), heightfield(out.height)),
+            ("snow".into(), mask(out.snow)),
+        ]))
+    }
+}
+
+// ---- Wetness ----------------------------------------------------------------
+
+/// How damp the ground is, from drainage and nearness to water.
+pub struct Wetness {
+    schema: NodeSchema,
+}
+
+impl Default for Wetness {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "data.wetness".into(),
+                type_version: 1,
+                label: "Wetness".into(),
+                category: "Data".into(),
+                description: "How damp the ground is, for placing vegetation: white where water collects \
+                              (large drained area on gentle ground) and near water. Water is the Water mask \
+                              if connected (e.g. a River, Lakes or Sea mask), plus streams. Water distance \
+                              is black at the water, white Reach metres away."
+                    .into(),
+                inputs: vec![
+                    PortDef::new("in", "Terrain", PortType::Heightfield),
+                    PortDef::new("water", "Water", PortType::Mask).optional(),
+                ],
+                outputs: vec![
+                    PortDef::new("wetness", "Wetness", PortType::Mask),
+                    PortDef::new("water_distance", "Water distance", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::metres("reach_m", "Reach", 150.0, 1.0, 100_000.0)
+                        .describe("How far from water the ground stays damp, in metres."),
+                    ParamDef::float("stream_area_km2", "Stream area", 0.5, 0.001, 100_000.0)
+                        .unit("km²")
+                        .describe("Drained area at which a stream counts as water."),
+                    detail_param(8.0),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+impl NodeKind for Wetness {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
+        Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        ctx.report_progress(0.0);
+        let s = wetness::Settings {
+            reach_m: ctx.f64("reach_m"),
+            stream_area_km2: ctx.f64("stream_area_km2"),
+            detail_m: ctx.f64("detail_m"),
+        };
+        let water = ctx.input("water").map(|v| v.grid().as_ref());
+        let out = solved(ctx, wetness::solve(t, water, &s, &Progress(ctx)))?;
+        Ok(Outputs::from([
+            ("wetness".into(), mask(out.wetness)),
+            ("water_distance".into(), mask(out.water_distance)),
+        ]))
+    }
+}
+
+// ---- Flow -------------------------------------------------------------------
+
+/// Flow accumulation, flow direction and drainage basins.
+pub struct Flow {
+    schema: NodeSchema,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "data.flow".into(),
+                type_version: 1,
+                label: "Flow".into(),
+                category: "Data".into(),
+                description: "Where rain would run: Flow is bright along streams and rivers (the area \
+                              draining through each point, on a log scale), Direction is the way water \
+                              flows (0..1 = 0..360°, 0° = +X), and Basins gives each drainage basin its own \
+                              value. Pits fill until they spill; water leaves at the world's edges."
+                    .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("accumulation", "Flow", PortType::Mask),
+                    PortDef::new("direction", "Direction", PortType::Mask),
+                    PortDef::new("basins", "Basins", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::choice(
+                        "method",
+                        "Method",
+                        "dinf",
+                        &[("dinf", "D-infinity (smooth)"), ("d8", "D8 (single path)")],
+                    )
+                    .describe(
+                        "D-infinity splits water between two downhill neighbours, so flow spreads on open \
+                         slopes; D8 sends it all one way, giving sharp single-cell streams.",
+                    ),
+                    detail_param(8.0),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+impl NodeKind for Flow {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
+        Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
+    }
+    fn upsample(&self, output: &PortDef) -> terrain_core::Upsample {
+        match output.key.as_str() {
+            "direction" | "basins" => terrain_core::Upsample::Nearest,
+            _ => terrain_core::Upsample::Bilinear,
+        }
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        ctx.report_progress(0.0);
+        let s = flow::Settings {
+            d_inf: ctx.choice("method") == "dinf",
+            detail_m: ctx.f64("detail_m"),
+        };
+        let out = solved(ctx, flow::solve(t, &s, &Progress(ctx)))?;
+        let outputs = Outputs::from([
+            ("accumulation".into(), mask(out.accumulation)),
+            ("direction".into(), mask(out.direction)),
+            ("basins".into(), mask(out.basins)),
+        ]);
+        ctx.report_progress(1.0);
+        Ok(outputs)
+    }
+}
