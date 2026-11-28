@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI (gpui-pre 0.3) uses std APIs newer than Rust 1.95.
+channel = "1.100.1"
+profile = "minimal"

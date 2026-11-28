@@ -27,10 +27,8 @@ cargo run --release -p openterrain-cli -- render tests/format/v1/river_coast.lte
 
 ## Roadmap
 
-1. Spike: show a wgpu texture inside a GPUI view on macOS at 120 fps (fallback: egui).
-2. `terrain-wgpu`: run the existing GPU nodes on wgpu.
-3. Viewport on the shared wgpu device.
-4. GPU erosion without grid-aligned artifacts.
+See [ROADMAP.md](ROADMAP.md). M0 (wgpu viewport inside GPUI at 120 fps) has
+passed; see [spikes/gpui-viewport](spikes/gpui-viewport/README.md).
 
 ## License
 
