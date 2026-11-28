@@ -37,49 +37,53 @@ fn export(p: &mut Project, node: &str, ports: &[&str]) {
     }
 }
 
-/// A plateau of layered rock, uplifted while rivers cut canyons into it from
-/// the low south edge.
+/// A high plateau of layered rock beside a low outlet: rivers cut canyons
+/// back into it from the escarpment (base-level fall, no uplift).
 fn canyonlands(reg: &NodeRegistry) -> Project {
     let mut p = Project {
         world: World {
             size_m: [8192.0, 8192.0],
-            height_range_m: [0.0, 1600.0],
+            height_range_m: [0.0, 1200.0],
             seed: 4021,
         },
         ..Default::default()
     };
-    let tilt = node(&mut p, reg, "primitive.gradient", &[("height_m", f(350.0)), ("angle_deg", f(90.0))], 0.0);
+    let scarp = node(
+        &mut p,
+        reg,
+        "primitive.gradient",
+        &[("height_m", f(800.0)), ("angle_deg", f(90.0)), ("length_m", f(2500.0))],
+        0.0,
+    );
     let relief = node(
         &mut p,
         reg,
         "noise.fbm",
-        &[("feature_size_m", f(1800.0)), ("height_m", f(90.0)), ("base_m", f(250.0))],
+        &[("feature_size_m", f(1500.0)), ("height_m", f(60.0)), ("base_m", f(100.0))],
         0.0,
     );
     let base = node(&mut p, reg, "combine.combine", &[], 200.0);
-    link(&mut p, reg, &tilt, &base, "a");
+    link(&mut p, reg, &scarp, &base, "a");
     link(&mut p, reg, &relief, &base, "b");
-    let warp = node(&mut p, reg, "noise.fbm", &[("feature_size_m", f(1800.0)), ("height_m", f(50.0))], 200.0);
+    let warp = node(&mut p, reg, "noise.fbm", &[("feature_size_m", f(1800.0)), ("height_m", f(30.0))], 200.0);
     let fluvial = node(
         &mut p,
         reg,
         "simulate.fluvial",
         &[
-            ("duration_kyr", f(1000.0)),
-            ("time_steps", ParamValue::Int(1000)),
-            ("uplift_mm_yr", f(0.8)),
-            ("erosion", f(6.0)),
+            ("duration_kyr", f(1500.0)),
+            ("time_steps", ParamValue::Int(1500)),
+            ("erosion", f(8.0)),
             ("strata", f(0.9)),
             ("layer_thickness_m", f(40.0)),
             ("hard_fraction", f(0.45)),
             ("talus_hard_deg", f(80.0)),
-            ("tilt_deg", f(0.6)),
         ],
         400.0,
     );
     link(&mut p, reg, &base, &fluvial, "in");
     link(&mut p, reg, &warp, &fluvial, "warp");
-    let old = node(&mut p, reg, "simulate.hydraulic", &[("duration_kyr", f(1000.0))], 400.0);
+    let old = node(&mut p, reg, "simulate.hydraulic", &[("duration_kyr", f(1500.0))], 400.0);
     link(&mut p, reg, &base, &old, "in");
     export(&mut p, &fluvial, &["height", "flow", "deposition", "strata", "rock"]);
     p.ui = serde_json::json!({ "viewed_node": fluvial });
@@ -133,10 +137,45 @@ fn alpine_valleys(reg: &NodeRegistry) -> Project {
     p
 }
 
+/// A single volcano-like cone with a little noise to seed gullies: the
+/// simplest test that erosion carves branching valleys.
+fn cone(reg: &NodeRegistry) -> Project {
+    let mut p = Project {
+        world: World {
+            size_m: [8192.0, 8192.0],
+            height_range_m: [0.0, 2000.0],
+            seed: 9,
+        },
+        ..Default::default()
+    };
+    let mountain = node(
+        &mut p,
+        reg,
+        "terrain.mountain",
+        &[("height_m", f(1800.0)), ("radius_m", f(3600.0)), ("ridges", f(0.1))],
+        0.0,
+    );
+    let noise = node(&mut p, reg, "noise.fbm", &[("feature_size_m", f(500.0)), ("height_m", f(25.0))], 0.0);
+    let base = node(&mut p, reg, "combine.combine", &[], 200.0);
+    link(&mut p, reg, &mountain, &base, "a");
+    link(&mut p, reg, &noise, &base, "b");
+    let fluvial = node(&mut p, reg, "simulate.fluvial", &[("strata", f(0.0))], 400.0);
+    link(&mut p, reg, &base, &fluvial, "in");
+    let old = node(&mut p, reg, "simulate.hydraulic", &[], 400.0);
+    link(&mut p, reg, &base, &old, "in");
+    export(&mut p, &fluvial, &["height", "flow", "deposition", "strata", "rock"]);
+    p.ui = serde_json::json!({ "viewed_node": fluvial });
+    p
+}
+
 fn main() {
     let reg = terrain_nodes::registry();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples");
-    for (name, project) in [("canyonlands", canyonlands(&reg)), ("alpine_valleys", alpine_valleys(&reg))] {
+    for (name, project) in [
+        ("canyonlands", canyonlands(&reg)),
+        ("alpine_valleys", alpine_valleys(&reg)),
+        ("cone", cone(&reg)),
+    ] {
         let path = dir.join(format!("{name}.jlterrain"));
         project.save(&path).expect("save");
         let nodes: Vec<_> = project.graph.nodes().map(|n| format!("{} {}", n.id, n.type_id)).collect();

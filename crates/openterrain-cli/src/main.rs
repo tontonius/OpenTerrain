@@ -5,7 +5,7 @@
 //! openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
 //! openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
 //!                    [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-//!                    [--snow LINE (0..1, 1 = none)] [--no-shadows]
+//!                    [--snow LINE (0..1, 1 = none)] [--no-shadows] [--set NODE.PARAM=VALUE ...]
 //! ```
 //!
 //! `shot` renders a 3D view with the real-time viewport.
@@ -26,7 +26,8 @@ const USAGE: &str = "usage:
   openterrain info   <project>
   openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
   openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
-                     [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]";
+                     [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
+                     [--snow LINE] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +58,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
         pitch: None,
         zoom: 1.0,
     };
+    let mut sets: Vec<String> = Vec::new();
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
@@ -83,11 +85,36 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--zoom" => o.zoom = num(value()?)?,
             "--no-shadows" => o.lighting.shadows = false,
             "--snow" => o.lighting.snow_line = num(value()?)?,
+            "--set" => sets.push(value()?),
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
     }
-    let project = load(path)?;
+    let mut project = load(path)?;
+    for set in &sets {
+        apply_set(&mut project, set)?;
+    }
     shot::shot(path, out, &o, &project)
+}
+
+/// `NODE.PARAM=VALUE`: override one parameter, typed by the node's schema.
+fn apply_set(project: &mut Project, set: &str) -> Result<(), String> {
+    use terrain_core::{ParamKind, ParamValue};
+    let (target, value) = set.split_once('=').ok_or_else(|| format!("--set {set}: expected NODE.PARAM=VALUE"))?;
+    let (node, param) = target.split_once('.').ok_or_else(|| format!("--set {set}: expected NODE.PARAM"))?;
+    let registry = terrain_nodes::registry();
+    let type_id = &project.graph.node(node).ok_or_else(|| format!("--set: no node {node}"))?.type_id;
+    let def = registry
+        .schema(type_id)
+        .and_then(|s| s.param(param))
+        .ok_or_else(|| format!("--set: {type_id} has no parameter {param}"))?;
+    let bad = || format!("--set {set}: bad value");
+    let v = match &def.kind {
+        ParamKind::Float { .. } => ParamValue::Float(value.parse().map_err(|_| bad())?),
+        ParamKind::Int { .. } => ParamValue::Int(value.parse().map_err(|_| bad())?),
+        ParamKind::Bool => ParamValue::Bool(value.parse().map_err(|_| bad())?),
+        _ => ParamValue::Text(value.into()),
+    };
+    project.graph.set_param(&registry, node, param, v).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn load(path: &str) -> Result<Project, String> {

@@ -80,11 +80,24 @@ Built:
 - **Samples and diagnostics:** `assets/samples/`, and the `fluvial_health`
   example for checking the drainage network.
 
-Open problem: the lake solver raises lakes very slowly (Jacobi depression
-filling converges fast downwards but only ~1.6 mm per pass upwards). Under
-uplift and slumping, lakes trap most of the rain, so rivers can't keep up and
-the terrain comes out pitted or over-smoothed rather than in branching
-valleys.
+**Diagnosis (2026-11-28, second pass):**
+- The flat, blotchy results were mostly **badly scaled defaults**. Soil creep
+  (0.01 m²/yr) smoothed away every gully, the channel threshold (2 ha) was 10×
+  too high, and slumping started at 32°.
+- New defaults (creep 0.002, threshold 2,000 m², soft-rock angle 40°,
+  erosion 3) give dense radial gullies to the summit of a cone
+  (`assets/samples/cone.jlterrain`), similar in character to the
+  McDonald & Cordonnier reference.
+- **Uplift with fixed edges** builds relief faster than rivers can cut back
+  into a wide plateau in 1 Myr, and the lake solver then traps rain (it
+  raises lakes only ~1.6 mm per pass). The canyon sample now uses base-level
+  fall (a plateau beside a low outlet) instead.
+
+Still missing compared with the references:
+- sediment transport: braided rivers, fans, deltas;
+- texture finer than the simulation cell;
+- a lake solver that keeps up with uplift.
+
 
 - Reference scenes with golden images, so changes in quality can be measured.
 - On the GPU:

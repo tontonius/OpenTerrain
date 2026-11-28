@@ -20,8 +20,8 @@ fn main() {
     let spec = GridSpec::full_world(&p.world, 513).unwrap();
     let h0 = evaluate_node(&p.graph, &reg, &p.world, spec, "n_0003", &EvalOptions::default()).unwrap()["out"].grid().data.clone();
     let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let s = Settings { duration_kyr: env("DUR", 1000.0), time_steps: env("STEPS", 1000.0) as u32, erosion: env("K", 6.0), flow_concentration: 2.0, channel_area_m2: env("AC", 2.0e4), uplift_mm_yr: env("UPLIFT", 0.8), creep_m2_yr: env("CREEP", 0.01),
-        talus_soft_deg: env("TALUS", 32.0), talus_hard_deg: 80.0, strata: env("STRATA", 0.9), layer_thickness_m: 40.0, hard_fraction: 0.45, tilt_deg: 0.6, tilt_azimuth_deg: 0.0, seed: 1, detail_m: 16.0 };
+    let s = Settings { duration_kyr: env("DUR", 1000.0), time_steps: env("STEPS", 1000.0) as u32, erosion: env("K", 6.0), flow_concentration: 2.0, channel_area_m2: env("AC", 2.0e3), uplift_mm_yr: env("UPLIFT", 0.8), creep_m2_yr: env("CREEP", 0.002),
+        talus_soft_deg: env("TALUS", 40.0), talus_hard_deg: 80.0, strata: env("STRATA", 0.9), layer_thickness_m: 40.0, hard_fraction: 0.45, tilt_deg: 0.6, tilt_azimuth_deg: 0.0, seed: 1, detail_m: 16.0 };
     let c = Constants::new(&s, spec).unwrap();
     let f = Fields::default();
     let mut h = h0.clone();

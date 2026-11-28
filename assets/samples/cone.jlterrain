@@ -1,0 +1,154 @@
+{
+  "format_version": 2,
+  "app_version": "0.1.0",
+  "world": {
+    "size_m": [
+      8192.0,
+      8192.0
+    ],
+    "height_range_m": [
+      0.0,
+      2000.0
+    ],
+    "seed": 9
+  },
+  "next_node_id": 6,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "terrain.mountain",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "height_m": 1800.0,
+        "radius_m": 3600.0,
+        "ridges": 0.1
+      }
+    },
+    {
+      "id": "n_0002",
+      "type": "noise.fbm",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "feature_size_m": 500.0,
+        "height_m": 25.0
+      }
+    },
+    {
+      "id": "n_0003",
+      "type": "combine.combine",
+      "type_version": 1,
+      "pos": [
+        200.0,
+        0.0
+      ],
+      "params": {}
+    },
+    {
+      "id": "n_0004",
+      "type": "simulate.fluvial",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {
+        "strata": 0.0
+      }
+    },
+    {
+      "id": "n_0005",
+      "type": "simulate.hydraulic",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {}
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "a"
+      ]
+    },
+    {
+      "from": [
+        "n_0002",
+        "out"
+      ],
+      "to": [
+        "n_0003",
+        "b"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0004",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0005",
+        "in"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0004",
+      "port": "height",
+      "format": "png16"
+    },
+    {
+      "node": "n_0004",
+      "port": "flow",
+      "format": "png8"
+    },
+    {
+      "node": "n_0004",
+      "port": "deposition",
+      "format": "png8"
+    },
+    {
+      "node": "n_0004",
+      "port": "strata",
+      "format": "png8"
+    },
+    {
+      "node": "n_0004",
+      "port": "rock",
+      "format": "png8"
+    }
+  ],
+  "build": {
+    "resolution": 2048,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {
+    "viewed_node": "n_0004"
+  }
+}

@@ -45,10 +45,11 @@ fn tolerance(type_id: &str, case: &str) -> (f64, f64) {
         // equal heights, so f32 (GPU) against f64 (CPU) rounding can push a
         // rare sample just past 1e-4 on Metal; the heights match to ~1e-7.
         "simulate.thermal" => (1e-4, 1e-5),
-        // Fluvial erosion over hundreds of steps: where water could go either
-        // way (flats, layer boundaries) f32 rounding can tip a few cells
-        // (crates/terrain-wgpu/tests/fluvial.rs checks heights precisely).
-        "simulate.fluvial" => (2e-3, 1e-4),
+        // Fluvial erosion over hundreds of steps is chaotic: rounding can
+        // shift a gully or a layer boundary by a cell, so a few cells differ a
+        // lot (crates/terrain-wgpu/tests/fluvial.rs pins the logic exactly
+        // on identical inputs and short runs).
+        "simulate.fluvial" => (2e-3, 2e-3),
         _ => (1e-4, 0.0),
     }
 }

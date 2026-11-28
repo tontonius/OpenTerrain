@@ -419,6 +419,7 @@ pub fn mask(c: &Constants, f: &Fields, kind: MaskKind, h: &[f32], h0: &[f32], ar
                 let v = (h[i] - h0[i] - uplift_total * at(f.uplift, i, 1.0)).max(0.0);
                 v / (DEPOSITION_HALF_M + v)
             }
+            MaskKind::Strata if c.strata <= 0.0 => 0.5, // No layers: one rock.
             MaskKind::Strata => {
                 let (x, y) = ((i % width) as f32 * c.dx, (i / width) as f32 * c.dy);
                 strata_at(c, h[i], at(f.warp, i, 0.0), x, y).1

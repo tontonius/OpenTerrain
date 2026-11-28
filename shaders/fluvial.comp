@@ -206,7 +206,7 @@ void output_mask(ivec2 p) {
         v = w / (DEPOSITION_HALF_M + w);
     } else if (kind == 3u) {
         float warp = pc.u[8] != 0u ? b4[i] : 0.0;
-        v = strata_at(b0[i], warp, float(p.x) * pc.f[0], float(p.y) * pc.f[1]).y;
+        v = pc.f[9] <= 0.0 ? 0.5 : strata_at(b0[i], warp, float(p.x) * pc.f[0], float(p.y) * pc.f[1]).y;
     } else {
         v = hardness(p, b0[i]);
     }

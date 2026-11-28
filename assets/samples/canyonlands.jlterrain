@@ -8,7 +8,7 @@
     ],
     "height_range_m": [
       0.0,
-      1600.0
+      1200.0
     ],
     "seed": 4021
   },
@@ -24,7 +24,8 @@
       ],
       "params": {
         "angle_deg": 90.0,
-        "height_m": 350.0
+        "height_m": 800.0,
+        "length_m": 2500.0
       }
     },
     {
@@ -36,9 +37,9 @@
         0.0
       ],
       "params": {
-        "base_m": 250.0,
-        "feature_size_m": 1800.0,
-        "height_m": 90.0
+        "base_m": 100.0,
+        "feature_size_m": 1500.0,
+        "height_m": 60.0
       }
     },
     {
@@ -61,7 +62,7 @@
       ],
       "params": {
         "feature_size_m": 1800.0,
-        "height_m": 50.0
+        "height_m": 30.0
       }
     },
     {
@@ -73,15 +74,13 @@
         0.0
       ],
       "params": {
-        "duration_kyr": 1000.0,
-        "erosion": 6.0,
+        "duration_kyr": 1500.0,
+        "erosion": 8.0,
         "hard_fraction": 0.45,
         "layer_thickness_m": 40.0,
         "strata": 0.9,
         "talus_hard_deg": 80.0,
-        "tilt_deg": 0.6,
-        "time_steps": 1000,
-        "uplift_mm_yr": 0.8
+        "time_steps": 1500
       }
     },
     {
@@ -93,7 +92,7 @@
         0.0
       ],
       "params": {
-        "duration_kyr": 1000.0
+        "duration_kyr": 1500.0
       }
     }
   ],

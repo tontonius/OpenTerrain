@@ -52,13 +52,13 @@ impl Default for Fluvial {
                         .describe("Time simulated, in thousands of years. Zero leaves the terrain unchanged."),
                     ParamDef::int("time_steps", "Time steps", 600, 10, 20_000)
                         .describe("Steps the duration is split into. More steps are slower but finer."),
-                    ParamDef::float("erosion", "Erosion strength", 1.0, 0.0, 20.0)
+                    ParamDef::float("erosion", "Erosion strength", 3.0, 0.0, 20.0)
                         .describe("How fast rivers cut. Multiplies the rock's erodibility."),
                     ParamDef::float("flow_concentration", "Channel focus", 2.0, 0.5, 8.0).describe(
                         "How strongly water gathers into the steepest path. Low values spread it over \
                          slopes; high values make sharp single channels.",
                     ),
-                    ParamDef::float("channel_area_m2", "Channel threshold", 20_000.0, 0.0, 10_000_000.0)
+                    ParamDef::float("channel_area_m2", "Channel threshold", 2_000.0, 0.0, 10_000_000.0)
                         .unit("m²")
                         .describe(
                             "Drained area where water starts cutting channels. Above it rivers carve valleys; \
@@ -68,10 +68,10 @@ impl Default for Fluvial {
                     ParamDef::float("uplift_mm_yr", "Uplift", 0.0, 0.0, 20.0)
                         .unit("mm/yr")
                         .describe("Tectonic uplift, raising the land while rivers cut it. Scaled by the Uplift mask."),
-                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.01, 0.0, 1.0)
+                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.002, 0.0, 1.0)
                         .unit("m²/yr")
                         .describe("Soil creep that rounds ridges and fills small rills."),
-                    ParamDef::float("talus_soft_deg", "Soft rock angle", 32.0, 5.0, 80.0)
+                    ParamDef::float("talus_soft_deg", "Soft rock angle", 40.0, 5.0, 80.0)
                         .unit("°")
                         .describe("Steepest slope soft rock and debris can hold."),
                     ParamDef::float("talus_hard_deg", "Hard rock angle", 72.0, 5.0, 89.0)
