@@ -10,8 +10,8 @@ The engine crates in this workspace are forked from
 | `crates/terrain-field` | `crates/terrain-field` | Cargo description |
 | `crates/terrain-core` | `crates/terrain-core` | Cargo description |
 | `crates/terrain-sim` | `crates/terrain-sim` | Cargo description |
-| `crates/terrain-nodes` | `crates/terrain-nodes` | Cargo description; `app/examples` paths now `assets/examples` |
-| `shaders/` | `shaders/` | none |
+| `crates/terrain-nodes` | `crates/terrain-nodes` | Cargo description; `app/examples` paths now `assets/examples`. Later: thermal outlier tolerance in `gpu_check.rs` (M1) |
+| `shaders/` | `shaders/` | none at fork time. Later: `common/hash.glsl` without `uaddCarry` / `umulExtended`, for naga (M1) |
 | `assets/examples/` | `app/examples/` | none |
 | `tests/` | `tests/` | none |
 

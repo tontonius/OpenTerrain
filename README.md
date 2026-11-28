@@ -14,7 +14,7 @@ current node library) is forked from LibreTerrain; see [UPSTREAM.md](UPSTREAM.md
 | `terrain-sim` | Erosion, hydrology, ecosystems (forked) |
 | `terrain-core` | Node graph, evaluator, cache, tiling, project files, export, `GpuDevice` trait (forked) |
 | `terrain-nodes` | Node library (forked) |
-| `terrain-wgpu` | wgpu `GpuDevice` and OpenTerrain's GPU erosion (to do) |
+| `terrain-wgpu` | wgpu `GpuDevice`: runs the engine's GPU nodes on Metal |
 | `viewport` | Real-time wgpu terrain renderer (to do) |
 | `openterrain-cli` | Headless `openterrain` binary |
 

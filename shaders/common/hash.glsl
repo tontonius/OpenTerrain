@@ -1,18 +1,32 @@
 // The seed hashes of terrain_core::seed, bit for bit. 64-bit integers are
 // uvec2(low word, high word): only 32-bit integer maths is needed.
 
+// Written without uaddCarry/umulExtended, which naga's GLSL frontend (wgpu)
+// does not support; the results are bit-identical.
 uvec2 add64(uvec2 a, uvec2 b) {
-    uint carry;
-    uint lo = uaddCarry(a.x, b.x, carry);
+    uint lo = a.x + b.x;
+    uint carry = lo < a.x ? 1u : 0u;
     return uvec2(lo, a.y + b.y + carry);
+}
+
+// Full 64-bit product of two 32-bit values, as uvec2(low, high).
+uvec2 mul32x32(uint a, uint b) {
+    uint a0 = a & 0xffffu;
+    uint a1 = a >> 16u;
+    uint b0 = b & 0xffffu;
+    uint b1 = b >> 16u;
+    uint p00 = a0 * b0;
+    uint p01 = a0 * b1;
+    uint p10 = a1 * b0;
+    uint p11 = a1 * b1;
+    uint mid = (p00 >> 16u) + (p01 & 0xffffu) + (p10 & 0xffffu);
+    return uvec2((mid << 16u) | (p00 & 0xffffu), p11 + (p01 >> 16u) + (p10 >> 16u) + (mid >> 16u));
 }
 
 // Low 64 bits of a × b (wrapping, like Rust's wrapping_mul).
 uvec2 mul64(uvec2 a, uvec2 b) {
-    uint hi;
-    uint lo;
-    umulExtended(a.x, b.x, hi, lo);
-    return uvec2(lo, hi + a.x * b.y + a.y * b.x);
+    uvec2 p = mul32x32(a.x, b.x);
+    return uvec2(p.x, p.y + a.x * b.y + a.y * b.x);
 }
 
 // a >> n for 0 < n < 32.

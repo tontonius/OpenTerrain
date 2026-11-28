@@ -41,6 +41,10 @@ fn tolerance(type_id: &str, case: &str) -> (f64, f64) {
     match type_id {
         "noise.fbm" | "noise.ridged" | "noise.billow" | "noise.domain_warp" => (1e-4, 1e-3),
         "noise.voronoi" if case.contains("cells") => (1e-4, 1e-3),
+        // Thermal erosion's debris mask is the small difference of two nearly
+        // equal heights, so f32 (GPU) against f64 (CPU) rounding can push a
+        // rare sample just past 1e-4 on Metal; the heights match to ~1e-7.
+        "simulate.thermal" => (1e-4, 1e-5),
         _ => (1e-4, 0.0),
     }
 }

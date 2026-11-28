@@ -21,7 +21,17 @@ framework. Details in [spikes/gpui-viewport](spikes/gpui-viewport/README.md).
 - **Done when:** a heightfield you can orbit sits inside a GPUI panel with a
   frame time under 8 ms. If that fails, use egui instead.
 
-### M1: GPU backend (2–3 weeks)
+### M1: GPU backend (2–3 weeks). ✅ Done
+
+**Result (2026-11-28):** `terrain-wgpu` runs all engine kernels on Metal,
+and all 36 GPU-vs-CPU parity checks pass under `cargo test`.
+- Thermal erosion runs 5–6× faster than the 18-core CPU, and heavy noise
+  about 2×.
+- Cheap per-cell nodes are slower alone, because the hand-over dominates.
+- Whole projects are 0.9–1.3×, because their time goes to CPU-only nodes.
+
+Details in [crates/terrain-wgpu](crates/terrain-wgpu/README.md).
+
 - `terrain-wgpu` implements `terrain_core::GpuDevice`, so the existing GLSL
   kernels run on Metal (compiled through naga, or ported to WGSL).
 - Tests that check GPU results match the CPU versions within tolerance, and

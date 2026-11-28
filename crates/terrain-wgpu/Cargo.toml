@@ -1,6 +1,6 @@
 [package]
 name = "terrain-wgpu"
-description = "wgpu implementation of terrain-core's GpuDevice, plus OpenTerrain's WGSL kernels."
+description = "wgpu implementation of terrain-core's GpuDevice (Metal on macOS)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,8 @@ publish.workspace = true
 
 [dependencies]
 terrain-core.workspace = true
+wgpu = { version = "30", features = ["glsl", "naga-ir"] }
+pollster = "0.4"
+
+[dev-dependencies]
+terrain-nodes.workspace = true
