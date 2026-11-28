@@ -4082,6 +4082,142 @@
     },
     "type_version": 1
   },
+  "simulate.transport": {
+    "inputs": {
+      "hardness": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      },
+      "uplift": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "sediment": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "deposition": {
+        "default": 0.001,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 8.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "duration_kyr": {
+        "default": 250.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.0
+      },
+      "erosion": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "evaporation": {
+        "default": 0.0005,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.1,
+        "min": 0.0
+      },
+      "filter": {
+        "default": 0.1,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.01
+      },
+      "friction": {
+        "default": 0.06,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.001
+      },
+      "rainfall_m_yr": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "repose_deg": {
+        "default": 37.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 89.0,
+        "min": 5.0
+      },
+      "samples_per_cell": {
+        "default": 0.125,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.01
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "time_steps": {
+        "default": 1000,
+        "drivable": false,
+        "kind": "int",
+        "max": 20000,
+        "min": 10
+      },
+      "uplift_mm_yr": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "terrain.canyon": {
     "inputs": {
       "in": {

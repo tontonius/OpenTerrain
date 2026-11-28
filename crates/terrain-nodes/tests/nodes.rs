@@ -67,6 +67,11 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         // eight neighbours in a run shorter than one low-res cell of travel
         // (p99 0.012 at 513² vs 2049²; heights agree to 0.00002 of range).
         "simulate.thermal" => (0.002, 0.02),
+        // Stochastic transport: a coarse preview simulates on a coarser grid,
+        // which is a different Monte Carlo realization of the same process.
+        // The landforms agree; individual deposits (the first output compared)
+        // land in different cells.
+        "simulate.transport" => (0.01, 0.25),
         _ => (0.002, 0.01),
     }
 }

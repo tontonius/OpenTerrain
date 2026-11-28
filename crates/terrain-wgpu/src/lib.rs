@@ -162,10 +162,18 @@ impl WgpuDevice {
         // naga's GLSL frontend doesn't know `precise`. Metal compiles without
         // reassociating float maths by default, and the parity tests check
         // the Kahan sums that relied on it.
-        let source = kernel.source().replace("precise ", "");
-        let mut module = naga::front::glsl::Frontend::default()
-            .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Compute), &source)
-            .map_err(|e| gpu_err(format!("kernel {}: {}", kernel.name, e.emit_to_string(&source))))?;
+        // Kernels named `wgsl.*` are WGSL (for features GLSL through naga
+        // lacks, such as atomics); their parameters are `var<immediate>`.
+        let mut module = if kernel.name.starts_with("wgsl.") {
+            let source = kernel.parts.concat();
+            naga::front::wgsl::parse_str(&source)
+                .map_err(|e| gpu_err(format!("kernel {}: {}", kernel.name, e.emit_to_string(&source))))?
+        } else {
+            let source = kernel.source().replace("precise ", "");
+            naga::front::glsl::Frontend::default()
+                .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Compute), &source)
+                .map_err(|e| gpu_err(format!("kernel {}: {}", kernel.name, e.emit_to_string(&source))))?
+        };
 
         // WebGPU has no write-only storage buffers: GLSL `writeonly buffer`
         // becomes read-write, which changes nothing for a kernel that only writes.

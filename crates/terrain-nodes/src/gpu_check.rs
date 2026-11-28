@@ -50,6 +50,10 @@ fn tolerance(type_id: &str, case: &str) -> (f64, f64) {
         // lot (crates/terrain-wgpu/tests/fluvial.rs pins the logic exactly
         // on identical inputs and short runs).
         "simulate.fluvial" => (2e-3, 2e-3),
+        // Transport erosion: particles follow the same random paths on both,
+        // but f32 exp/sqrt differ in the last bits, which can tip a particle
+        // into a neighbouring cell.
+        "simulate.transport" => (2e-3, 0.02),
         _ => (1e-4, 0.0),
     }
 }
@@ -145,6 +149,15 @@ fn project_for(reg: &NodeRegistry, case: &Case) -> (Project, String) {
         p.graph
             .connect(reg, &source, "out", &id, &input.key)
             .expect("link");
+    }
+    // Geological simulations: a short run, so the CPU reference stays quick.
+    if schema.param("time_steps").is_some() {
+        p.graph
+            .set_param(reg, &id, "time_steps", ParamValue::Int(20))
+            .expect("time steps");
+        p.graph
+            .set_param(reg, &id, "duration_kyr", ParamValue::Float(5.0))
+            .expect("duration");
     }
     if schema.param("duration_s").is_some() {
         p.graph

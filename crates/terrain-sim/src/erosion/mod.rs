@@ -5,6 +5,7 @@ pub mod fluvial;
 pub mod hardness;
 pub mod hydraulic;
 pub mod thermal;
+pub mod transport;
 
 use rayon::prelude::*;
 use terrain_field::{Grid, GridSpec};

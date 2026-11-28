@@ -163,6 +163,8 @@ fn cone(reg: &NodeRegistry) -> Project {
     link(&mut p, reg, &base, &fluvial, "in");
     let old = node(&mut p, reg, "simulate.hydraulic", &[], 400.0);
     link(&mut p, reg, &base, &old, "in");
+    let transport = node(&mut p, reg, "simulate.transport", &[], 400.0);
+    link(&mut p, reg, &base, &transport, "in");
     export(&mut p, &fluvial, &["height", "flow", "deposition", "strata", "rock"]);
     p.ui = serde_json::json!({ "viewed_node": fluvial });
     p

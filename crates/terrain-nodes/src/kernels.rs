@@ -46,10 +46,17 @@ pub const FLUVIAL: Kernel = Kernel {
     parts: &[COMMON_GLSL, include_str!("../../../shaders/fluvial.comp")],
 };
 
+/// Stochastic transport erosion (OpenTerrain). WGSL, for its atomics; only
+/// GPU devices that take WGSL kernels (`terrain-wgpu`) can run it.
+pub const TRANSPORT: Kernel = Kernel {
+    name: "wgsl.transport",
+    parts: &[include_str!("../../../shaders/transport.wgsl")],
+};
+
 /// Every kernel the app uses, core ones included (to compile them all at
 /// start-up and in self-tests).
 pub fn all() -> Vec<Kernel> {
     let mut all = gpu::KERNELS.to_vec();
-    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL]);
+    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL, TRANSPORT]);
     all
 }

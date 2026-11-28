@@ -4,11 +4,13 @@ mod fluvial;
 mod hardness;
 mod hydraulic;
 mod thermal;
+mod transport;
 
 pub use fluvial::Fluvial;
 pub use hardness::RockHardness;
 pub use hydraulic::Hydraulic;
 pub use thermal::Thermal;
+pub use transport::Transport;
 
 use std::sync::Arc;
 use terrain_core::error::{CoreError, Result};
