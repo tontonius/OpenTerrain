@@ -15,9 +15,9 @@ speed, and how the editor feels.
 | M0: wgpu viewport inside GPUI | ✅ Passed |
 | M1: engine GPU nodes on wgpu (Metal) | ✅ Done |
 | M2: real-time viewport | ✅ Target met |
-| M3: editor MVP | 🚧 Node graph, settings panel, undo and background evaluation working |
+| M3: editor MVP | 🚧 Node graph, settings panel, undo, background evaluation, preferences and colour draping working |
 | M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea; strata, ponds and cell-size scaling still open |
-| M4b: colour and textures | ⏳ Not started (basic colour nodes came with the fork) |
+| M4b: colour and textures | 🚧 Steps 1–2 done: colour maps draped in the viewport, Texture mask node; SatMaps next |
 | M5: release 0.1 | ⏳ Not started |
 
 ## Architecture as built
@@ -80,14 +80,21 @@ the right, projects and render controls on the left.
   a node to view it; settings panel with sliders (log scale for wide
   ranges), toggles and choices; connect, disconnect, add (Tab, search),
   delete; undo/redo; save; trackpad navigation (scroll pans, pinch or
-  Cmd-scroll zooms smoothly, mouse wheel zooms). Evaluation runs on a background thread with a
-  shared result cache (upstream nodes aren't re-run), a 512² preview
-  before the full resolution, and 256² previews while a slider is dragged.
+  Cmd-scroll zooms smoothly, mouse wheel zooms); curve and gradient
+  editors (drag points/stops, double-click to add, HSV sliders per stop);
+  number fields with scrubbing and exact entry; resizable, collapsible
+  panes; a preferences window (appearance, viewport, evaluation, layout;
+  saved to `~/Library/Application Support/OpenTerrain/preferences.json`).
+  Evaluation runs on a background thread with a shared result cache
+  (upstream nodes aren't re-run), a 512² preview before the full
+  resolution, and 256² previews while a slider is dragged.
+- **Colour in the viewport:** selecting a node with a colour-map output
+  (Colourise) shows the heightfield it is built on with the colour draped
+  over it; viewing a heightfield node clears it. Edits to the viewed
+  colour node recolour at full resolution with the heightfield taken from
+  the cache, so gradient drags update live.
 - **To do:**
-  - editors for file, text and polygon parameters (curves and gradients
-    done: drag points/stops, double-click to add, HSV sliders per stop);
-  - show colour-map outputs (Colourise) in the viewport, draped over the
-    heightfield (`Viewport::set_albedo`), so gradient edits are visible;
+  - editors for file, text and polygon parameters;
   - open/save dialogs and new projects (only the samples now), export;
   - drag previews are misleading for erosion (256² erodes much harder
     than 2048²; see cell-size scaling in M4);
@@ -168,6 +175,9 @@ by masks. Two erosion nodes exist so far.
     deposition on);
   - erosion strength grows with cell size, because flow is measured in
     metres, so a large Erosion scale flattens relief;
+  - its Flow output differs by over 1% between tiled and untiled builds
+    below simulation resolution (`tiled.rs`,
+    `global_nodes_close_below_simulation_resolution` fails on main);
   - no rock strata, rivers or lakes yet.
 
 **Key findings so far**
@@ -252,24 +262,35 @@ by masks. Two erosion nodes exist so far.
 
 **Tools for this work**
 - `openterrain shot <project> <out.png> --res N --gpu [--node ID] [--set NODE.PARAM=VALUE ...] [--snow 1] [--pitch DEG] [--zoom F]`.
+  Pointed at a colour node, it drapes the colour over the heightfield the
+  node is built on.
 - `cargo run --release -p openterrain-cli --example fluvial_health`: drainage
   network health per step (environment-variable knobs).
 - `cargo run --release -p openterrain-cli --example transport_trace`: transport
   field statistics per step on a 128² cone (knobs K, KD, FD, STEPS…).
 - `cargo test -p terrain-wgpu`: GPU-vs-CPU parity, determinism.
 
-### M4b: Colour and textures. ⏳ After M3
+### M4b: Colour and textures. 🚧 In progress
 Gaea's look depends as much on colour as on erosion: gradients sampled
 from satellite imagery ("SatMaps"), applied through masks from erosion,
 slope, height and curvature, then mixed in layers.
 - **Already here (from the fork):** `colour.colourise` (height or mask
   through a gradient, with presets), `colour.blend`, `colour.layers` (four
   masked layers over a base), `colour.image` (import imagery),
-  `output.normal_map`, `data.occlusion` (cavity), `output.splat`. The viewport
-  can show an albedo texture (`set_albedo`); the editor doesn't use it yet.
+  `output.normal_map`, `data.occlusion` (cavity), `output.splat`.
+- **Built:**
+  - the editor and `openterrain shot` drape a colour node's output over
+    the heightfield it is built on;
+  - `colour.texture`: one mask for a colour ramp, like Gaea's
+    TextureBase. Height sets the base; slope, peaks and wear lighten it;
+    flows and soil darken it; Patches and Chaos add noise; Autolevel or
+    Equalize over the whole world. Flow, Wear and Deposition come from an
+    erosion node when connected, otherwise from the shape. The mesa feeds
+    it to Colourise (Desert).
+- **Open on Texture:** after Autolevel the cliff faces come out almost
+  uniformly pale; a lower Slope default or rock bands would vary them.
+  Judge against `reference/gaea/` once SatMaps exist.
 - **To build:**
-  - viewport shows a graph's colour output, not only mask-driven
-    placeholder colours;
   - our own SatMap library: gradients sampled from open imagery (Landsat is
     public domain, Copernicus Sentinel-2 is free and open), with a browser
     in the editor. Gaea's own SatMaps are not ours to reuse;
