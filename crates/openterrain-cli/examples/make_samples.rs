@@ -266,12 +266,17 @@ fn mesa(reg: &NodeRegistry) -> Project {
         600.0,
     );
     p.graph.connect(reg, &fluvial, "height", &chained, "in").expect("link");
-    // A curve to reshape the eroded heights, and a colour map from them:
-    // something to try the editor's curve and gradient editors on.
+    // A curve to reshape the eroded heights, and colour: a texture mask
+    // from the erosion's flow, wear and deposition, through a gradient.
     let curve = node(&mut p, reg, "adjust.curve", &[], 800.0);
     p.graph.connect(reg, &multiscale, "height", &curve, "in").expect("link");
-    let colour = node(&mut p, reg, "colour.colourise", &[], 800.0);
-    p.graph.connect(reg, &multiscale, "height", &colour, "in").expect("link");
+    let colour = node(&mut p, reg, "colour.colourise", &[("preset", ParamValue::Text("desert".into()))], 800.0);
+    let texture = node(&mut p, reg, "colour.texture", &[], 800.0);
+    p.graph.connect(reg, &multiscale, "height", &texture, "in").expect("link");
+    for key in ["flow", "wear", "deposition"] {
+        p.graph.connect(reg, &multiscale, key, &texture, key).expect("link");
+    }
+    p.graph.connect(reg, &texture, "out", &colour, "in").expect("link");
     export(&mut p, &multiscale, &["height", "flow", "wear", "deposition"]);
     p.ui = serde_json::json!({ "viewed_node": multiscale });
     p

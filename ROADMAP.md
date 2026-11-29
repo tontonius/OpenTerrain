@@ -284,10 +284,11 @@ slope, height and curvature, then mixed in layers.
   soil, patches, peaks, noise). Mixer stacks up to 15 masked layers;
   ColorErosion smears colour downhill along flow (colour map + heightfield).
 - **Plan, in order:**
-  1. Viewport: selecting a colour-map node drapes it over the heightfield
+  1. ✅ Viewport: selecting a colour-map node drapes it over the heightfield
      it sits on (`Graph::base_heightfield`, `Viewport::set_albedo`);
-  2. a texture-mask node like TextureBase (slope, flow, wear,
-     deposition, cavity, noise);
+  2. ✅ a texture-mask node like TextureBase: `colour.texture` layers
+     height, slope, peaks, wear, flows, soil and noise into one mask, with
+     Autolevel/Equalize; the mesa feeds it to Colourise (Desert);
   3. SatMap library built offline from Landsat (public domain) or
      Sentinel-2 imagery plus elevation data (Copernicus DEM, SRTM): 1-D
      ramps by elevation, and 2-D tables by (elevation, slope), which Gaea

@@ -12,7 +12,7 @@
     ],
     "seed": 52
   },
-  "next_node_id": 9,
+  "next_node_id": 10,
   "nodes": [
     {
       "id": "n_0001",
@@ -109,6 +109,18 @@
         800.0,
         0.0
       ],
+      "params": {
+        "preset": "desert"
+      }
+    },
+    {
+      "id": "n_0009",
+      "type": "colour.texture",
+      "type_version": 1,
+      "pos": [
+        800.0,
+        0.0
+      ],
       "params": {}
     }
   ],
@@ -166,6 +178,26 @@
     {
       "from": [
         "n_0005",
+        "deposition"
+      ],
+      "to": [
+        "n_0009",
+        "deposition"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "flow"
+      ],
+      "to": [
+        "n_0009",
+        "flow"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
         "height"
       ],
       "to": [
@@ -177,6 +209,26 @@
       "from": [
         "n_0005",
         "height"
+      ],
+      "to": [
+        "n_0009",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "wear"
+      ],
+      "to": [
+        "n_0009",
+        "wear"
+      ]
+    },
+    {
+      "from": [
+        "n_0009",
+        "out"
       ],
       "to": [
         "n_0008",

@@ -34,6 +34,7 @@ pub mod primitives;
 pub mod soil;
 pub mod sun;
 pub mod terrain;
+pub mod texture;
 pub mod vegetation;
 pub mod water;
 pub mod workflow;
@@ -119,6 +120,7 @@ pub fn registry() -> NodeRegistry {
     r.register(water::Sea::default());
     r.register(water::Snow::default());
     // Colour
+    r.register(texture::Texture::default());
     r.register(colour::Colourise::default());
     r.register(colour::Blend::default());
     r.register(colour::Layers::default());

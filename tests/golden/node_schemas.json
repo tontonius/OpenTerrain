@@ -593,6 +593,127 @@
     "params": {},
     "type_version": 1
   },
+  "colour.texture": {
+    "inputs": {
+      "deposition": {
+        "optional": true,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "wear": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "chaos": {
+        "default": 0.15,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "enhance": {
+        "default": "autolevel",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "none",
+          "autolevel",
+          "equalize"
+        ]
+      },
+      "feature_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 5.0
+      },
+      "flows": {
+        "default": 0.4,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "patch_m": {
+        "default": 800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "patches": {
+        "default": 0.3,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "peaks": {
+        "default": 0.3,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "reverse": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "slope": {
+        "default": 0.5,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "soil": {
+        "default": 0.4,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "structure": {
+        "default": 0.6,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wear": {
+        "default": 0.3,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "combine.combine": {
     "inputs": {
       "a": {

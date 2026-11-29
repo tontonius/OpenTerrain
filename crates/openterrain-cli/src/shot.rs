@@ -58,23 +58,33 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
         .or_else(|| first.filter(|e| e.node == node).map(|e| e.port.clone()));
     let spec = GridSpec::full_world(&project.world, o.res).map_err(|e| e.to_string())?;
     let started = Instant::now();
-    let outputs = evaluate_node(
-        &project.graph,
-        &registry,
-        &project.world,
-        spec,
-        &node,
-        &EvalOptions {
-            gpu: o.gpu.then_some(&gpu),
-            base_dir: Path::new(path).parent(),
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    let options = EvalOptions {
+        gpu: o.gpu.then_some(&gpu),
+        base_dir: Path::new(path).parent(),
+        ..Default::default()
+    };
+    let eval = |node: &str| {
+        evaluate_node(&project.graph, &registry, &project.world, spec, node, &options).map_err(|e| e.to_string())
+    };
+    let mut outputs = eval(&node)?;
     // An explicit --port wins; otherwise the node's `height` output, if any.
-    let port = o.port.clone().or_else(|| outputs.contains_key("height").then(|| "height".into())).or(port);
-    let value = match &port {
+    let mut port = o.port.clone().or_else(|| outputs.contains_key("height").then(|| "height".into())).or(port);
+    let picked = match &port {
         Some(k) => outputs.get(k).ok_or_else(|| format!("{node} has no output {k:?}"))?,
+        None => outputs.values().next().ok_or("node produced no outputs")?,
+    };
+    // A colour map is draped over the heightfield it is built on.
+    let colour = picked.color().cloned();
+    if colour.is_some() {
+        let (base, base_port) = project
+            .graph
+            .base_heightfield(&registry, &node)
+            .ok_or_else(|| format!("{node} is not built on a heightfield"))?;
+        outputs = eval(&base)?;
+        port = Some(base_port);
+    }
+    let value = match &port {
+        Some(k) => outputs.get(k).ok_or_else(|| format!("no output {k:?}"))?,
         None => outputs.values().next().ok_or("node produced no outputs")?,
     };
     eprintln!("evaluated {node} at {}² in {:.2?}", o.res, started.elapsed());
@@ -142,6 +152,11 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
             );
         }
         eprintln!("coloured from the node's erosion masks");
+    }
+
+    if let Some(c) = &colour {
+        view.set_albedo(Some((&c.data, c.spec.width)));
+        eprintln!("coloured from {node}'s colour map");
     }
 
     let mut camera = view.default_camera();
