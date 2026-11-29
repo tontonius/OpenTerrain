@@ -12,7 +12,7 @@
     ],
     "seed": 52
   },
-  "next_node_id": 7,
+  "next_node_id": 9,
   "nodes": [
     {
       "id": "n_0001",
@@ -90,6 +90,26 @@
         "duration": 0.3,
         "shape": 1.0
       }
+    },
+    {
+      "id": "n_0007",
+      "type": "adjust.curve",
+      "type_version": 1,
+      "pos": [
+        800.0,
+        0.0
+      ],
+      "params": {}
+    },
+    {
+      "id": "n_0008",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        800.0,
+        0.0
+      ],
+      "params": {}
     }
   ],
   "links": [
@@ -140,6 +160,26 @@
       ],
       "to": [
         "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
+        "n_0007",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
+        "n_0008",
         "in"
       ]
     }

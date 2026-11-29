@@ -3978,27 +3978,30 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         )
     }
 
+    /// Trackpad scrolling pans; Cmd/Ctrl-scroll and mouse wheels zoom, in
+    /// proportion to the scroll amount (OpenTerrain change, see UPSTREAM.md).
     fn handle_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let delta = event.delta.pixel_delta(window.line_height());
-        let delta_y = f32::from(delta.y);
-        if delta_y.abs() <= f32::EPSILON {
-            return;
-        }
-        let factor = if delta_y < 0.0 {
-            self.config.zoom_step.exp()
-        } else {
-            (-self.config.zoom_step).exp()
-        };
-        let local = self.local_screen(event.position);
+        let zoom_modifier = event.modifiers.platform || event.modifiers.control;
         let previous = self.graph.viewport;
-        self.graph
-            .viewport
-            .zoom_at(local, factor, self.config.min_zoom, self.config.max_zoom);
+        match event.delta {
+            gpui::ScrollDelta::Pixels(delta) if !zoom_modifier => {
+                self.graph.viewport.pan.x += f32::from(delta.x);
+                self.graph.viewport.pan.y += f32::from(delta.y);
+            }
+            gpui::ScrollDelta::Pixels(delta) => {
+                let factor = (-f32::from(delta.y) * 0.01).exp();
+                self.zoom_around(event.position, factor);
+            }
+            gpui::ScrollDelta::Lines(lines) => {
+                let factor = (-lines.y * 0.15).exp();
+                self.zoom_around(event.position, factor);
+            }
+        }
         if self.graph.viewport != previous {
             cx.emit(core::GraphEvent::ViewportChanged {
                 viewport: self.graph.viewport,
@@ -4007,6 +4010,30 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         }
         cx.stop_propagation();
         window.prevent_default();
+    }
+
+    /// Trackpad pinch: zoom around the pinch centre.
+    fn handle_pinch(&mut self, event: &gpui::PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.graph.viewport;
+        self.zoom_around(event.position, (event.delta).exp());
+        if self.graph.viewport != previous {
+            cx.emit(core::GraphEvent::ViewportChanged {
+                viewport: self.graph.viewport,
+            });
+            cx.notify();
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
+    fn zoom_around(&mut self, position: gpui::Point<Pixels>, factor: f32) {
+        if !factor.is_finite() || (factor - 1.0).abs() <= f32::EPSILON {
+            return;
+        }
+        let local = self.local_screen(position);
+        self.graph
+            .viewport
+            .zoom_at(local, factor, self.config.min_zoom, self.config.max_zoom);
     }
 
     fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9094,6 +9121,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
         )
         .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
             this.handle_scroll_wheel(event, window, cx);
+        }))
+        .on_pinch(cx.listener(|this, event: &gpui::PinchEvent, window, cx| {
+            this.handle_pinch(event, window, cx);
         }))
     }
 }

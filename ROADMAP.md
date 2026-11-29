@@ -79,11 +79,15 @@ the right, projects and render controls on the left.
 - **Done:** open sample projects (auto-layout when nodes overlap); select
   a node to view it; settings panel with sliders (log scale for wide
   ranges), toggles and choices; connect, disconnect, add (Tab, search),
-  delete; undo/redo; save. Evaluation runs on a background thread with a
+  delete; undo/redo; save; trackpad navigation (scroll pans, pinch or
+  Cmd-scroll zooms smoothly, mouse wheel zooms). Evaluation runs on a background thread with a
   shared result cache (upstream nodes aren't re-run), a 512² preview
   before the full resolution, and 256² previews while a slider is dragged.
 - **To do:**
-  - editors for curves, gradients, files and text parameters;
+  - editors for file, text and polygon parameters (curves and gradients
+    done: drag points/stops, double-click to add, HSV sliders per stop);
+  - show colour-map outputs (Colourise) in the viewport, draped over the
+    heightfield (`Viewport::set_albedo`), so gradient edits are visible;
   - open/save dialogs and new projects (only the samples now), export;
   - drag previews are misleading for erosion (256² erodes much harder
     than 2048²; see cell-size scaling in M4);

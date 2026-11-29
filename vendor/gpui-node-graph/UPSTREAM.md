@@ -23,6 +23,9 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
 - Single-key shortcuts (Backspace, R, F) are inactive while the catalog
   search or an in-node text field has focus (key context `text_entry`), so
   they no longer swallow typed characters.
+- Navigation: trackpad scrolling pans; pinch, Cmd/Ctrl-scroll and mouse
+  wheels zoom in proportion to the scroll amount (upstream zoomed a fixed
+  step per event and had no scroll panning).
 - Manifests no longer inherit from the upstream workspace.
 
 To pull upstream changes, diff upstream against the commit above and apply

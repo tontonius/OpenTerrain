@@ -15,6 +15,7 @@
 //! and quits. `OT_RES=4096` and `OT_CPU=1` pick the start-up resolution and
 //! evaluation device.
 
+mod curve_edit;
 mod graph_view;
 mod job;
 mod renderer;
@@ -175,6 +176,7 @@ fn fit_graph(project: &Project, size: (f32, f32)) -> GraphViewport {
 struct Control {
     def: ParamDef,
     slider: Option<Entity<SliderState>>,
+    editor: Option<AnyView>,
 }
 
 /// What a running job is for.
@@ -612,7 +614,52 @@ impl Editor {
                 .detach();
                 state
             });
-            self.controls.push(Control { def, slider });
+            let editor = match def.kind {
+                ParamKind::Curve => {
+                    let e = cx.new(|_| curve_edit::CurveEditor::new(&value));
+                    self.subscribe_editor(&e, &def.key, cx);
+                    Some(e.into())
+                }
+                ParamKind::Gradient => {
+                    let e = cx.new(|cx| curve_edit::GradientEditor::new(&value, cx));
+                    self.subscribe_editor(&e, &def.key, cx);
+                    Some(e.into())
+                }
+                _ => None,
+            };
+            self.controls.push(Control { def, slider, editor });
+        }
+    }
+
+    fn subscribe_editor<E: EventEmitter<curve_edit::EditEvent>>(
+        &mut self,
+        editor: &Entity<E>,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let key = key.to_string();
+        cx.subscribe(editor, move |this: &mut Self, _, event: &curve_edit::EditEvent, cx| {
+            let curve_edit::EditEvent::Changed { value, released } = event;
+            this.use_custom_preset(&key, cx);
+            let kind = if *released { JobKind::Full } else { JobKind::Drag };
+            this.set_param(&key, value.clone(), kind, cx);
+        })
+        .detach();
+    }
+
+    /// Editing a gradient on a node with gradient presets (Colourise) only
+    /// shows once the preset is "custom", so switch to it.
+    fn use_custom_preset(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)) else { return };
+        let Some(schema) = self.registry.schema(&node.type_id) else { return };
+        let is_gradient = schema.param(key).is_some_and(|d| matches!(d.kind, ParamKind::Gradient));
+        let preset = schema.param("preset").and_then(|d| match &d.kind {
+            ParamKind::Enum { options } => options.iter().any(|(k, _)| k == "custom").then_some(d),
+            _ => None,
+        });
+        let current = node.params.get("preset").cloned().or_else(|| preset.map(|d| d.default.clone()));
+        if is_gradient && preset.is_some() && current != Some(ParamValue::Text("custom".into())) {
+            self.set_param("preset", ParamValue::Text("custom".into()), JobKind::Drag, cx);
         }
     }
 
@@ -775,6 +822,23 @@ impl Editor {
             let value = node.params.get(&c.def.key).cloned().unwrap_or_else(|| c.def.default.clone());
             let label = c.def.label.clone();
             let element: AnyElement = match (&c.def.kind, &c.slider) {
+                _ if c.editor.is_some() => div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_sm()
+                            .child(label)
+                            .child(div().text_xs().text_color(rgb(0x8a8f98)).child(match c.def.kind {
+                                ParamKind::Curve => "double-click: add/remove point",
+                                _ => "double-click bar: add stop",
+                            })),
+                    )
+                    .children(c.editor.clone())
+                    .into_any_element(),
                 (_, Some(slider)) => {
                     labelled(&label, settings::format_value(&c.def, &value), slider).into_any_element()
                 }
