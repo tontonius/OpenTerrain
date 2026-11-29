@@ -46,6 +46,12 @@ pub const FLUVIAL: Kernel = Kernel {
     parts: &[COMMON_GLSL, include_str!("../../../shaders/fluvial.comp")],
 };
 
+/// Multi-scale erosion (OpenTerrain, after Schott et al. 2024).
+pub const MULTISCALE: Kernel = Kernel {
+    name: "multiscale",
+    parts: &[COMMON_GLSL, include_str!("../../../shaders/multiscale.comp")],
+};
+
 /// Stochastic transport erosion (OpenTerrain). WGSL, for its atomics; only
 /// GPU devices that take WGSL kernels (`terrain-wgpu`) can run it.
 pub const TRANSPORT: Kernel = Kernel {
@@ -57,6 +63,6 @@ pub const TRANSPORT: Kernel = Kernel {
 /// start-up and in self-tests).
 pub fn all() -> Vec<Kernel> {
     let mut all = gpu::KERNELS.to_vec();
-    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL, TRANSPORT]);
+    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL, MULTISCALE, TRANSPORT]);
     all
 }

@@ -3811,6 +3811,102 @@
     },
     "type_version": 1
   },
+  "simulate.multiscale": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "deposition": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 4.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "downcutting": {
+        "default": 4.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      },
+      "duration": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.0
+      },
+      "erosion_scale_m": {
+        "default": 320.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 20.0
+      },
+      "repose_deg": {
+        "default": 33.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 80.0,
+        "min": 5.0
+      },
+      "repose_variation": {
+        "default": 0.22,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.9,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "shape": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 20.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "simulate.rivers": {
     "inputs": {
       "in": {
@@ -4124,6 +4220,20 @@
       }
     },
     "params": {
+      "debris_deposition": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "debris_erosion": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
       "deposition": {
         "default": 0.001,
         "drivable": false,
@@ -4173,6 +4283,13 @@
         "max": 1.0,
         "min": 0.001
       },
+      "landslide": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
       "rainfall_m_yr": {
         "default": 1.0,
         "drivable": false,
@@ -4213,6 +4330,13 @@
         "drivable": false,
         "kind": "float",
         "max": 20.0,
+        "min": 0.0
+      },
+      "yield_kpa": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
         "min": 0.0
       }
     },

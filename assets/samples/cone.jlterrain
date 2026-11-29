@@ -12,7 +12,7 @@
     ],
     "seed": 9
   },
-  "next_node_id": 7,
+  "next_node_id": 8,
   "nodes": [
     {
       "id": "n_0001",
@@ -82,6 +82,16 @@
         0.0
       ],
       "params": {}
+    },
+    {
+      "id": "n_0007",
+      "type": "simulate.multiscale",
+      "type_version": 1,
+      "pos": [
+        400.0,
+        0.0
+      ],
+      "params": {}
     }
   ],
   "links": [
@@ -132,6 +142,16 @@
       ],
       "to": [
         "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0003",
+        "out"
+      ],
+      "to": [
+        "n_0007",
         "in"
       ]
     }

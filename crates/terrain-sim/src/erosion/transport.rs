@@ -31,9 +31,28 @@
 //!    `|v| = √(|P| / (|dₓ|+|d_y|))` along `d = P/|P|`; water and sediment
 //!    then divide by the new outflow flux.
 //! 3. **Erosion**: wall shear `τ = f_D/8·ρ·|v|²`, erosion `k_f·τ²`
-//!    (Eqs. 2–3), deposition `k_d·h_s/h_f` (Eq. 4), uplift.
-//! 4. **Slumping**: material above the angle of repose slides (stands in for
-//!    the paper's landslide and debris-flow terms for now).
+//!    (Eqs. 2–3), deposition `k_d·h_s/h_f` (Eq. 4), uplift, and the debris
+//!    terms below.
+//! 4. **Slumping**: material above the angle of repose slides. Only with
+//!    debris flows off: with them on, landslides (Eq. 5) do this instead, as
+//!    in the paper, and the slope material ends up in debris fans.
+//!
+//! **Debris flows** (Eqs. 5–8) run when any debris rate is above zero. A
+//! second set of particles walks along the debris velocity `v_d`, carrying
+//! debris momentum (source `−g∇z`, decay `τ_d/(h_d|v_d|)`) and debris mass
+//! (source: last step's landslide and debris erosion, decay `D_d/h_d`).
+//! Stresses are divided by the debris density (as in McDonald's soillib), so
+//! with `θ` the angle of repose:
+//! - shear `τ_d = τ_y + g·h_d·tanθ + μ·|v_d|/h_d` (Eq. 8);
+//! - excess `X = g·h_d·|∇z| − τ_d`;
+//! - landslide `E_l = k_l·(|∇z| − tanθ)₊` in m/yr (Eq. 5);
+//! - debris erosion `E_d = k_d·X₊/|v_d|`, deposition `D_d = k_dd·(−X)₊/|v_d|`
+//!   (Eqs. 6–7), both acting for [`DEBRIS_SECONDS_PER_YEAR`] each year.
+//!
+//! Debris flows are short events, not a steady stream, so the debris
+//! thickness is the debris eroded in a step spread over that active time.
+//! That time is this implementation's calibration constant: the paper's
+//! Table 3 values aren't consistent in SI units.
 //!
 //! Edges are fixed (Dirichlet), and particles leaving the grid take their
 //! water and sediment with them. This CPU version runs the same passes and
@@ -62,6 +81,12 @@ pub const MAX_SOURCE_M: f32 = 0.5;
 pub const SLUMP_RATE: f32 = 0.08;
 const G: f32 = 9.81;
 const RHO_WATER: f32 = 1000.0;
+/// Debris mixture density (kg/m³), Table 3.
+pub const RHO_DEBRIS: f64 = 2500.0;
+/// Debris mixture viscosity (Pa·s), Table 3.
+pub const MU_DEBRIS: f64 = 0.004;
+/// Seconds each year that debris flows are active (see the module notes).
+pub const DEBRIS_SECONDS_PER_YEAR: f64 = 1.0;
 /// Paper's fluvial suspension coefficient (m/yr per Pa²) at strength 1.
 const K_F: f64 = 4.5e-8;
 
@@ -76,7 +101,14 @@ pub const E: usize = 6;
 pub const GX: usize = 7;
 pub const GY: usize = 8;
 pub const Z0: usize = 9;
-pub const FIELDS: usize = 10;
+pub const VDX: usize = 10;
+pub const VDY: usize = 11;
+pub const HD: usize = 12;
+/// Debris source: last step's landslide plus debris erosion (m).
+pub const ED: usize = 13;
+/// Debris settled by debris particles this step (m).
+pub const DD: usize = 14;
+pub const FIELDS: usize = 15;
 
 /// Settings, as on the Transport Erosion node.
 #[derive(Clone, Debug)]
@@ -95,6 +127,14 @@ pub struct Settings {
     pub uplift_mm_yr: f64,
     pub repose_deg: f64,
     pub samples_per_cell: f64,
+    /// Landslide rate k_l (m/yr per unit of slope above the angle of repose).
+    pub landslide: f64,
+    /// Debris erosion coefficient k_d.
+    pub debris_erosion: f64,
+    /// Debris deposition coefficient k_dd.
+    pub debris_deposition: f64,
+    /// Debris yield stress τ_y (kPa).
+    pub yield_kpa: f64,
     /// Temporal filter β.
     pub filter: f64,
     pub seed: u64,
@@ -124,6 +164,18 @@ pub struct Constants {
     /// Domain area over particle count (m²): each particle's share.
     pub particle_area: f32,
     pub seed: u32,
+    /// Debris flows run (any debris rate above zero).
+    pub debris: bool,
+    /// Landslide erosion per step per unit of excess slope (m).
+    pub landslide_step: f32,
+    /// k_d and k_dd times the debris-active seconds per step (s).
+    pub debris_erosion_t: f32,
+    pub debris_deposition_t: f32,
+    /// Yield stress and viscosity over density (m²/s², m²/s).
+    pub yield_stress: f32,
+    pub viscosity: f32,
+    /// One over the debris-active seconds per step.
+    pub inv_debris_t: f32,
 }
 
 impl Constants {
@@ -141,6 +193,8 @@ impl Constants {
             return Err(invalid("too many particles; lower the samples per cell"));
         }
         let dt_yr = s.duration_kyr.max(0.0) * 1000.0 / s.time_steps as f64;
+        let debris_t = (DEBRIS_SECONDS_PER_YEAR * dt_yr).max(1.0e-3);
+        let (kl, kd, kdd) = (s.landslide.max(0.0), s.debris_erosion.max(0.0), s.debris_deposition.max(0.0));
         Ok(Self {
             width: spec.width,
             height: spec.height,
@@ -158,8 +212,16 @@ impl Constants {
             filter: s.filter.clamp(0.001, 1.0) as f32,
             uplift_step: (s.uplift_mm_yr * 1.0e-3 * dt_yr) as f32,
             tan_repose: s.repose_deg.clamp(1.0, 89.0).to_radians().tan() as f32,
-            particle_area: ((cells * dx * dy) / particles) as f32,
+            // Particles start uniformly between the outer cell centres.
+            particle_area: (((spec.width - 1) as f64 * (spec.height - 1) as f64 * dx * dy) / particles) as f32,
             seed: (s.seed ^ (s.seed >> 32)) as u32,
+            debris: kl > 0.0 || kd > 0.0,
+            landslide_step: (kl * dt_yr) as f32,
+            debris_erosion_t: (kd * debris_t) as f32,
+            debris_deposition_t: (kdd * debris_t) as f32,
+            yield_stress: (s.yield_kpa.max(0.0) * 1000.0 / RHO_DEBRIS) as f32,
+            viscosity: (MU_DEBRIS / RHO_DEBRIS) as f32,
+            inv_debris_t: (1.0 / debris_t) as f32,
         })
     }
 
@@ -237,8 +299,19 @@ pub fn slope(c: &Constants, s: &mut [f32]) {
     }
 }
 
-/// Particle sums per cell: water, momentum x, momentum y, sediment.
-pub type Sums = [Vec<i64>; 4];
+/// Particle sums per cell: water, momentum x, momentum y, sediment, then
+/// debris mass, debris momentum x and y, debris settled.
+pub type Sums = [Vec<i64>; SUMS];
+pub const SUMS: usize = 8;
+pub const DEBRIS_SCALE: f32 = 2_097_152.0;
+pub const DEBRIS_MOMENTUM_SCALE: f32 = 65_536.0;
+
+/// Debris shear `τ_d` (Eq. 8) and excess stress `g·h_d·|∇z| − τ_d`, both
+/// over density, for thickness `hd`, speed and slope `|∇z|`.
+pub fn debris_stress(c: &Constants, hd: f32, speed: f32, slope: f32) -> (f32, f32) {
+    let tau = c.yield_stress + G * hd * c.tan_repose + c.viscosity * speed / hd;
+    (tau, G * hd * slope - tau)
+}
 
 /// Attenuation averaged over one cell of decay exponent `a`: `(1 − e^{−a})/a`.
 pub fn cell_average(a: f32) -> f32 {
@@ -253,7 +326,7 @@ fn quantize(v: f32, scale: f32) -> i64 {
 pub fn particles(c: &Constants, s: &[f32], step: u32) -> Sums {
     let n = c.n();
     let w = c.width as usize;
-    let mut sums: Sums = [vec![0; n], vec![0; n], vec![0; n], vec![0; n]];
+    let mut sums: Sums = std::array::from_fn(|_| vec![0; n]);
     for p in 0..c.particles {
         let key = c.seed ^ hash(step.wrapping_mul(0x9e37_79b9) ^ p);
         let mut x = unit(key) * (c.width - 1) as f32;
@@ -300,7 +373,115 @@ pub fn particles(c: &Constants, s: &[f32], step: u32) -> Sums {
             y += dy;
         }
     }
+    if c.debris {
+        debris_particles(c, s, step, &mut sums);
+    }
     sums
+}
+
+/// Pass 1b: debris particles. Each one is a slab of the debris released
+/// where it starts (last step's landslide and debris erosion, `E_D`), so
+/// particles start only on debris sources. Unlike water it carries its own
+/// velocity `u` (debris at rest has infinite yield friction in the quasi-static
+/// form, so it could never start moving): per cell crossed,
+/// - kinetic energy changes by the drop minus basal friction,
+///   `|u|² += 2Δx (g·(−∇z·û) − τ_d/h)`, and the slab stops at zero, except
+///   on slopes steeper than the angle of repose, where loose debris can't
+///   rest: there it keeps sliding downhill and doesn't settle;
+/// - `u` turns towards the downhill force, `Δu = −g∇z·Δx/max(|u|, 1)`;
+/// - its mass decays by deposition, `Δx·D_d/(h|u|)`, with `D_d` from Eq. 7,
+///   and what it loses settles in that cell; where it stops, all of the rest
+///   settles (so debris mass is conserved exactly, bar the grid edges);
+/// - `h` is the larger of the debris thickness there and the slab's own.
+///
+/// It adds its mass and its mass times `u` to the cells it crosses (for the
+/// debris thickness and velocity), and what it settles.
+pub fn debris_particles(c: &Constants, s: &[f32], step: u32, sums: &mut Sums) {
+    let w = c.width as usize;
+    let kdd = c.debris_deposition_t * c.inv_debris_t;
+    for p in 0..c.particles {
+        let key = c.seed ^ hash(step.wrapping_mul(0x9e37_79b9) ^ p) ^ 0xbb67_ae85;
+        let mut x = unit(key) * (c.width - 1) as f32;
+        let mut y = unit(key ^ 0x6a09_e667) * (c.height - 1) as f32;
+        let sd = sample(c, s, ED, x, y).min(MAX_SOURCE_M);
+        if sd <= 0.0 {
+            continue;
+        }
+        let (mut ux, mut uy) = (sample(c, s, VDX, x, y), sample(c, s, VDY, x, y));
+        let mut md = 1.0f32;
+        // The cell a slab still carrying debris is in: if it stops without
+        // settling (flat ground, longest walk), the rest settles there.
+        let mut stranded: Option<usize> = None;
+        for _ in 0..c.max_walk {
+            let (cx, cy) = ((x + 0.5).floor(), (y + 0.5).floor());
+            if cx < 0.0 || cy < 0.0 || cx >= c.width as f32 || cy >= c.height as f32 {
+                stranded = None;
+                break;
+            }
+            let k = cy as usize * w + cx as usize;
+            stranded = Some(k);
+            let (gx, gy) = (sample(c, s, GX, x, y), sample(c, s, GY, x, y));
+            let gl = (gx * gx + gy * gy).sqrt();
+            let speed = (ux * ux + uy * uy).sqrt();
+            let (dx, dy) = if speed > VMIN {
+                (ux / speed, uy / speed)
+            } else {
+                if gl < 1.0e-6 {
+                    break;
+                }
+                (-gx / gl, -gy / gl)
+            };
+            let h = sample(c, s, HD, x, y).max(sd * md).max(HMIN);
+            let (tau, excess) = debris_stress(c, h, speed, gl);
+            let u = speed.max(VMIN);
+            // Loose debris can't rest on slopes steeper than its angle of
+            // repose: there it neither settles nor stops.
+            let steep = gl > c.tan_repose;
+            let ad = if steep { 0.0 } else { c.dx * kdd * (-excess).max(0.0) / (h * u * u) };
+            // Full mass before this cell's deposition, so a slab that stops
+            // leaves its debris where it stops.
+            let m = sd * md;
+            sums[4][k] += quantize(m, DEBRIS_SCALE);
+            sums[5][k] += quantize(m * ux, DEBRIS_MOMENTUM_SCALE);
+            sums[6][k] += quantize(m * uy, DEBRIS_MOMENTUM_SCALE);
+            let mut energy = speed * speed + 2.0 * c.dx * (-G * (gx * dx + gy * dy) - tau / h);
+            if steep {
+                energy = energy.max(0.0);
+            }
+            let kept = md * (-ad).exp();
+            if kept < EPS || (energy <= 0.0 && !steep) {
+                sums[7][k] += quantize(m, DEBRIS_SCALE);
+                stranded = None;
+                break;
+            }
+            sums[7][k] += quantize(m - sd * kept, DEBRIS_SCALE);
+            md = kept;
+            let turn = c.dx / speed.max(1.0);
+            let (nx, ny) = (dx * speed - G * gx * turn, dy * speed - G * gy * turn);
+            let nl = (nx * nx + ny * ny).sqrt().max(1.0e-6);
+            let new_speed = energy.sqrt();
+            ux = nx / nl * new_speed;
+            uy = ny / nl * new_speed;
+            x += dx;
+            y += dy;
+        }
+        if let Some(k) = stranded {
+            sums[7][k] += quantize(sd * md, DEBRIS_SCALE);
+        }
+    }
+}
+
+/// Velocity from a momentum sum `P`: `v (|vₓ| + |v_y|) = P`, solved for
+/// `|v|` along `d = P/|P|`.
+fn velocity(px: f32, py: f32) -> (f32, f32) {
+    let p = (px * px + py * py).sqrt();
+    if p > 0.0 {
+        let (dx, dy) = (px / p, py / p);
+        let speed = (p / (dx.abs() + dy.abs())).sqrt();
+        (dx * speed, dy * speed)
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// Pass 2: sums to water depth, velocity and sediment, filtered in time.
@@ -308,17 +489,9 @@ pub fn resolve(c: &Constants, s: &mut [f32], sums: &Sums) {
     let n = c.n();
     for i in 0..n {
         let base = c.particle_area / c.dx;
-        // Velocity: v (|vₓ| + |v_y|) = P, solved for |v| along d = P/|P|.
         let px = sums[1][i] as f32 / MOMENTUM_SCALE * base;
         let py = sums[2][i] as f32 / MOMENTUM_SCALE * base;
-        let p = (px * px + py * py).sqrt();
-        let (nvx, nvy) = if p > 0.0 {
-            let (dx, dy) = (px / p, py / p);
-            let speed = (p / (dx.abs() + dy.abs())).sqrt();
-            (dx * speed, dy * speed)
-        } else {
-            (0.0, 0.0)
-        };
+        let (nvx, nvy) = velocity(px, py);
         let outflow = (nvx.abs() + nvy.abs()).max(VMIN);
         let hf = sums[0][i] as f32 / WATER_SCALE * base / outflow * c.rain_ms;
         let hs = sums[3][i] as f32 / SEDIMENT_SCALE * base / outflow / c.dt_s;
@@ -327,18 +500,49 @@ pub fn resolve(c: &Constants, s: &mut [f32], sums: &Sums) {
         s[VX * n + i] += b * (nvx - s[VX * n + i]);
         s[VY * n + i] += b * (nvy - s[VY * n + i]);
         s[HS * n + i] += b * (hs - s[HS * n + i]);
+        if c.debris {
+            // Mass-weighted mean velocity of the debris crossing the cell.
+            let m = sums[4][i] as f32 / DEBRIS_SCALE;
+            let (dvx, dvy) = if m > 0.0 {
+                (
+                    sums[5][i] as f32 / DEBRIS_MOMENTUM_SCALE / m,
+                    sums[6][i] as f32 / DEBRIS_MOMENTUM_SCALE / m,
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            let outflow = (dvx.abs() + dvy.abs()).max(VMIN);
+            let hd = m * base / outflow * c.inv_debris_t;
+            s[VDX * n + i] += b * (dvx - s[VDX * n + i]);
+            s[VDY * n + i] += b * (dvy - s[VDY * n + i]);
+            s[HD * n + i] += b * (hd - s[HD * n + i]);
+            s[DD * n + i] = sums[7][i] as f32 / DEBRIS_SCALE * c.particle_area / (c.dx * c.dy);
+        }
     }
 }
 
+/// Lowest of the 8 neighbours of interior cell `i` in `Z`.
+fn lowest_neighbour(c: &Constants, s: &[f32], i: usize) -> f32 {
+    let (n, w) = (c.n(), c.width as i32);
+    let (x, y) = (i as i32 % w, i as i32 / w);
+    OFFSETS.iter().fold(f32::MAX, |lo, (ox, oy)| lo.min(s[Z * n + ((y + oy) * w + x + ox) as usize]))
+}
+
 /// Pass 3: erosion, deposition and uplift into `Z_TMP`; erosion into `E`.
+///
+/// No step may dig a cell below its lowest neighbour (no new pits): explicit
+/// per-cell erosion otherwise amplifies them into pockmarks. Clamped erosion
+/// is scaled back in `E` and `E_D` too, so the sources carried downstream
+/// match what left the cell. (Debris mounds are limited instead by debris
+/// not resting above the angle of repose.)
 pub fn erode(c: &Constants, f: &Fields, s: &mut [f32]) {
     let n = c.n();
-    let results: Vec<(f32, f32)> = (0..n)
+    let results: Vec<(f32, f32, f32)> = (0..n)
         .into_par_iter()
         .map(|i| {
             let z = s[Z * n + i];
             if is_edge(c, i) {
-                return (z, 0.0);
+                return (z, 0.0, 0.0);
             }
             let (vx, vy) = (s[VX * n + i], s[VY * n + i]);
             let tau = c.friction / 8.0 * RHO_WATER * (vx * vx + vy * vy);
@@ -348,12 +552,36 @@ pub fn erode(c: &Constants, f: &Fields, s: &mut [f32]) {
             let deposited = (c.deposition * s[HS * n + i] / hf * c.dt_s).min(MAX_SOURCE_M);
             let uplift = c.uplift_step * f.uplift.map_or(1.0, |u| u[i]);
             let strength = f.strength.map_or(1.0, |m| m[i].clamp(0.0, 1.0));
-            (z + strength * (uplift - eroded + deposited), eroded * strength)
+            let (mut debris_out, mut debris_in) = (0.0, 0.0);
+            if c.debris {
+                let (gx, gy) = (s[GX * n + i], s[GY * n + i]);
+                let slope = (gx * gx + gy * gy).sqrt();
+                let landslide = c.landslide_step * (slope - c.tan_repose).max(0.0) * soft;
+                let hd = s[HD * n + i].max(HMIN);
+                let (vx, vy) = (s[VDX * n + i], s[VDY * n + i]);
+                let speed = (vx * vx + vy * vy).sqrt().max(VMIN);
+                let (_, excess) = debris_stress(c, hd, speed, slope);
+                let scour = c.debris_erosion_t * excess.max(0.0) / speed * soft;
+                debris_out = (landslide + scour).min(MAX_SOURCE_M);
+                debris_in = s[DD * n + i];
+            }
+            let (mut eroded, mut debris_out) = (eroded, debris_out);
+            let floor = lowest_neighbour(c, s, i).min(z);
+            let mut next = z + strength * (uplift - eroded + deposited - debris_out + debris_in);
+            let outs = eroded + debris_out;
+            if next < floor && outs > 0.0 && strength > 0.0 {
+                let keep = ((outs - (floor - next) / strength) / outs).clamp(0.0, 1.0);
+                eroded *= keep;
+                debris_out *= keep;
+                next = z + strength * (uplift - eroded + deposited - debris_out + debris_in);
+            }
+            (next, eroded * strength, debris_out * strength)
         })
         .collect();
-    for (i, (z, e)) in results.into_iter().enumerate() {
+    for (i, (z, e, ed)) in results.into_iter().enumerate() {
         s[Z_TMP * n + i] = z;
         s[E * n + i] = e;
+        s[ED * n + i] = ed;
     }
 }
 
@@ -391,6 +619,17 @@ pub fn slump(c: &Constants, s: &mut [f32]) {
     s[Z * n..(Z + 1) * n].copy_from_slice(&next);
 }
 
+/// Pass 4 or its stand-in: slumping without debris flows, otherwise just
+/// `Z_TMP` into `Z` (landslides already moved steep material).
+pub fn settle(c: &Constants, s: &mut [f32]) {
+    if c.debris {
+        let n = c.n();
+        s.copy_within(Z_TMP * n..(Z_TMP + 1) * n, Z * n);
+    } else {
+        slump(c, s);
+    }
+}
+
 /// Run every step on the simulation grid from heights `z0`; returns the
 /// final state buffer.
 pub fn simulate(c: &Constants, f: &Fields, z0: &[f32], monitor: &dyn Monitor) -> Result<Vec<f32>> {
@@ -400,7 +639,7 @@ pub fn simulate(c: &Constants, f: &Fields, z0: &[f32], monitor: &dyn Monitor) ->
         let sums = particles(c, &s, step);
         resolve(c, &mut s, &sums);
         erode(c, f, &mut s);
-        slump(c, &mut s);
+        settle(c, &mut s);
         if step % 4 == 0 {
             check(monitor)?;
             monitor.report((step + 1) as f32 / c.steps.max(1) as f32);
@@ -534,6 +773,10 @@ mod tests {
             uplift_mm_yr: 0.0,
             repose_deg: 37.0,
             samples_per_cell: 0.5,
+            landslide: 0.0,
+            debris_erosion: 0.0,
+            debris_deposition: 0.0,
+            yield_kpa: 2000.0,
             filter: 0.1,
             seed: 3,
             detail_m: 1.0,
@@ -603,5 +846,47 @@ mod tests {
             .data
         };
         assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn landslides_cut_steep_slopes_and_debris_settles_below() {
+        // A 60° cliff on a plain: landslides cut back the cliff, the debris
+        // they release comes to rest at its foot, and no debris is lost
+        // (the plain is wide enough that none runs off the grid).
+        let n = 96u32;
+        let spec = GridSpec::new(n, n, [0.0, 0.0], [n as f64 * 10.0, n as f64 * 10.0]);
+        let g = Grid::from_fn(spec, |x, _| ((240.0 - x).clamp(-60.0, 60.0) * 1.7 + 200.0) as f32);
+        let debris = Settings {
+            landslide: 0.01,
+            debris_erosion: 0.01,
+            debris_deposition: 0.05,
+            yield_kpa: 5.0,
+            erosion: 0.0,
+            ..settings()
+        };
+        let c = Constants::new(&debris, g.spec).unwrap();
+        let st = simulate(&c, &Fields::default(), &g.data, &Quiet).unwrap();
+        let (nn, w) = (c.n(), n as usize);
+        let z = &st[Z * nn..(Z + 1) * nn];
+        assert!(z.iter().all(|v| v.is_finite()));
+        let row = 48 * w;
+        assert!(z[row + 19] < g.data[row + 19] - 5.0, "cliff cut back");
+        assert!(z[row + 30] > g.data[row + 30] + 5.0, "debris settles at the foot");
+        // Rows away from the fixed edges (the cliff is the same along y, so
+        // these rows trade as much debris sideways as they receive). Debris
+        // released in the last step hasn't moved yet and counts as settled.
+        let (mut lost, mut gained) = (0.0f64, 0.0f64);
+        for i in 4 * w..(n as usize - 4) * w {
+            let d = (z[i] - g.data[i]) as f64;
+            if d < 0.0 { lost -= d } else { gained += d }
+            gained += st[ED * nn + i] as f64;
+        }
+        assert!((gained - lost).abs() < 0.03 * lost, "debris conserved: {lost} eroded, {gained} settled");
+    }
+
+    #[test]
+    fn zero_debris_rates_leave_debris_off() {
+        let c = Constants::new(&settings(), cone(16).spec).unwrap();
+        assert!(!c.debris);
     }
 }

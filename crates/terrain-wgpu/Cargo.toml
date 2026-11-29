@@ -15,3 +15,4 @@ pollster = "0.4"
 
 [dev-dependencies]
 terrain-nodes.workspace = true
+terrain-sim.workspace = true

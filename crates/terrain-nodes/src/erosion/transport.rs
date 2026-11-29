@@ -78,6 +78,24 @@ impl Default for Transport {
                     ParamDef::float("repose_deg", "Angle of repose", 37.0, 5.0, 89.0)
                         .unit("°")
                         .describe("Steepest slope loose material holds before sliding."),
+                    ParamDef::float("landslide", "Landslides", 0.0, 0.0, 1.0)
+                        .unit("m/yr")
+                        .describe("Experimental. How fast slopes steeper than the angle of repose collapse, \
+                                   per unit of extra slope; the paper uses 0.0025. The collapsed rock becomes \
+                                   debris that slides downhill. Zero (with debris erosion zero) turns debris \
+                                   flows off and slumping on."),
+                    ParamDef::float("debris_erosion", "Debris erosion", 0.0, 0.0, 1.0).describe(
+                        "Experimental. How strongly moving debris scours the slope beneath it, cutting \
+                         the scars and chutes seen on steep mountain faces; the paper uses 0.01.",
+                    ),
+                    ParamDef::float("debris_deposition", "Debris deposition", 0.05, 0.0, 1.0).describe(
+                        "How quickly slowing debris comes to rest. Higher values build shorter, steeper \
+                         debris fans.",
+                    ),
+                    ParamDef::float("yield_kpa", "Debris yield stress", 20.0, 0.0, 5000.0)
+                        .unit("kPa")
+                        .describe("Stress debris must exceed to keep flowing and scouring. Lower values give \
+                                   longer runouts and narrower scars lower down."),
                     ParamDef::float("samples_per_cell", "Particles per cell", 0.125, 0.01, 2.0)
                         .describe("Particles per cell and time step. More are smoother and slower."),
                     ParamDef::float("filter", "Smoothing in time", 0.1, 0.01, 1.0)
@@ -104,6 +122,10 @@ fn settings(ctx: &EvalContext) -> Settings {
         uplift_mm_yr: ctx.f64("uplift_mm_yr"),
         repose_deg: ctx.f64("repose_deg"),
         samples_per_cell: ctx.f64("samples_per_cell"),
+        landslide: ctx.f64("landslide"),
+        debris_erosion: ctx.f64("debris_erosion"),
+        debris_deposition: ctx.f64("debris_deposition"),
+        yield_kpa: ctx.f64("yield_kpa"),
         filter: ctx.f64("filter"),
         seed: terrain_core::seed::derive(ctx.seed, ctx.i64("seed") as u64),
         detail_m: ctx.f64("detail_m"),
@@ -120,7 +142,10 @@ fn params(c: &Constants, flags: [bool; 3]) -> Params {
         .u(7, flags[1] as u32)
         .u(8, flags[2] as u32)
         .u(9, c.max_walk)
-        .u(10, c.seed);
+        .u(10, c.seed)
+        .u(13, c.viscosity.to_bits())
+        .u(14, c.inv_debris_t.to_bits())
+        .u(15, c.debris as u32);
     for (i, v) in [
         c.dx,
         c.dy,
@@ -134,6 +159,10 @@ fn params(c: &Constants, flags: [bool; 3]) -> Params {
         c.uplift_step,
         c.tan_repose,
         c.particle_area,
+        c.landslide_step,
+        c.debris_erosion_t,
+        c.debris_deposition_t,
+        c.yield_stress,
     ]
     .into_iter()
     .enumerate()
@@ -194,7 +223,7 @@ impl NodeKind for Transport {
         let terrain = ctx.input_grid("in")?;
         let start = if same { terrain.data.clone() } else { resample(terrain, sim).data };
         let state = gpu.upload(&transport::initial_state(&c, &start))?;
-        let sums = gpu.upload(&vec![0.0; 4 * n])?;
+        let sums = gpu.upload(&vec![0.0; transport::SUMS * n])?;
         let on_sim = |key: &str| -> Result<Option<Arc<GpuBuffer>>> {
             match ctx.input(key) {
                 None => Ok(None),
@@ -223,6 +252,9 @@ impl NodeKind for Transport {
         for step in 0..c.steps {
             run(0, step, cells)?;
             run(1, step, c.particles)?;
+            if c.debris {
+                run(6, step, c.particles)?;
+            }
             run(2, step, cells)?;
             run(3, step, cells)?;
             run(4, step, cells)?;

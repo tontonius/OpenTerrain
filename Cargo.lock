@@ -1128,6 +1128,7 @@ dependencies = [
  "pollster",
  "terrain-core",
  "terrain-nodes",
+ "terrain-sim",
  "wgpu",
 ]
 

@@ -1,0 +1,303 @@
+// Multi-scale erosion (crates/terrain-sim/src/erosion/multiscale.rs, the CPU
+// reference), after Schott et al. 2024 (MIT, github.com/H-Schott/
+// MultiScaleErosion). One pass per dispatch, chosen by u[4]; every pass
+// reads bindings 0..6 and writes binding 7. Passes that produce several
+// fields on the CPU are split into one pass per field, each computing the
+// same values.
+//
+// u[4] pass:
+//   0 erosion flow:       0 height, 1 flow, 4 weights            -> 7 flow
+//   1 erosion height:     0 height, 1 new flow, 3 strength       -> 7 height
+//   2 thermal:            0 height, 3 strength, 5 repose         -> 7 height
+//  10 repose angles:      0 height                               -> 7 tan(repose)
+//   3 deposition flow:    0 height, 1 flow, 4 weights            -> 7 flow
+//   4 deposition sediment:0 height, 1 new flow, 2 sediment,
+//                         4 weights                              -> 7 sediment
+//   5 deposition height:  0 height, 1 new flow, 2 sediment,
+//                         3 strength, 4 weights                  -> 7 height
+//   9 flow weights:       0 height                               -> 7 eight shares per cell
+//   6 upsample:           0 coarse height, 1 coarse input,
+//                         2 fine input                           -> 7 fine height
+//                         (u[11], u[12] coarse grid size)
+//   7 output mask:        0 height, 1 input, 2 flow              -> 7 mask
+//                         (u[5] = 1 flow, 2 wear, 3 deposition)
+//   8 to full grid:       0 simulated value, 1 simulated input,
+//                         2 full-resolution terrain              -> 7 value
+//                         (u[5] = 0 add the change to the terrain,
+//                          1 resample; u[11], u[12] simulation grid size)
+// u[6] seed; u[7] strength mask connected.
+// f[0], f[1] cell size; f[2] diagonal; f[3] erosion k; f[4] thermal matter;
+// f[5] tan(repose); f[6] repose variation; f[7] deposition; f[8] rain;
+// f[9], f[10] world origin.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer B0 { float b0[]; };
+layout(set = 0, binding = 1, std430) readonly buffer B1 { float b1[]; };
+layout(set = 0, binding = 2, std430) readonly buffer B2 { float b2[]; };
+layout(set = 0, binding = 3, std430) readonly buffer B3 { float b3[]; };
+layout(set = 0, binding = 4, std430) readonly buffer B4 { float b4[]; };
+layout(set = 0, binding = 5, std430) readonly buffer B5 { float b5[]; };
+layout(set = 0, binding = 6, std430) readonly buffer B6 { float b6[]; };
+layout(set = 0, binding = 7, std430) writeonly buffer Out { float out_[]; };
+
+const float FLOW_P = 1.3;
+const float P_SA = 0.8;
+const float MAX_SPE = 10000.0;
+const float NOISE_FREQ = 0.0023;
+const float WEAR_HALF_M = 20.0;
+const float DEPOSITION_HALF_M = 5.0;
+
+// N, NE, E, SE, S, SW, W, NW (the CPU's NEXT8).
+const ivec2 NEXT8[8] = ivec2[8](
+    ivec2(0, 1), ivec2(1, 1), ivec2(1, 0), ivec2(1, -1),
+    ivec2(0, -1), ivec2(-1, -1), ivec2(-1, 0), ivec2(-1, 1)
+);
+
+bool inside(ivec2 p) {
+    return p.x >= 0 && p.y >= 0 && p.x < int(WIDTH) && p.y < int(HEIGHT);
+}
+
+uint idx(ivec2 p) {
+    return uint(p.y) * WIDTH + uint(p.x);
+}
+
+float dist(uint k) {
+    float a = float(NEXT8[k].x) * pc.f[0];
+    float b = float(NEXT8[k].y) * pc.f[1];
+    return sqrt(a * a + b * b);
+}
+
+float strength_at(uint i) {
+    return pc.u[7] != 0u ? clamp(b3[i], 0.0, 1.0) : 1.0;
+}
+
+// Slope from p down to its neighbour k over heights b0 (0 outside the grid).
+float slope_to(ivec2 p, uint k) {
+    ivec2 q = p + NEXT8[k];
+    if (!inside(p) || !inside(q)) {
+        return 0.0;
+    }
+    return (b0[idx(p)] - b0[idx(q)]) / dist(k);
+}
+
+// Shares of p's flow its eight neighbours receive, into out_[i*8 + k].
+void write_flow_shares(ivec2 p, uint i) {
+    float sn[8];
+    float sum = 0.0;
+    for (uint j = 0u; j < 8u; j++) {
+        float s = slope_to(p, j);
+        sn[j] = -1.0;
+        if (s > 0.0) {
+            sn[j] = pow(abs(s), FLOW_P);
+            sum += sn[j];
+        }
+    }
+    sum = sum < 0.00001 ? 1.0 : sum;
+    for (uint k = 0u; k < 8u; k++) {
+        out_[i * 8u + k] = sn[k] / sum;
+    }
+}
+
+// Flow arriving at p from field b1 (from_sed: from b2 instead).
+float incoming(ivec2 p, bool from_sed) {
+    float total = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        ivec2 q = p + NEXT8[k];
+        if (!inside(q)) {
+            continue;
+        }
+        float share = b4[idx(q) * 8u + (k + 4u) % 8u];
+        if (share > 0.0) {
+            total += share * (from_sed ? b2[idx(q)] : b1[idx(q)]);
+        }
+    }
+    return total;
+}
+
+// Steepest downhill neighbour of p (-1 if none) and its slope.
+int steepest(ivec2 p, out float slope) {
+    int best = -1;
+    float m = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        float s = slope_to(p, k);
+        if (s > m) {
+            m = s;
+            best = int(k);
+        }
+    }
+    slope = best < 0 ? 0.0 : m;
+    return best;
+}
+
+uint pcg(uint v) {
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+float lattice(ivec3 c) {
+    uint h = pcg(uint(c.x) ^ pcg(uint(c.y) ^ pcg(uint(c.z) ^ pc.u[6])));
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+float value_noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = p - i;
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    ivec3 c = ivec3(i);
+    float x00 = mix(lattice(c), lattice(c + ivec3(1, 0, 0)), u.x);
+    float x10 = mix(lattice(c + ivec3(0, 1, 0)), lattice(c + ivec3(1, 1, 0)), u.x);
+    float x01 = mix(lattice(c + ivec3(0, 0, 1)), lattice(c + ivec3(1, 0, 1)), u.x);
+    float x11 = mix(lattice(c + ivec3(0, 1, 1)), lattice(c + ivec3(1, 1, 1)), u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+
+vec4 cubic_weights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return vec4(
+        0.5 * (-t3 + 2.0 * t2 - t),
+        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+        0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+        0.5 * (t3 - t2)
+    );
+}
+
+// Bicubic sample of b0 - b1 (the change so far) on a sw × sh grid.
+float bicubic_delta(uint sw, uint sh, vec2 xy) {
+    vec2 i = floor(xy);
+    vec4 wx = cubic_weights(xy.x - i.x);
+    vec4 wy = cubic_weights(xy.y - i.y);
+    ivec2 c = ivec2(i);
+    float total = 0.0;
+    for (int j = 0; j < 4; j++) {
+        uint yy = uint(clamp(c.y + j - 1, 0, int(sh) - 1));
+        float row = 0.0;
+        for (int k = 0; k < 4; k++) {
+            uint xx = uint(clamp(c.x + k - 1, 0, int(sw) - 1));
+            uint s = yy * sw + xx;
+            row += wx[k] * (b0[s] - b1[s]);
+        }
+        total += wy[j] * row;
+    }
+    return total;
+}
+
+// Deposition at p: (new sediment, height change before strength).
+vec2 deposit(ivec2 p, uint i) {
+    float slope;
+    steepest(p, slope);
+    float s = slope > 0.0 ? 0.0 : b2[i];
+    s += incoming(p, true);
+    float power = pow(b1[i], 0.3) * clamp(pow(slope, 2.0), 0.0, 1.0);
+    float dz = 0.0;
+    if (pc.f[7] * s > power) {
+        dz = min(s, (pc.f[7] * s - power) * 0.1);
+        s = max(s - dz, 0.0);
+    }
+    s += 0.1 * power;
+    return vec2(s, dz);
+}
+
+float bilinear(uint sw, uint sh, vec2 xy, bool input_field) {
+    vec2 q = clamp(xy, vec2(0.0), vec2(float(sw - 1u), float(sh - 1u)));
+    uint x0 = uint(floor(q.x));
+    uint y0 = uint(floor(q.y));
+    uint x1 = min(x0 + 1u, sw - 1u);
+    uint y1 = min(y0 + 1u, sh - 1u);
+    vec2 t = q - vec2(float(x0), float(y0));
+    float a00 = input_field ? b0[y0 * sw + x0] - b1[y0 * sw + x0] : b0[y0 * sw + x0];
+    float a10 = input_field ? b0[y0 * sw + x1] - b1[y0 * sw + x1] : b0[y0 * sw + x1];
+    float a01 = input_field ? b0[y1 * sw + x0] - b1[y1 * sw + x0] : b0[y1 * sw + x0];
+    float a11 = input_field ? b0[y1 * sw + x1] - b1[y1 * sw + x1] : b0[y1 * sw + x1];
+    float a = a00 + (a10 - a00) * t.x;
+    float b = a01 + (a11 - a01) * t.x;
+    return a + (b - a) * t.y;
+}
+
+void main() {
+    uvec2 g = gl_GlobalInvocationID.xy;
+    if (g.x >= WIDTH || g.y >= HEIGHT) {
+        return;
+    }
+    ivec2 p = ivec2(g);
+    uint i = cell(g.x, g.y);
+    uint pass_id = pc.u[4];
+    if (pass_id == 0u) {
+        out_[i] = pc.f[2] + incoming(p, false);
+    } else if (pass_id == 1u) {
+        float slope;
+        int k = steepest(p, slope);
+        float receiver = k < 0 ? b0[i] : b0[idx(p + NEXT8[k])];
+        float spe = clamp(pow(b1[i], P_SA) * clamp(pow(slope, 2.0), 0.0, 1.0), 0.0, MAX_SPE) * pc.f[3];
+        float eroded = max(b0[i] - spe, receiver);
+        out_[i] = b0[i] + strength_at(i) * (eroded - b0[i]);
+    } else if (pass_id == 2u) {
+        float zi = b0[i];
+        float tan_a = b5[i];
+        float receive = 0.0;
+        float give = 0.0;
+        for (uint k = 0u; k < 8u; k++) {
+            ivec2 n = p + NEXT8[k];
+            if (!inside(n)) {
+                continue;
+            }
+            float zn = b0[idx(n)];
+            float d = dist(k);
+            if ((zn - zi) / d > tan_a) {
+                receive += 1.0;
+            }
+            if ((zi - zn) / d > tan_a) {
+                give += 1.0;
+            }
+        }
+        out_[i] = zi + strength_at(i) * pc.f[4] * (receive - give);
+    } else if (pass_id == 3u) {
+        out_[i] = pc.f[8] + incoming(p, false);
+    } else if (pass_id == 4u) {
+        out_[i] = deposit(p, i).x;
+    } else if (pass_id == 5u) {
+        out_[i] = b0[i] + strength_at(i) * deposit(p, i).y;
+    } else if (pass_id == 6u) {
+        uint cw = pc.u[11];
+        uint ch = pc.u[12];
+        vec2 xy = vec2(
+            float(g.x) * (float(cw - 1u) / float(WIDTH - 1u)),
+            float(g.y) * (float(ch - 1u) / float(HEIGHT - 1u))
+        );
+        out_[i] = b2[i] + bicubic_delta(cw, ch, xy);
+    } else if (pass_id == 10u) {
+        vec3 q = vec3(
+            (pc.f[9] + float(g.x) * pc.f[0]) * NOISE_FREQ,
+            (pc.f[10] + float(g.y) * pc.f[1]) * NOISE_FREQ,
+            b0[i] * NOISE_FREQ
+        );
+        out_[i] = pc.f[5] * (1.0 + pc.f[6] * (2.0 * value_noise(q) - 1.0));
+    } else if (pass_id == 9u) {
+        write_flow_shares(p, i);
+    } else if (pass_id == 7u) {
+        float change = b0[i] - b1[i];
+        uint kind = pc.u[5];
+        if (kind == 1u) {
+            float top = log(float(WIDTH * HEIGHT));
+            out_[i] = clamp(log(max(b2[i] / pc.f[2], 1.0)) / top, 0.0, 1.0);
+        } else if (kind == 2u) {
+            float v = max(-change, 0.0);
+            out_[i] = v / (WEAR_HALF_M + v);
+        } else {
+            float v = max(change, 0.0);
+            out_[i] = v / (DEPOSITION_HALF_M + v);
+        }
+    } else if (pass_id == 8u) {
+        uint sw = pc.u[11];
+        uint sh = pc.u[12];
+        vec2 xy = vec2(
+            WIDTH > 1u ? float(g.x) * float(sw - 1u) / float(WIDTH - 1u) : 0.0,
+            HEIGHT > 1u ? float(g.y) * float(sh - 1u) / float(HEIGHT - 1u) : 0.0
+        );
+        if (pc.u[5] == 0u) {
+            out_[i] = b2[i] + bilinear(sw, sh, xy, true);
+        } else {
+            out_[i] = bilinear(sw, sh, xy, false);
+        }
+    }
+}

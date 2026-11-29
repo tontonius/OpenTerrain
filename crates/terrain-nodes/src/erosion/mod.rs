@@ -3,12 +3,14 @@
 mod fluvial;
 mod hardness;
 mod hydraulic;
+mod multiscale;
 mod thermal;
 mod transport;
 
 pub use fluvial::Fluvial;
 pub use hardness::RockHardness;
 pub use hydraulic::Hydraulic;
+pub use multiscale::Multiscale;
 pub use thermal::Thermal;
 pub use transport::Transport;
 

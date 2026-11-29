@@ -4,6 +4,7 @@
 pub mod fluvial;
 pub mod hardness;
 pub mod hydraulic;
+pub mod multiscale;
 pub mod thermal;
 pub mod transport;
 

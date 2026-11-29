@@ -72,6 +72,10 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         // The landforms agree; individual deposits (the first output compared)
         // land in different cells.
         "simulate.transport" => (0.01, 0.25),
+        // A coarse preview simulates on its own, coarser pyramid, and stream
+        // power grows with cell size (flow is measured in metres), so thin
+        // deposits (the first output compared) shift and differ a little.
+        "simulate.multiscale" => (0.002, 0.05),
         _ => (0.002, 0.01),
     }
 }

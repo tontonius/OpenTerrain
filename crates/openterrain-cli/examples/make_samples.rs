@@ -165,8 +165,59 @@ fn cone(reg: &NodeRegistry) -> Project {
     link(&mut p, reg, &base, &old, "in");
     let transport = node(&mut p, reg, "simulate.transport", &[], 400.0);
     link(&mut p, reg, &base, &transport, "in");
+    let multiscale = node(&mut p, reg, "simulate.multiscale", &[], 400.0);
+    link(&mut p, reg, &base, &multiscale, "in");
     export(&mut p, &fluvial, &["height", "flow", "deposition", "strata", "rock"]);
     p.ui = serde_json::json!({ "viewed_node": fluvial });
+    p
+}
+
+/// Steep ridged mountains, mostly above the angle of repose: the test for
+/// landslides and debris flows in transport erosion.
+fn steep_range(reg: &NodeRegistry) -> Project {
+    let mut p = Project {
+        world: World {
+            size_m: [8192.0, 8192.0],
+            height_range_m: [0.0, 3200.0],
+            seed: 311,
+        },
+        ..Default::default()
+    };
+    let mountain = node(
+        &mut p,
+        reg,
+        "terrain.mountain",
+        &[("height_m", f(2200.0)), ("radius_m", f(3400.0)), ("ridges", f(0.4))],
+        0.0,
+    );
+    let ridged = node(
+        &mut p,
+        reg,
+        "noise.ridged",
+        &[("feature_size_m", f(1600.0)), ("height_m", f(900.0))],
+        0.0,
+    );
+    let base = node(&mut p, reg, "combine.combine", &[], 200.0);
+    link(&mut p, reg, &mountain, &base, "a");
+    link(&mut p, reg, &ridged, &base, "b");
+    let transport = node(
+        &mut p,
+        reg,
+        "simulate.transport",
+        &[
+            ("duration_kyr", f(100.0)),
+            ("time_steps", ParamValue::Int(400)),
+            ("detail_m", f(16.0)),
+            ("landslide", f(0.0025)),
+            ("debris_erosion", f(0.01)),
+        ],
+        400.0,
+    );
+    link(&mut p, reg, &base, &transport, "in");
+    let multiscale = node(&mut p, reg, "simulate.multiscale", &[], 400.0);
+    link(&mut p, reg, &base, &multiscale, "in");
+    export(&mut p, &multiscale, &["height", "flow", "wear", "deposition"]);
+    p.ui = serde_json::json!({ "viewed_node": multiscale });
     p
 }
 
@@ -177,6 +228,7 @@ fn main() {
         ("canyonlands", canyonlands(&reg)),
         ("alpine_valleys", alpine_valleys(&reg)),
         ("cone", cone(&reg)),
+        ("steep_range", steep_range(&reg)),
     ] {
         let path = dir.join(format!("{name}.jlterrain"));
         project.save(&path).expect("save");

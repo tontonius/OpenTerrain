@@ -3,18 +3,22 @@
 // the method). One pass per dispatch, chosen by u[4]; 64 invocations per
 // group, one per cell (or per particle, or per output sample).
 //
-// Bindings: 0 state (FIELDS × n floats), 1 particle sums (4 × n atomic i32,
+// Bindings: 0 state (FIELDS × n floats), 1 particle sums (8 × n atomic i32,
 // fixed point), 2 strength, 3 hardness, 4 uplift (optional masks),
 // 5 full-resolution terrain and 6 output (output pass only).
 //
 // u[0], u[1] simulation grid; u[2] particles; u[3] time step; u[4] pass:
-//   0 slope, 1 particles, 2 resolve, 3 erode, 4 slump, 5 output;
+//   0 slope, 1 particles, 2 resolve, 3 erode, 4 slump, 5 output,
+//   6 debris particles;
 // u[5] output kind (0 height, 1 flow, 2 wear, 3 deposition, 4 sediment);
 // u[6..8] strength, hardness, uplift connected; u[9] longest walk;
-// u[10] seed; u[11], u[12] output grid.
+// u[10] seed; u[11], u[12] output grid; u[13] debris viscosity and u[14] one
+// over the debris-active seconds per step (f32 bits); u[15] debris on.
 // f[0], f[1] cell size; f[2] friction; f[3] evaporation; f[4] deposition;
 // f[5] erosion per step per Pa²; f[6] step in seconds; f[7] rain (m/s);
-// f[8] filter β; f[9] uplift per step; f[10] tan(repose); f[11] particle area.
+// f[8] filter β; f[9] uplift per step; f[10] tan(repose); f[11] particle area;
+// f[12] landslide per step; f[13], f[14] debris erosion and deposition times
+// the debris-active seconds; f[15] yield stress over density.
 
 struct Params {
     u: array<u32, 16>,
@@ -41,10 +45,17 @@ const E: u32 = 6u;
 const GX: u32 = 7u;
 const GY: u32 = 8u;
 const Z0: u32 = 9u;
+const VDX: u32 = 10u;
+const VDY: u32 = 11u;
+const HD: u32 = 12u;
+const ED: u32 = 13u;
+const DD: u32 = 14u;
 
 const WATER_SCALE: f32 = 256.0;
 const MOMENTUM_SCALE: f32 = 4096.0;
 const SEDIMENT_SCALE: f32 = 2097152.0;
+const DEBRIS_SCALE: f32 = 2097152.0;
+const DEBRIS_MOMENTUM_SCALE: f32 = 65536.0;
 const VMIN: f32 = 0.01;
 const HMIN: f32 = 1.0e-3;
 const EPS: f32 = 1.0e-3;
@@ -54,6 +65,10 @@ const G: f32 = 9.81;
 const RHO_WATER: f32 = 1000.0;
 const WEAR_HALF_M: f32 = 30.0;
 const DEPOSITION_HALF_M: f32 = 10.0;
+const OFFSETS = array<vec2<i32>, 8>(
+    vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1),
+    vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1), vec2<i32>(1, 1)
+);
 
 fn width() -> u32 { return pc.u[0]; }
 fn height() -> u32 { return pc.u[1]; }
@@ -126,6 +141,87 @@ fn slope_pass(i: u32) {
     let gy = (field(Z, yu * w + x) - field(Z, yd * w + x)) / (f32(yu - yd) * pc.f[1]);
     set_field(GX, i, gx);
     set_field(GY, i, gy);
+}
+
+fn viscosity() -> f32 { return bitcast<f32>(pc.u[13]); }
+fn inv_debris_t() -> f32 { return bitcast<f32>(pc.u[14]); }
+fn debris_on() -> bool { return pc.u[15] != 0u; }
+
+// Debris shear τ_d (Eq. 8) and excess stress g·h·|∇z| − τ_d, over density.
+fn debris_stress(hd: f32, speed: f32, slope: f32) -> vec2<f32> {
+    let tau = pc.f[15] + G * hd * pc.f[10] + viscosity() * speed / hd;
+    return vec2<f32>(tau, G * hd * slope - tau);
+}
+
+// Debris particles: see debris_particles in the CPU reference.
+fn debris_particle_pass(p: u32) {
+    let n = cells();
+    let w = width();
+    let key = pc.u[10] ^ pcg((pc.u[3] * 0x9e3779b9u) ^ p) ^ 0xbb67ae85u;
+    var pos = vec2<f32>(unit(key) * f32(w - 1u), unit(key ^ 0x6a09e667u) * f32(height() - 1u));
+    let sd = min(sample(ED, pos), MAX_SOURCE_M);
+    if (sd <= 0.0) {
+        return;
+    }
+    let kdd = pc.f[14] * inv_debris_t();
+    var u = vec2<f32>(sample(VDX, pos), sample(VDY, pos));
+    var md = 1.0;
+    // Cell + 1 of a slab still carrying debris (0: none); see the CPU code.
+    var stranded = 0u;
+    for (var step = 0u; step < pc.u[9]; step++) {
+        let c = floor(pos + 0.5);
+        if (c.x < 0.0 || c.y < 0.0 || c.x >= f32(w) || c.y >= f32(height())) {
+            stranded = 0u;
+            break;
+        }
+        let k = u32(c.y) * w + u32(c.x);
+        stranded = k + 1u;
+        let g = vec2<f32>(sample(GX, pos), sample(GY, pos));
+        let gl = sqrt(g.x * g.x + g.y * g.y);
+        let speed = sqrt(u.x * u.x + u.y * u.y);
+        var dir: vec2<f32>;
+        if (speed > VMIN) {
+            dir = u / speed;
+        } else {
+            if (gl < 1.0e-6) {
+                break;
+            }
+            dir = -g / gl;
+        }
+        let h = max(max(sample(HD, pos), sd * md), HMIN);
+        let st = debris_stress(h, speed, gl);
+        let us = max(speed, VMIN);
+        let steep = gl > pc.f[10];
+        var ad = 0.0;
+        if (!steep) {
+            ad = pc.f[0] * kdd * max(-st.y, 0.0) / (h * us * us);
+        }
+        let m = sd * md;
+        atomicAdd(&sums[4u * n + k], quantize(m, DEBRIS_SCALE));
+        atomicAdd(&sums[5u * n + k], quantize(m * u.x, DEBRIS_MOMENTUM_SCALE));
+        atomicAdd(&sums[6u * n + k], quantize(m * u.y, DEBRIS_MOMENTUM_SCALE));
+        var energy = speed * speed + 2.0 * pc.f[0] * (-G * (g.x * dir.x + g.y * dir.y) - st.x / h);
+        if (steep) {
+            energy = max(energy, 0.0);
+        }
+        let kept = md * exp(-ad);
+        if (kept < EPS || (energy <= 0.0 && !steep)) {
+            atomicAdd(&sums[7u * n + k], quantize(m, DEBRIS_SCALE));
+            stranded = 0u;
+            break;
+        }
+        atomicAdd(&sums[7u * n + k], quantize(m - sd * kept, DEBRIS_SCALE));
+        md = kept;
+        let turn = pc.f[0] / max(speed, 1.0);
+        let nd = vec2<f32>(dir.x * speed - G * g.x * turn, dir.y * speed - G * g.y * turn);
+        let nl = max(sqrt(nd.x * nd.x + nd.y * nd.y), 1.0e-6);
+        let ns = sqrt(energy);
+        u = vec2<f32>(nd.x / nl * ns, nd.y / nl * ns);
+        pos += dir;
+    }
+    if (stranded > 0u) {
+        atomicAdd(&sums[7u * n + stranded - 1u], quantize(sd * md, DEBRIS_SCALE));
+    }
 }
 
 fn particle_pass(p: u32) {
@@ -201,6 +297,22 @@ fn resolve_pass(i: u32) {
     set_field(VX, i, field(VX, i) + b * (nv.x - field(VX, i)));
     set_field(VY, i, field(VY, i) + b * (nv.y - field(VY, i)));
     set_field(HS, i, field(HS, i) + b * (hs - field(HS, i)));
+    if (debris_on()) {
+        let m = f32(atomicExchange(&sums[4u * n + i], 0)) / DEBRIS_SCALE;
+        let mx = f32(atomicExchange(&sums[5u * n + i], 0));
+        let my = f32(atomicExchange(&sums[6u * n + i], 0));
+        var dv = vec2<f32>(0.0);
+        if (m > 0.0) {
+            dv = vec2<f32>(mx / DEBRIS_MOMENTUM_SCALE / m, my / DEBRIS_MOMENTUM_SCALE / m);
+        }
+        let dout = max(abs(dv.x) + abs(dv.y), VMIN);
+        let hd = m * base / dout * inv_debris_t();
+        set_field(VDX, i, field(VDX, i) + b * (dv.x - field(VDX, i)));
+        set_field(VDY, i, field(VDY, i) + b * (dv.y - field(VDY, i)));
+        set_field(HD, i, field(HD, i) + b * (hd - field(HD, i)));
+        let settled = f32(atomicExchange(&sums[7u * n + i], 0)) / DEBRIS_SCALE;
+        set_field(DD, i, settled * pc.f[11] / (pc.f[0] * pc.f[1]));
+    }
 }
 
 fn erode_pass(i: u32) {
@@ -208,6 +320,7 @@ fn erode_pass(i: u32) {
     if (is_edge(i)) {
         set_field(Z_TMP, i, z);
         set_field(E, i, 0.0);
+        set_field(ED, i, 0.0);
         return;
     }
     let vx = field(VX, i);
@@ -217,16 +330,53 @@ fn erode_pass(i: u32) {
     let soft = 1.0 - 0.9 * hard;
     let eroded = min(pc.f[5] * tau * tau * soft, MAX_SOURCE_M);
     let hf = max(field(HF, i), HMIN);
-    let deposited = min(pc.f[4] * field(HS, i) / hf * pc.f[6], MAX_SOURCE_M);
+    let deposited: f32 = min(pc.f[4] * field(HS, i) / hf * pc.f[6], MAX_SOURCE_M);
     let uplift = pc.f[9] * select(1.0, uplift_mask[i], pc.u[8] != 0u);
     let strength = select(1.0, clamp(strength_mask[i], 0.0, 1.0), pc.u[6] != 0u);
-    set_field(Z_TMP, i, z + strength * (uplift - eroded + deposited));
-    set_field(E, i, eroded * strength);
+    var debris_out = 0.0;
+    var debris_in = 0.0;
+    if (debris_on()) {
+        let gx = field(GX, i);
+        let gy = field(GY, i);
+        let slope = sqrt(gx * gx + gy * gy);
+        let landslide = pc.f[12] * max(slope - pc.f[10], 0.0) * soft;
+        let hd = max(field(HD, i), HMIN);
+        let dvx = field(VDX, i);
+        let dvy = field(VDY, i);
+        let speed = max(sqrt(dvx * dvx + dvy * dvy), VMIN);
+        let st = debris_stress(hd, speed, slope);
+        let scour = pc.f[13] * max(st.y, 0.0) / speed * soft;
+        debris_out = min(landslide + scour, MAX_SOURCE_M);
+        debris_in = field(DD, i);
+    }
+    // No new pits or spikes (see erode in the CPU reference).
+    let w = i32(width());
+    let x = i32(i) % w;
+    let y = i32(i) / w;
+    var lo = 3.4028235e38;
+    for (var k = 0u; k < 8u; k++) {
+        let q = vec2<i32>(x, y) + OFFSETS[k];
+        lo = min(lo, field(Z, u32(q.y * w + q.x)));
+    }
+    let floor_z = min(lo, z);
+    var e = eroded;
+    let dep = deposited;
+    var next = z + strength * (uplift - e + dep - debris_out + debris_in);
+    let outs = e + debris_out;
+    if (next < floor_z && outs > 0.0 && strength > 0.0) {
+        let keep = clamp((outs - (floor_z - next) / strength) / outs, 0.0, 1.0);
+        e *= keep;
+        debris_out *= keep;
+        next = z + strength * (uplift - e + dep - debris_out + debris_in);
+    }
+    set_field(Z_TMP, i, next);
+    set_field(E, i, e * strength);
+    set_field(ED, i, debris_out * strength);
 }
 
 fn slump_pass(i: u32) {
     let zi = field(Z_TMP, i);
-    if (is_edge(i)) {
+    if (is_edge(i) || debris_on()) {
         set_field(Z, i, zi);
         return;
     }
@@ -234,13 +384,9 @@ fn slump_pass(i: u32) {
     let x = i32(i) % w;
     let y = i32(i) / w;
     let diag = sqrt(pc.f[0] * pc.f[0] + pc.f[1] * pc.f[1]);
-    let offsets = array<vec2<i32>, 8>(
-        vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1),
-        vec2<i32>(-1, -1), vec2<i32>(1, -1), vec2<i32>(-1, 1), vec2<i32>(1, 1)
-    );
     var d = 0.0;
     for (var k = 0u; k < 8u; k++) {
-        let q = vec2<i32>(x, y) + offsets[k];
+        let q = vec2<i32>(x, y) + OFFSETS[k];
         let zj = field(Z_TMP, u32(q.y * w + q.x));
         var dist = diag;
         if (k < 2u) { dist = pc.f[0]; } else if (k < 4u) { dist = pc.f[1]; }
@@ -292,6 +438,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let pass_id = pc.u[4];
     if (pass_id == 1u) {
         if (i < pc.u[2]) { particle_pass(i); }
+        return;
+    }
+    if (pass_id == 6u) {
+        if (i < pc.u[2]) { debris_particle_pass(i); }
         return;
     }
     if (pass_id == 5u) {
