@@ -2,21 +2,21 @@
 //!
 //! Both are small GPUI views that emit [`EditEvent::Changed`] with the new
 //! parameter value: continuously while dragging (`released: false`), and once
-//! more when the gesture ends (`released: true`), like the sliders.
+//! more when the gesture ends (`released: true`), like the numeric fields.
 //!
 //! - Curve: drag points; double-click empty space to add one, double-click
 //!   (or right-click) a point to remove it. At least two points stay.
 //! - Gradient: click a stop marker to select it, drag to move it,
 //!   double-click the bar to add a stop; hue, saturation and brightness
-//!   sliders edit the selected stop.
+//!   numeric fields edit the selected stop.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::*;
 use terrain_core::{Curve, Gradient, ParamValue};
+
+use crate::number_field::{NumberEdit, NumberField, NumberRange};
 
 pub enum EditEvent {
     Changed { value: ParamValue, released: bool },
@@ -137,6 +137,7 @@ impl CurveEditor {
 
 impl Render for CurveEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::ui::palette(cx);
         let bounds = self.bounds.clone();
         let points = self.points.clone();
         let curve = Curve::parse(&self.value()).ok();
@@ -146,14 +147,14 @@ impl Render for CurveEditor {
             .h(px(160.0))
             .w_full()
             .rounded_md()
-            .bg(rgb(0x121417))
+            .bg(rgb(palette.canvas))
             .border_1()
-            .border_color(rgb(0x30333a))
+            .border_color(rgb(palette.border))
             .child(
                 canvas(
                     move |b, _, _| bounds.set(b),
                     move |b, _, window, _| {
-                        let grid: Hsla = rgb(0x262a30).into();
+                        let grid: Hsla = rgb(palette.border).into();
                         for k in 1..4 {
                             let t = k as f32 / 4.0;
                             let x = b.origin.x + b.size.width * t;
@@ -170,7 +171,7 @@ impl Render for CurveEditor {
                                 if i == 0 { path.move_to(p) } else { path.line_to(p) }
                             }
                             if let Ok(path) = path.build() {
-                                window.paint_path(path, rgb(0x7cc4ff));
+                                window.paint_path(path, rgb(palette.accent));
                             }
                         }
                         for (i, p) in points.iter().enumerate() {
@@ -181,7 +182,7 @@ impl Render for CurveEditor {
                                 r,
                                 rgb(0xffffff),
                                 px(1.5),
-                                rgb(0x2b6cb0),
+                                rgb(palette.accent),
                                 BorderStyle::default(),
                             ));
                         }
@@ -216,7 +217,7 @@ pub struct GradientEditor {
     drag: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Hue, saturation, value of the selected stop.
-    hsv: [Entity<SliderState>; 3],
+    hsv: [Entity<NumberField>; 3],
 }
 
 impl EventEmitter<EditEvent> for GradientEditor {}
@@ -259,23 +260,18 @@ impl GradientEditor {
         let stops = Gradient::parse(value)
             .map(|g| g.stops().to_vec())
             .unwrap_or_else(|_| vec![[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]);
-        let hsv = Self::sliders(stops[0], cx);
+        let hsv = Self::fields(stops[0], cx);
         Self { stops, selected: 0, drag: false, bounds: Rc::default(), hsv }
     }
 
-    fn sliders(stop: [f64; 4], cx: &mut Context<Self>) -> [Entity<SliderState>; 3] {
+    fn fields(stop: [f64; 4], cx: &mut Context<Self>) -> [Entity<NumberField>; 3] {
         let hsv = rgb_to_hsv([stop[1], stop[2], stop[3]]);
-        let maxes = [360.0, 1.0, 1.0];
+        let channels = [("Hue", "°", 360.0, 1.0), ("Saturation", "", 1.0, 0.01), ("Brightness", "", 1.0, 0.01)];
         std::array::from_fn(|k| {
-            let state = cx.new(|_| {
-                SliderState::new().min(0.0).max(maxes[k]).step(maxes[k] / 360.0).default_value(hsv[k] as f32)
-            });
-            cx.subscribe(&state, move |this: &mut Self, _, e: &SliderEvent, cx| {
-                let (v, released) = match e {
-                    SliderEvent::Change(v) => (v.start(), false),
-                    SliderEvent::Release(v) => (v.start(), true),
-                };
-                this.set_channel(k, v as f64, released, cx);
+            let (label, unit, max, step) = channels[k];
+            let state = cx.new(|cx| NumberField::new(label, unit, NumberRange::new(0.0, max, step), hsv[k], cx));
+            cx.subscribe(&state, move |this: &mut Self, _, edit: &NumberEdit, cx| {
+                this.set_channel(k, edit.value, edit.released, cx);
             })
             .detach();
             state
@@ -283,9 +279,9 @@ impl GradientEditor {
     }
 
     fn set_channel(&mut self, k: usize, v: f64, released: bool, cx: &mut Context<Self>) {
-        // Read all three from the sliders, so hue and saturation survive the
+        // Read all three from the numeric fields, so hue and saturation survive the
         // colour passing through grey or black.
-        let mut hsv: [f64; 3] = std::array::from_fn(|i| self.hsv[i].read(cx).value().start() as f64);
+        let mut hsv: [f64; 3] = std::array::from_fn(|i| self.hsv[i].read(cx).value());
         hsv[k] = v;
         let [r, g, b] = hsv_to_rgb(hsv);
         let s = &mut self.stops[self.selected];
@@ -296,7 +292,7 @@ impl GradientEditor {
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         if i != self.selected {
             self.selected = i;
-            self.hsv = Self::sliders(self.stops[i], cx);
+            self.hsv = Self::fields(self.stops[i], cx);
         }
     }
 
@@ -378,33 +374,13 @@ impl GradientEditor {
 
 impl Render for GradientEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::ui::palette(cx);
         let bounds = self.bounds.clone();
         let stops = self.stops.clone();
         let several = stops.len() > 1;
         let selected = self.selected;
         let gradient = Gradient::from_stops(stops.clone());
-        let sel = stops[selected.min(stops.len() - 1)];
-        let labels = ["Hue", "Saturation", "Brightness"];
-        let hsv = rgb_to_hsv([sel[1], sel[2], sel[3]]);
-        let mut controls = div().flex().flex_col().gap_2();
-        for (k, label) in labels.iter().enumerate() {
-            let text = if k == 0 { format!("{:.0}°", hsv[0]) } else { format!("{:.2}", hsv[k]) };
-            controls = controls.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_xs()
-                            .child(label.to_string())
-                            .child(div().text_color(rgb(0x8a8f98)).child(text)),
-                    )
-                    .child(Slider::new(&self.hsv[k])),
-            );
-        }
+        let controls = div().flex().flex_col().gap_2().children(self.hsv.iter().cloned());
         div()
             .flex()
             .flex_col()
@@ -424,7 +400,10 @@ impl Render for GradientEditor {
                                     let t = (i as f64 + 0.5) / N as f64;
                                     let [r, g, bl] = gradient.eval(t);
                                     window.paint_quad(fill(
-                                        Bounds::new(point(b.origin.x + w * i as f32, b.origin.y), size(w + px(0.5), px(BAR_H))),
+                                        Bounds::new(
+                                            point(b.origin.x + w * i as f32, b.origin.y),
+                                            size(w + px(0.5), px(BAR_H)),
+                                        ),
                                         colour([r as f64, g as f64, bl as f64]),
                                     ));
                                 }
@@ -437,7 +416,11 @@ impl Render for GradientEditor {
                                         px(2.0),
                                         colour([s[1], s[2], s[3]]),
                                         px(if i == selected { 2.0 } else { 1.0 }),
-                                        if i == selected { rgb(0xffffff) } else { rgb(0x6b7280) },
+                                        if i == selected {
+                                            rgb(palette.accent)
+                                        } else {
+                                            rgb(palette.muted)
+                                        },
                                         BorderStyle::default(),
                                     ));
                                 }
@@ -445,14 +428,24 @@ impl Render for GradientEditor {
                         )
                         .size_full(),
                     )
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.on_down(e, cx)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| this.on_down(e, cx)),
+                    )
                     .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.on_move(e, cx)))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.on_up(cx)))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.on_up(cx))),
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.on_up(cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.on_up(cx)),
+                    ),
             )
             .child(controls)
             .children(several.then(|| {
-                Button::new("remove-stop")
+                crate::ui::button("remove-stop")
+                    .self_start()
                     .label("Remove stop")
                     .on_click(cx.listener(|this, _, _, cx| this.remove_selected(cx)))
             }))

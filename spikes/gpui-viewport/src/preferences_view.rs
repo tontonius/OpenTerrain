@@ -1,0 +1,257 @@
+//! Native settings dialog and its category navigation.
+
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{IconName, WindowExt as _};
+use gpui_kit::*;
+
+use crate::preferences::{EvaluationDevice, PreferenceStore, Preferences, Resolution, ThemePreference};
+use crate::ui::{self, Palette};
+
+actions!(openterrain, [OpenPreferences]);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Category {
+    #[default]
+    Appearance,
+    Viewport,
+    Evaluation,
+}
+
+impl Category {
+    const ALL: [Self; 3] = [Self::Appearance, Self::Viewport, Self::Evaluation];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Viewport => "Viewport",
+            Self::Evaluation => "Evaluation",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Appearance => IconName::Palette,
+            Self::Viewport => IconName::Eye,
+            Self::Evaluation => IconName::Cpu,
+        }
+    }
+}
+
+pub fn open(store: Entity<PreferenceStore>, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let view = cx.new(|cx| {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        PreferencesView { store, category: Category::default() }
+    });
+    ui::open_modal(window, cx, move |dialog, _, _| {
+        dialog
+            .w(px(760.0))
+            .p_0()
+            .overflow_hidden()
+            .overlay_closable(false)
+            .title(div().px_5().h(px(46.0)).flex().items_center().child("Settings"))
+            .content({
+                let view = view.clone();
+                move |content, _, _| content.child(view.clone())
+            })
+    });
+}
+
+struct PreferencesView {
+    store: Entity<PreferenceStore>,
+    category: Category,
+}
+
+impl PreferencesView {
+    fn change(&self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            store.change(edit);
+            cx.notify();
+        });
+    }
+
+    fn choices<T: Copy + Eq + 'static>(
+        &self,
+        id: &'static str,
+        options: impl IntoIterator<Item = (T, SharedString)>,
+        selected: Option<T>,
+        edit: impl Fn(&mut PreferenceStore, T) + Copy + 'static,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        ui::segmented(p).children(options.into_iter().enumerate().map(|(i, (value, label))| {
+            let button =
+                ui::button((id, i)).ghost().label(label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        edit(store, value);
+                        cx.notify();
+                    });
+                }));
+            ui::choice(button, selected == Some(value))
+        }))
+    }
+
+    fn appearance(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {
+        let theme = self.choices(
+            "theme",
+            [
+                (ThemePreference::System, "System".into()),
+                (ThemePreference::Light, "Light".into()),
+                (ThemePreference::Dark, "Dark".into()),
+            ],
+            Some(values.appearance.theme),
+            |store, theme| {
+                store.change(|preferences| preferences.appearance.theme = theme);
+            },
+            p,
+            cx,
+        );
+        let shortcuts = Switch::new("show-shortcuts")
+            .accessibility_label("Editor shortcut hints")
+            .color(rgb(p.accent))
+            .checked(values.appearance.shortcut_hints)
+            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                this.change(|preferences| preferences.appearance.shortcut_hints = *checked, cx);
+            }));
+        div().child(row("Theme", "Set the editor palette or follow macOS appearance.", theme, p)).child(row(
+            "Editor shortcut hints",
+            "Show viewport and graph controls in the project sidebar.",
+            shortcuts,
+            p,
+        ))
+    }
+
+    fn viewport(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {
+        let statistics = Switch::new("viewport-statistics")
+            .accessibility_label("Viewport statistics")
+            .color(rgb(p.accent))
+            .checked(values.viewport.statistics)
+            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                this.change(|preferences| preferences.viewport.statistics = *checked, cx);
+            }));
+        let shadows = Switch::new("startup-shadows")
+            .accessibility_label("Shadows on startup")
+            .color(rgb(p.accent))
+            .checked(values.viewport.startup_shadows)
+            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                this.change(|preferences| preferences.viewport.startup_shadows = *checked, cx);
+            }));
+        div()
+            .child(row(
+                "Viewport statistics",
+                "Show render timings and evaluation status over the terrain.",
+                statistics,
+                p,
+            ))
+            .child(row(
+                "Shadows on startup",
+                "Set the initial state of the sidebar’s Shadows toggle.",
+                shadows,
+                p,
+            ))
+    }
+
+    fn evaluation(&self, store: &PreferenceStore, p: Palette, cx: &Context<Self>) -> Div {
+        let active_resolution = store.resolution();
+        let resolution = self.choices(
+            "evaluation-resolution",
+            Resolution::ALL.map(|resolution| (resolution, format!("{}²", resolution.side()).into())),
+            Resolution::ALL.into_iter().find(|resolution| resolution.side() == active_resolution),
+            PreferenceStore::set_resolution,
+            p,
+            cx,
+        );
+        let device = self.choices(
+            "evaluation-device",
+            [(EvaluationDevice::Cpu, "CPU".into()), (EvaluationDevice::Gpu, "GPU".into())],
+            Some(store.device()),
+            PreferenceStore::set_device,
+            p,
+            cx,
+        );
+        div()
+            .child(row(
+                "Resolution",
+                "Set the size of the heightfield used for terrain evaluation.",
+                resolution,
+                p,
+            ))
+            .child(row("Compute device", "Choose where terrain nodes run.", device, p))
+    }
+}
+
+impl Render for PreferencesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette(cx);
+        let store = self.store.read(cx);
+        let values = store.values;
+        let error = store.error.clone();
+        let size = window.viewport_size();
+        let compact = size.width < px(620.0);
+        let mut nav =
+            div().flex().flex_shrink_0().gap_1().p_3().bg(rgb(p.canvas)).border_color(rgb(p.border));
+        nav = if compact { nav.flex_wrap().border_b_1() } else { nav.flex_col().w(px(178.0)).border_r_1() };
+        for (i, category) in Category::ALL.into_iter().enumerate() {
+            let label = category.label();
+            let mut item = ui::button(("settings-category", i)).ghost().h(px(34.0)).icon(category.icon());
+            if compact {
+                item = item.label(label);
+            } else {
+                item = item.w_full().accessibility_label(label).child(div().flex_1().child(label));
+            }
+            nav = nav.child(ui::choice(item, self.category == category).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.category = category;
+                    cx.notify();
+                },
+            )));
+        }
+        let controls = match self.category {
+            Category::Appearance => self.appearance(values, p, cx),
+            Category::Viewport => self.viewport(values, p, cx),
+            Category::Evaluation => self.evaluation(store, p, cx),
+        };
+        let body = div()
+            .id(self.category.label())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_5()
+            .py_4()
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).pb_2().child(self.category.label()))
+            .child(controls)
+            .children(error.map(|message| div().pt_4().text_sm().text_color(rgb(p.error)).child(message)));
+        let content = div()
+            .flex()
+            .h(px(390.0).min((size.height - px(110.0)).max(px(0.0))))
+            .border_t_1()
+            .border_color(rgb(p.border))
+            .text_color(rgb(p.text))
+            .child(nav)
+            .child(body);
+        if compact { content.flex_col() } else { content }
+    }
+}
+
+fn row(label: &'static str, detail: &'static str, control: impl IntoElement, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .py_4()
+        .border_b_1()
+        .border_color(rgb(p.border))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(150.0))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                .child(div().mt_1().text_xs().text_color(rgb(p.muted)).child(detail)),
+        )
+        .child(control)
+}

@@ -18,8 +18,14 @@
 mod curve_edit;
 mod graph_view;
 mod job;
+mod number_field;
+mod preferences;
+mod preferences_view;
 mod renderer;
 mod settings;
+mod ui;
+mod workspace;
+mod workspace_ui;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -28,11 +34,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_node_graph::NodeGraph;
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
-use gpui_node_graph::{NodeGraph, NodeGraphTheme};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::NSView;
@@ -44,8 +51,12 @@ use viewport::{Camera, Lighting};
 
 use graph_view::Kind;
 use job::{Engine, Evaluated, Job, Target};
+use preferences::{EvaluationDevice, PreferenceStore};
+use preferences_view::OpenPreferences;
+use number_field::{NumberEdit, NumberField, NumberRange};
 use renderer::Renderer;
-use settings::Scale;
+use workspace::{Pane, WorkspaceLayout};
+use workspace_ui::PaneResize;
 
 /// Projects the editor can open: (label, file relative to the repository).
 const PROJECTS: &[(&str, &str)] = &[
@@ -58,10 +69,9 @@ const PROJECTS: &[(&str, &str)] = &[
     ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain"),
     ("Alpine range", "tests/format/v1/alpine_range.lterrain"),
 ];
-const RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
 /// Quick preview evaluated before a larger resolution.
 const PREVIEW_RES: u32 = 512;
-/// Resolution evaluated while a slider is being dragged.
+/// Resolution evaluated while a number is being scrubbed.
 const DRAG_RES: u32 = 256;
 /// Memory for cached node results (upstream nodes aren't recomputed when a
 /// downstream setting changes).
@@ -190,20 +200,23 @@ fn fit_graph(project: &Project, size: (f32, f32)) -> GraphViewport {
 /// One parameter of the selected node in the settings panel.
 struct Control {
     def: ParamDef,
-    slider: Option<Entity<SliderState>>,
+    number: Option<Entity<NumberField>>,
     editor: Option<AnyView>,
 }
 
 /// What a running job is for.
 #[derive(Clone, Copy, PartialEq)]
 enum JobKind {
-    /// Preview while a slider is dragged.
+    /// Preview while a number is scrubbed.
     Drag,
     /// A preview, then the full resolution.
     Full,
 }
 
 struct Editor {
+    preferences: Entity<PreferenceStore>,
+    workspace: WorkspaceLayout,
+    workspace_resize: Option<PaneResize>,
     renderer: Rc<RefCell<Renderer>>,
     native: NativeView,
     _ns_view: Retained<NSView>,
@@ -211,9 +224,9 @@ struct Editor {
     drag: Option<(Point<Pixels>, MouseButton)>,
     spinning: bool,
     last_spin: Option<Instant>,
-    sun_azimuth: Entity<SliderState>,
-    sun_elevation: Entity<SliderState>,
-    exaggeration: Entity<SliderState>,
+    sun_azimuth: Entity<NumberField>,
+    sun_elevation: Entity<NumberField>,
+    exaggeration: Entity<NumberField>,
     res: u32,
     use_gpu: bool,
     shadows: bool,
@@ -236,7 +249,7 @@ struct Editor {
 
     loaded: Option<Loaded>,
     job: Option<(Job, JobKind)>,
-    /// A slider moved while a drag preview was running: run another after it.
+    /// A numeric field changed while a drag preview was running: run another after it.
     drag_pending: bool,
     _poll: Option<Task<()>>,
     /// Progress last drawn, in percent, so polling redraws only on change.
@@ -289,7 +302,7 @@ impl Bench {
 }
 
 impl Editor {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: PreferenceStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mtm = MainThreadMarker::new().expect("GPUI runs windows on the main thread");
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
         let ns_view = NSView::initWithFrame(NSView::alloc(mtm), rect);
@@ -298,16 +311,49 @@ impl Editor {
 
         // SAFETY: `_ns_view` keeps the view alive as long as the renderer.
         let renderer = unsafe { Renderer::new(ptr) }.expect("wgpu renderer");
-        let res = std::env::var("OT_RES").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
-        let use_gpu = std::env::var_os("OT_CPU").is_none();
+        let defaults = store.values;
+        let res = store.resolution();
+        let use_gpu = store.device() == EvaluationDevice::Gpu;
+        ui::apply_appearance(defaults.appearance.theme, window, cx);
+        let preferences = cx.new(|_| store);
+        let mut previous_theme = defaults.appearance.theme;
+        cx.observe_in(&preferences, window, move |this, preferences, window, cx| {
+            let preferences = preferences.read(cx);
+            let theme = preferences.values.appearance.theme;
+            let res = preferences.resolution();
+            let use_gpu = preferences.device() == EvaluationDevice::Gpu;
+            if theme != previous_theme {
+                previous_theme = theme;
+                ui::set_native_appearance(theme, cx);
+                ui::sync_appearance(theme, window, cx);
+            }
+            if (this.res, this.use_gpu) != (res, use_gpu) {
+                this.res = res;
+                this.use_gpu = use_gpu;
+                this.evaluate(JobKind::Full, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_appearance(window, |this, window, cx| {
+            ui::sync_appearance(this.preferences.read(cx).values.appearance.theme, window, cx);
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.finish_workspace_resize(cx);
+            }
+        })
+        .detach();
         // SAFETY: the view is live and in no other view hierarchy.
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
         native.set_background(rgb(0xb8cce4), cx);
+        native.reserve_action::<OpenPreferences>();
 
-        let slider = |min: f32, max: f32, value: f32, cx: &mut Context<Self>| {
-            let state = cx.new(|_| SliderState::new().min(min).max(max).step(0.1).default_value(value));
-            cx.subscribe(&state, |_, _, _: &SliderEvent, cx| cx.notify()).detach();
-            state
+        let number = |label, unit, range, value, cx: &mut Context<Self>| {
+            let field = cx.new(|cx| NumberField::new(label, unit, range, value, cx));
+            cx.subscribe(&field, |_, _, _: &NumberEdit, cx| cx.notify()).detach();
+            field
         };
 
         let registry = Arc::new(terrain_nodes::registry());
@@ -321,6 +367,9 @@ impl Editor {
         let bench = Bench::from_env();
         let camera = renderer.viewport.default_camera();
         let mut editor = Self {
+            preferences,
+            workspace: defaults.workspace,
+            workspace_resize: None,
             spinning: bench.is_some(),
             bench,
             renderer: Rc::new(RefCell::new(renderer)),
@@ -329,12 +378,12 @@ impl Editor {
             camera,
             drag: None,
             last_spin: None,
-            sun_azimuth: slider(0.0, 360.0, 300.0, cx),
-            sun_elevation: slider(2.0, 80.0, 25.0, cx),
-            exaggeration: slider(0.5, 4.0, 1.1, cx),
+            sun_azimuth: number("Sun azimuth", "°", NumberRange::new(0.0, 360.0, 1.0), 300.0, cx),
+            sun_elevation: number("Sun elevation", "°", NumberRange::new(2.0, 80.0, 1.0), 25.0, cx),
+            exaggeration: number("Vertical scale", "×", NumberRange::new(0.5, 4.0, 0.1), 1.1, cx),
             res,
             use_gpu,
-            shadows: true,
+            shadows: defaults.viewport.startup_shadows,
             avg_interval: 0.0,
             registry,
             cache: Arc::new(EvalCache::new(CACHE_BYTES)),
@@ -367,9 +416,9 @@ impl Editor {
 
     fn lighting(&self, cx: &App) -> Lighting {
         Lighting {
-            sun_azimuth_deg: self.sun_azimuth.read(cx).value().start(),
-            sun_elevation_deg: self.sun_elevation.read(cx).value().start(),
-            vertical_exaggeration: self.exaggeration.read(cx).value().start(),
+            sun_azimuth_deg: self.sun_azimuth.read(cx).value() as f32,
+            sun_elevation_deg: self.sun_elevation.read(cx).value() as f32,
+            vertical_exaggeration: self.exaggeration.read(cx).value() as f32,
             shadows: self.shadows,
             ..Lighting::default()
         }
@@ -613,18 +662,27 @@ impl Editor {
     // ---- settings panel --------------------------------------------------
 
     fn rebuild_controls(&mut self, cx: &mut Context<Self>) {
+        self.history.end_group();
         self.controls.clear();
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)) else { return };
         let Some(schema) = self.registry.schema(&node.type_id) else { return };
         let params = node.params.clone();
         for def in schema.params.clone() {
             let value = params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
-            let slider = Scale::of(&def).map(|scale| {
-                let v = value.as_f64().unwrap_or(scale.min);
-                let state = cx.new(|_| scale.slider(v, settings::step_of(&def)));
-                let key = def.key.clone();
-                cx.subscribe(&state, move |this: &mut Self, _, event: &SliderEvent, cx| {
-                    this.on_slider(&key, scale, event, cx)
+            let number = settings::number_range(&def).map(|range| {
+                let state = cx.new(|cx| {
+                    NumberField::new(def.label.clone(), def.unit.clone(), range, value.as_f64().unwrap_or(range.min), cx)
+                });
+                let def = def.clone();
+                cx.subscribe(&state, move |this: &mut Self, _, event: &NumberEdit, cx| {
+                    if event.starts_scrub {
+                        this.history.begin_group("Scrub setting");
+                    }
+                    let kind = if event.released { JobKind::Full } else { JobKind::Drag };
+                    this.set_param(&def.key, settings::number_value(&def, event.value), kind, cx);
+                    if event.released {
+                        this.history.end_group();
+                    }
                 })
                 .detach();
                 state
@@ -642,7 +700,7 @@ impl Editor {
                 }
                 _ => None,
             };
-            self.controls.push(Control { def, slider, editor });
+            self.controls.push(Control { def, number, editor });
         }
     }
 
@@ -676,15 +734,6 @@ impl Editor {
         if is_gradient && preset.is_some() && current != Some(ParamValue::Text("custom".into())) {
             self.set_param("preset", ParamValue::Text("custom".into()), JobKind::Drag, cx);
         }
-    }
-
-    fn on_slider(&mut self, key: &str, scale: Scale, event: &SliderEvent, cx: &mut Context<Self>) {
-        let (raw, released) = match event {
-            SliderEvent::Change(v) => (v.start(), false),
-            SliderEvent::Release(v) => (v.start(), true),
-        };
-        let value = scale.value(scale.from_slider(raw));
-        self.set_param(key, value, if released { JobKind::Full } else { JobKind::Drag }, cx);
     }
 
     fn set_param(&mut self, key: &str, value: ParamValue, kind: JobKind, cx: &mut Context<Self>) {
@@ -806,41 +855,31 @@ impl Editor {
     }
 }
 
-fn labelled(label: &str, value: String, slider: &Entity<SliderState>) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .text_sm()
-                .child(label.to_string())
-                .child(div().text_color(rgb(0x8a8f98)).child(value)),
-        )
-        .child(Slider::new(slider))
-}
-
-fn section(title: &str) -> Div {
-    div().text_sm().text_color(rgb(0x8a8f98)).child(title.to_string())
-}
-
 impl Editor {
     fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette(cx);
         let mut panel = div()
             .id("settings")
-            .w(px(300.0))
+            .w_full()
             .h_full()
             .flex()
             .flex_col()
             .gap_3()
             .p_4()
             .overflow_y_scroll()
-            .bg(rgb(0x1d1f23))
-            .text_color(rgb(0xe6e6e6));
+            .bg(rgb(p.panel))
+            .text_color(rgb(p.text));
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).cloned() else {
-            return panel.child(section("Select a node to edit its settings."));
+            return panel
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(ui::section("Inspector", p))
+                        .child(self.pane_toggle(Pane::Inspector, cx)),
+                )
+                .child(ui::section("Select a node to edit its settings.", p));
         };
         let schema = self.registry.schema(&node.type_id);
         panel = panel
@@ -849,50 +888,60 @@ impl Editor {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_lg().child(schema.map_or(node.type_id.clone(), |s| s.label.clone())))
-                    .child(div().text_xs().text_color(rgb(0x8a8f98)).child(format!("{} · {}", node.id, node.type_id))),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(schema.map_or(node.type_id.clone(), |s| s.label.clone())),
+                            )
+                            .child(self.pane_toggle(Pane::Inspector, cx)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.muted))
+                            .child(format!("{} · {}", node.id, node.type_id)),
+                    ),
             )
             .children(
                 schema
                     .filter(|s| !s.description.is_empty())
-                    .map(|s| div().text_xs().text_color(rgb(0xb0b4bb)).child(s.description.clone())),
-            );
+                    .map(|s| div().text_xs().text_color(rgb(p.muted)).child(s.description.clone())),
+            )
+            .child(ui::divider(p));
         for (i, c) in self.controls.iter().enumerate() {
             let value = node.params.get(&c.def.key).cloned().unwrap_or_else(|| c.def.default.clone());
             let label = c.def.label.clone();
-            let element: AnyElement = match (&c.def.kind, &c.slider) {
+            let element: AnyElement = match (&c.def.kind, &c.number) {
                 _ if c.editor.is_some() => div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_sm()
-                            .child(label)
-                            .child(div().text_xs().text_color(rgb(0x8a8f98)).child(match c.def.kind {
-                                ParamKind::Curve => "double-click: add/remove point",
-                                _ => "double-click bar: add stop",
-                            })),
-                    )
+                    .child(div().flex().justify_between().text_sm().child(label).child(
+                        div().text_xs().text_color(rgb(p.muted)).child(match c.def.kind {
+                            ParamKind::Curve => "double-click: add/remove point",
+                            _ => "double-click bar: add stop",
+                        }),
+                    ))
                     .children(c.editor.clone())
                     .into_any_element(),
-                (_, Some(slider)) => {
-                    labelled(&label, settings::format_value(&c.def, &value), slider).into_any_element()
-                }
+                (_, Some(number)) => number.clone().into_any_element(),
                 (ParamKind::Bool, _) => {
                     let on = matches!(value, ParamValue::Bool(true));
                     let key = c.def.key.clone();
-                    let mut b = Button::new(("bool", i))
+                    let b = ui::button(("bool", i))
                         .label(format!("{label}: {}", if on { "On" } else { "Off" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_param(&key, ParamValue::Bool(!on), JobKind::Full, cx)
                         }));
-                    if on {
-                        b = b.primary();
-                    }
-                    b.into_any_element()
+                    ui::choice(b, on).toggled(on).into_any_element()
                 }
                 (ParamKind::Enum { options }, _) => {
                     let current = match &value {
@@ -902,24 +951,27 @@ impl Editor {
                     let mut row = div().flex().flex_wrap().gap_1();
                     for (j, (k, l)) in options.iter().enumerate() {
                         let (key, choice) = (c.def.key.clone(), k.clone());
-                        let mut b = Button::new(("choice", i * 100 + j)).label(l.clone()).on_click(cx.listener(
+                        let b = ui::button(("choice", i * 100 + j)).label(l.clone()).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.set_param(&key, ParamValue::Text(choice.clone()), JobKind::Full, cx)
                             },
                         ));
-                        if *k == current {
-                            b = b.primary();
-                        }
-                        row = row.child(b);
+                        row = row.child(ui::choice(b, *k == current));
                     }
-                    div().flex().flex_col().gap_1().child(div().text_sm().child(label)).child(row).into_any_element()
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().child(label))
+                        .child(row)
+                        .into_any_element()
                 }
                 _ => div()
                     .flex()
                     .justify_between()
                     .text_sm()
                     .child(label)
-                    .child(div().text_xs().text_color(rgb(0x8a8f98)).child("not editable yet"))
+                    .child(div().text_xs().text_color(rgb(p.muted)).child("not editable yet"))
                     .into_any_element(),
             };
             panel = panel.child(element);
@@ -930,6 +982,10 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette(cx);
+        let preferences = self.preferences.read(cx).values;
+        let window_size = window.viewport_size();
+        let docks = self.workspace.sizes(f32::from(window_size.width), f32::from(window_size.height));
         if self.spinning {
             let now = Instant::now();
             if let Some(last) = self.last_spin {
@@ -1012,13 +1068,9 @@ impl Render for Editor {
             status,
         );
         let progress_bar = self.job.as_ref().filter(|(_, k)| *k == JobKind::Full).map(|(job, _)| {
-            div()
-                .mt_1()
-                .h(px(4.0))
-                .w_full()
-                .rounded_sm()
-                .bg(hsla(0.0, 0.0, 1.0, 0.2))
-                .child(div().h_full().rounded_sm().bg(rgb(0x7cc4ff)).w(relative(job.progress().clamp(0.02, 1.0))))
+            div().mt_1().h(px(4.0)).w_full().rounded_sm().bg(hsla(0.0, 0.0, 1.0, 0.2)).child(
+                div().h_full().rounded_sm().bg(rgb(0xe5e5e5)).w(relative(job.progress().clamp(0.02, 1.0))),
+            )
         });
 
         let renderer = self.renderer.clone();
@@ -1081,157 +1133,235 @@ impl Render for Editor {
                         )
                         .size_full(),
                     )
-                    .child(
+                    .children(preferences.viewport.statistics.then(|| {
                         div()
                             .absolute()
                             .top_3()
                             .left_3()
-                            .right_3()
+                            .max_w(relative(0.95))
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(hsla(0.0, 0.0, 0.0, 0.55))
-                            .text_color(rgb(0xffffff))
-                            .text_xs()
+                            .bg(rgba(0x171717eb))
+                            .border_1()
+                            .border_color(rgba(0xffffff26))
+                            .text_color(rgb(0xfafafa))
+                            .text_size(px(11.0))
                             .font_family("Menlo")
                             .whitespace_normal()
-                            .children(overlay_text.lines().map(|l| div().child(l.to_string())).collect::<Vec<_>>())
-                            .children(progress_bar),
-                    ),
+                            .children(
+                                overlay_text.lines().map(|l| div().child(l.to_string())).collect::<Vec<_>>(),
+                            )
+                            .children(progress_bar)
+                    })),
             );
 
-        let mut projects = div().flex().flex_col().gap_1();
+        let mut projects = div().flex().flex_col().gap_0p5();
         for (i, (label, _)) in PROJECTS.iter().enumerate() {
-            let mut button = Button::new(("project", i))
-                .label(*label)
+            let button = ui::button(("project", i))
+                .ghost()
+                .w_full()
+                .accessibility_label(*label)
+                .child(div().w_full().text_ellipsis().child(*label))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_project(i, false, cx)));
-            if i == self.project_index {
-                button = button.primary();
-            }
-            projects = projects.child(button);
-        }
-        let mut resolutions = div().flex().gap_1();
-        for (i, &res) in RESOLUTIONS.iter().enumerate() {
-            let mut button =
-                Button::new(("res", i)).label(format!("{res}²")).on_click(cx.listener(move |this, _, _, cx| {
-                    this.res = res;
-                    this.evaluate(JobKind::Full, cx);
-                }));
-            if res == self.res {
-                button = button.primary();
-            }
-            resolutions = resolutions.child(button);
-        }
-        let mut devices = div().flex().gap_1();
-        for (i, gpu) in [false, true].into_iter().enumerate() {
-            let mut button = Button::new(("device", i)).label(if gpu { "GPU" } else { "CPU" }).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.use_gpu = gpu;
-                    this.evaluate(JobKind::Full, cx);
-                }),
-            );
-            if gpu == self.use_gpu {
-                button = button.primary();
-            }
-            devices = devices.child(button);
+            projects = projects.child(ui::choice(button, i == self.project_index));
         }
         let modified = self.history.is_modified();
 
+        let settings_button = || {
+            ui::button("open-settings")
+                .ghost()
+                .icon(gpui_kit::component::IconName::Settings)
+                .accessibility_label("Settings")
+                .tooltip("Settings (⌘,)")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    preferences_view::open(this.preferences.clone(), window, cx);
+                }))
+        };
+
         let sidebar = div()
             .id("sidebar")
-            .w(px(220.0))
+            .w_full()
             .h_full()
             .flex()
             .flex_col()
             .gap_3()
             .p_4()
             .overflow_y_scroll()
-            .bg(rgb(0x1d1f23))
-            .text_color(rgb(0xe6e6e6))
-            .child(div().text_lg().child("OpenTerrain"))
-            .child(section("Project"))
+            .bg(rgb(p.panel))
+            .text_color(rgb(p.text))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::section("Project", p))
+                    .child(
+                        div().flex().gap_1()
+                            .child(settings_button())
+                            .child(self.pane_toggle(Pane::Projects, cx)),
+                    ),
+            )
             .child(projects)
             .child(
                 div()
                     .flex()
                     .gap_1()
                     .child(
-                        Button::new("save")
+                        ui::button("save")
+                            .when(modified, |button| button.primary())
                             .label(if modified { "Save •" } else { "Save" })
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )
                     .child(
-                        Button::new("undo").label("Undo").on_click(cx.listener(|this, _, _, cx| this.undo(false, cx))),
+                        ui::button("undo")
+                            .disabled(!self.history.can_undo())
+                            .label("Undo")
+                            .on_click(cx.listener(|this, _, _, cx| this.undo(false, cx))),
                     )
                     .child(
-                        Button::new("redo").label("Redo").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))),
+                        ui::button("redo")
+                            .disabled(!self.history.can_redo())
+                            .label("Redo")
+                            .on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))),
                     ),
             )
-            .child(section("Resolution"))
-            .child(resolutions)
-            .child(section("Evaluate on"))
-            .child(devices)
-            .child(labelled("Sun azimuth", format!("{:.0}°", lighting.sun_azimuth_deg), &self.sun_azimuth))
-            .child(labelled("Sun elevation", format!("{:.0}°", lighting.sun_elevation_deg), &self.sun_elevation))
-            .child(labelled(
-                "Vertical exaggeration",
-                format!("{:.1}×", lighting.vertical_exaggeration),
-                &self.exaggeration,
-            ))
+            .child(ui::divider(p))
+            .child(ui::section("Viewport", p))
+            .child(self.sun_azimuth.clone())
+            .child(self.sun_elevation.clone())
+            .child(self.exaggeration.clone())
             .child(
                 div()
                     .flex()
                     .gap_1()
                     .child(
-                        Button::new("shadows").label(if self.shadows { "Shadows on" } else { "Shadows off" }).on_click(
+                        ui::choice(ui::button("shadows"), self.shadows).toggled(self.shadows).label("Shadows").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.shadows = !this.shadows;
                                 cx.notify();
                             }),
                         ),
                     )
-                    .child(Button::new("spin").label(if self.spinning { "Stop" } else { "Spin" }).on_click(
+                    .child(ui::choice(ui::button("spin"), self.spinning).toggled(self.spinning).label("Spin").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.spinning = !this.spinning;
                             cx.notify();
                         }),
                     )),
             )
-            .child(div().text_xs().text_color(rgb(0x8a8f98)).child(
-                "Viewport: drag to orbit, right-drag to pan, scroll to zoom. Graph: Tab or double-click to add a \
-                 node, drag between ports to connect, Delete to remove, F to fit.",
-            ))
-            .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(0xff6b6b)).child(e)));
+            .children(preferences.appearance.shortcut_hints.then(|| {
+                div().text_xs().text_color(rgb(p.muted)).child(
+                    "Numbers: drag to scrub, hold Shift for fine control, click to type. \
+                     Viewport: drag to orbit, right-drag to pan, scroll to zoom. \
+                     Graph: Tab or double-click to add a node, drag between ports to connect, Delete to remove, F to fit.",
+                )
+            }))
+            .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(p.error)).child(e)));
 
-        let centre = div().flex_1().h_full().flex().flex_col().child(viewport).child(
-            div()
-                .h(relative(0.38))
-                .w_full()
-                .border_t_1()
-                .border_color(rgb(0x30333a))
-                .bg(rgb(0x15171a))
-                .child(self.graph_view.clone()),
-        );
+        let project_side = div()
+            .relative()
+            .flex_shrink_0()
+            .w(px(docks.project))
+            .h_full()
+            .bg(rgb(p.panel))
+            .child(if self.workspace.hidden(Pane::Projects) {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .pt_2()
+                    .child(self.pane_toggle(Pane::Projects, cx))
+                    .child(settings_button())
+                    .into_any_element()
+            } else {
+                sidebar.into_any_element()
+            });
 
-        div().flex().size_full().child(sidebar).child(centre).child(self.render_settings(cx))
+        let inspector_side = div()
+            .relative()
+            .flex_shrink_0()
+            .w(px(docks.inspector))
+            .h_full()
+            .bg(rgb(p.panel))
+            .child(if self.workspace.hidden(Pane::Inspector) {
+                div().flex().justify_center().pt_2().child(self.pane_toggle(Pane::Inspector, cx)).into_any_element()
+            } else {
+                self.render_settings(cx).into_any_element()
+            });
+
+        let graph = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .h(px(docks.graph))
+            .w_full()
+            .bg(rgb(p.canvas))
+            .child(
+                div()
+                    .h(px(workspace::GRAPH_RAIL))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .bg(rgb(p.panel))
+                    .child(ui::section("Node Graph", p))
+                    .child(self.pane_toggle(Pane::Graph, cx)),
+            )
+            .children((!self.workspace.hidden(Pane::Graph)).then(|| {
+                div().flex_1().min_h_0().w_full().overflow_hidden().child(self.graph_view.clone())
+            }))
+            .child(self.pane_handle(Pane::Graph, docks.graph, cx));
+        let centre = div().flex_1().min_w_0().h_full().flex().flex_col().child(viewport).child(graph);
+
+        div()
+            .flex()
+            .size_full()
+            .child(project_side)
+            .child(self.pane_handle(Pane::Projects, docks.project, cx))
+            .child(centre)
+            .child(self.pane_handle(Pane::Inspector, docks.inspector, cx))
+            .child(inspector_side)
     }
 }
 
 fn main() {
-    gpui_kit::application().run(|cx| {
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
         gpui_node_graph::init(cx);
         // gpui-kit binds Tab to focus navigation; inside the graph it opens the
         // add-node menu (the deeper context wins).
-        cx.bind_keys([KeyBinding::new("tab", gpui_node_graph::actions::OpenCatalog, Some("NodeGraph && !text_entry"))]);
-        gpui_node_graph::set_node_graph_theme(cx, NodeGraphTheme::dark());
+        cx.bind_keys([KeyBinding::new(
+            "tab",
+            gpui_node_graph::actions::OpenCatalog,
+            Some("NodeGraph && !text_entry"),
+        )]);
+        cx.bind_keys([KeyBinding::new("cmd-,", OpenPreferences, None)]);
         let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(workspace::MIN_WINDOW_WIDTH), px(workspace::MIN_WINDOW_HEIGHT))),
             titlebar: Some(TitlebarOptions { title: Some("OpenTerrain".into()), ..Default::default() }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Editor::new(window, cx))).expect("open window");
+        let store = PreferenceStore::load();
+        ui::set_native_appearance(store.values.appearance.theme, cx);
+        let (window, editor) = gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Editor::new(store, window, cx))
+        })
+        .expect("open window");
+        let editor = editor.downgrade();
+        cx.on_action(move |_: &OpenPreferences, cx| {
+            let editor = editor.clone();
+            cx.defer(move |cx| {
+                let Some(editor) = editor.upgrade() else { return };
+                let store = editor.read(cx).preferences.clone();
+                let _ = window.update(cx, |_, window, cx| preferences_view::open(store, window, cx));
+            });
+        });
         cx.activate(true);
     });
 }
