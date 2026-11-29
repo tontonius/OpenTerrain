@@ -27,6 +27,15 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
   wheels zoom in proportion to the scroll amount (upstream zoomed a fixed
   step per event and had no scroll panning).
 - Manifests no longer inherit from the upstream workspace.
+- Host-configurable catalog: `catalog_width`, `catalog_descriptions`,
+  `catalog_on_port_drop` (dragging from a port into empty space opens the
+  catalog), and `show_catalog` to open it from a host control.
+- Dropping a node on a wire: `wire_drop_insertion` and
+  `with_wire_drop_filter` let the host approve wires. An approved drop emits
+  `NodeDroppedOnConnection`, and the host commits the move and rewiring
+  together.
+- `RoutingChanged` is emitted when the user cycles the connection style (R),
+  so the host can persist it.
 
 To pull upstream changes, diff upstream against the commit above and apply
 them here by hand.

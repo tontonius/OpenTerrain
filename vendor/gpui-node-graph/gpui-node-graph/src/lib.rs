@@ -1048,6 +1048,10 @@ impl Default for RoutingMode {
     }
 }
 
+/// Emitted when the user cycles the connection style.
+#[derive(Clone, Copy, Debug)]
+pub struct RoutingChanged(pub RoutingMode);
+
 /// One normalized output-to-input edge produced by multi-selection workflow mapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MultiConnectionSpec<P> {
@@ -1154,6 +1158,10 @@ pub struct EditorConfig {
     pub multi_connection_column_gap: f32,
     /// Expand a completed wire across the active multi-selection using scene-workflow rules.
     pub auto_multi_connect: bool,
+    pub catalog_width: Option<f32>,
+    pub catalog_descriptions: bool,
+    pub catalog_on_port_drop: bool,
+    pub wire_drop_insertion: bool,
     pub mutation_mode: MutationMode,
 }
 impl Default for EditorConfig {
@@ -1177,6 +1185,10 @@ impl Default for EditorConfig {
             smart_grid_gap: 8.0,
             multi_connection_column_gap: 128.0,
             auto_multi_connect: true,
+            catalog_width: None,
+            catalog_descriptions: true,
+            catalog_on_port_drop: false,
+            wire_drop_insertion: false,
             mutation_mode: MutationMode::Uncontrolled,
         }
     }
@@ -2047,6 +2059,8 @@ impl WorldTextInputState {
     }
 }
 
+type WireDropFilter<T, N, P, C> = Box<dyn Fn(&GraphState<N, P, C, T>, &N, &C) -> bool>;
+
 pub struct NodeGraph<
     T: PortType,
     N: core::NodeId = String,
@@ -2056,6 +2070,9 @@ pub struct NodeGraph<
     pub graph: GraphState<N, P, C, T>,
     pub config: EditorConfig,
     drag: Option<NodeDrag<N>>,
+    wire_drop_filter: Option<WireDropFilter<T, N, P, C>>,
+    wire_drop_target: Option<C>,
+    wire_drop_routes: Option<HashMap<C, Vec<core::Point>>>,
     resize: Option<ResizeDrag<N, P>>,
     panning: Option<core::Point>,
     middle_press: Option<MiddlePress<N>>,
@@ -2115,6 +2132,11 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId>
 {
 }
 
+impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId>
+    gpui::EventEmitter<RoutingChanged> for NodeGraph<T, N, P, C>
+{
+}
+
 impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> gpui::Focusable
     for NodeGraph<T, N, P, C>
 {
@@ -2152,6 +2174,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             graph,
             config: EditorConfig::default(),
             drag: None,
+            wire_drop_filter: None,
+            wire_drop_target: None,
+            wire_drop_routes: None,
             resize: None,
             panning: None,
             middle_press: None,
@@ -2639,6 +2664,16 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             cx.notify();
         }
         Ok(changed)
+    }
+
+    /// Validate which wires can accept a dragged node. A successful drop emits
+    /// `NodeDroppedOnConnection` so the consumer can transact the graph edit.
+    pub fn with_wire_drop_filter(
+        mut self,
+        filter: impl Fn(&GraphState<N, P, C, T>, &N, &C) -> bool + 'static,
+    ) -> Self {
+        self.wire_drop_filter = Some(Box::new(filter));
+        self
     }
 
     pub fn set_catalog(&mut self, catalog: Vec<NodeCatalogItem<T>>, cx: &mut Context<Self>) {
@@ -3693,9 +3728,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 .unwrap_or_default();
             let consumed = compatible.len().max(1);
             if menu.selected >= entry_index && menu.selected < entry_index + consumed {
-                let selected_child = if menu.connect_from.is_some() {
-                    // During a draft the node row is only a label; selection always
-                    // belongs to one of the compatible pin rows beneath it.
+                let selected_child = if compatible.len() > 1 {
                     child_index + 1 + (menu.selected - entry_index)
                 } else {
                     child_index
@@ -3704,7 +3737,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 return;
             }
             entry_index += consumed;
-            child_index += if menu.connect_from.is_some() {
+            child_index += if compatible.len() > 1 {
                 1 + compatible.len()
             } else {
                 1
@@ -3731,6 +3764,13 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             .collect()
     }
 
+    /// Open the picker from a toolbar or other host control.
+    pub fn show_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
+        self.open_catalog(core::Point::new(12.0, 12.0), None);
+        cx.notify();
+    }
+
     fn open_catalog(&mut self, at_screen: core::Point, connect_from: Option<P>) {
         if self.catalog.is_empty() {
             self.catalog_menu = None;
@@ -3738,6 +3778,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             return;
         }
         self.draft = None;
+        self.catalog_scroll_handle = ScrollHandle::new();
         self.catalog_menu = Some(CatalogMenu {
             anchor_world: self.graph.viewport.screen_to_world(at_screen),
             query: WorldTextInputState::at_end(String::new()),
@@ -3858,6 +3899,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             self.draft = None;
         }
         self.drag = None;
+        self.wire_drop_target = None;
+        self.wire_drop_routes = None;
         self.box_selection = None;
         self.auto_width_nodes
             .retain(|node| self.graph.nodes.contains_key(node));
@@ -4130,6 +4173,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             .map(|(id, port)| (id.clone(), port.position))
             .collect();
         self.drag = None;
+        self.wire_drop_target = None;
+        self.wire_drop_routes = None;
         self.resize = Some(ResizeDrag {
             id: id.clone(),
             start_screen_x: screen_x,
@@ -4592,29 +4637,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         let end = self.resolved_port_position(&connection.target)?;
         match self.config.routing {
             RoutingMode::SimpleOrthogonal => Some(core::orthogonal_route(start, end)),
-            RoutingMode::Bezier => {
-                let control_distance = ((end.x - start.x).abs() * 0.5).max(40.0);
-                let control_a = core::Point::new(start.x + control_distance, start.y);
-                let control_b = core::Point::new(end.x - control_distance, end.y);
-                Some(
-                    (0..=24)
-                        .map(|step| {
-                            let t = step as f32 / 24.0;
-                            let inverse = 1.0 - t;
-                            core::Point::new(
-                                inverse.powi(3) * start.x
-                                    + 3.0 * inverse.powi(2) * t * control_a.x
-                                    + 3.0 * inverse * t.powi(2) * control_b.x
-                                    + t.powi(3) * end.x,
-                                inverse.powi(3) * start.y
-                                    + 3.0 * inverse.powi(2) * t * control_a.y
-                                    + 3.0 * inverse * t.powi(2) * control_b.y
-                                    + t.powi(3) * end.y,
-                            )
-                        })
-                        .collect(),
-                )
-            }
+            RoutingMode::Bezier => Some(bezier_route(start, end)),
             RoutingMode::Subway(options) => {
                 let mut nodes: Vec<_> = self.graph.nodes.values().collect();
                 nodes.sort_by_cached_key(|node| format!("{:?}", node.id));
@@ -4746,10 +4769,19 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
     }
 
     fn connection_at(&self, cursor: core::Point, radius: f32) -> Option<C> {
+        self.connection_at_matching(cursor, radius, &self.connection_routes(), |_| true)
+    }
+
+    fn connection_at_matching(
+        &self,
+        cursor: core::Point,
+        radius: f32,
+        routes: &HashMap<C, Vec<core::Point>>,
+        accepts: impl Fn(&C) -> bool,
+    ) -> Option<C> {
         let viewport = self.graph.viewport.sanitized();
         let mut connections: Vec<_> = self.graph.connections.iter().collect();
         connections.sort_by_cached_key(|(id, _)| format!("{id:?}"));
-        let routes = self.connection_routes();
         let mut nearest: Option<(C, f32)> = None;
         for (id, _) in connections {
             let Some(route) = routes.get(id) else {
@@ -4765,7 +4797,10 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     )
                 })
                 .fold(f32::INFINITY, f32::min);
-            if distance <= radius && nearest.as_ref().is_none_or(|(_, best)| distance < *best) {
+            if distance <= radius
+                && nearest.as_ref().is_none_or(|(_, best)| distance < *best)
+                && accepts(id)
+            {
                 nearest = Some((id.clone(), distance));
             }
         }
@@ -5336,6 +5371,10 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         }
 
         if let Some(drag) = self.drag.clone() {
+            if self.config.wire_drop_insertion && drag.offsets.len() == 1 && self.wire_drop_routes.is_none() {
+                // Test against the wire as it was before the dragged node made the router move it.
+                self.wire_drop_routes = Some(self.connection_routes());
+            }
             let cursor = self.graph.viewport.screen_to_world(local);
             let updates: Vec<_> = drag
                 .offsets
@@ -5356,6 +5395,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 cx.notify();
             }
         }
+
+        self.wire_drop_target = self.wire_drop_at(local);
 
         let selection_state = self.box_selection.as_mut().map(|selection| {
             selection.current = self.graph.viewport.screen_to_world(local);
@@ -5389,12 +5430,43 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         }
     }
 
+    fn wire_drop_at(&self, local: core::Point) -> Option<C> {
+        if !self.config.wire_drop_insertion || self.config.mutation_mode == MutationMode::Controlled {
+            return None;
+        }
+        let drag = self.drag.as_ref().filter(|drag| drag.moved && drag.offsets.len() == 1)?;
+        let node = &drag.primary;
+        let filter = self.wire_drop_filter.as_ref()?;
+        let routes = self.wire_drop_routes.as_ref()?;
+        self.connection_at_matching(local, 12.0, routes, |wire| filter(&self.graph, node, wire))
+    }
+
+    fn open_catalog_for_port_drop(&mut self, local: core::Point, theme: &NodeGraphTheme) -> bool {
+        let Some(draft) = &self.draft else { return false };
+        if !self.config.catalog_on_port_drop
+            || self.catalog.is_empty()
+            || self.panning.is_some()
+            || !draft.moved
+            || draft.snap_target.is_some()
+            || self.node_at_screen(local).is_some()
+            || self.port_at_screen(local, self.graph.viewport.scale_length(theme.anchor.dot_size)).is_some()
+            || self.connection_at(local, 5.0).is_some()
+        {
+            return false;
+        }
+        let origin = draft.origin.clone();
+        self.open_catalog(local, Some(origin));
+        true
+    }
+
     fn finish_left_gesture(
         &mut self,
         preserve_click_draft: bool,
         theme: &NodeGraphTheme,
         cx: &mut Context<Self>,
     ) {
+        let wire_drop = self.wire_drop_target.take();
+        self.wire_drop_routes = None;
         let was_panning = self.panning.take().is_some();
         if let Some(resize) = self.resize.take().filter(|resize| resize.moved)
             && let Some(size) = self.graph.nodes.get(&resize.id).map(|node| node.size)
@@ -5443,9 +5515,14 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 }
             } else {
                 if drag.moved {
-                    cx.emit(core::GraphEvent::NodesMoved {
-                        nodes: completion.nodes,
-                    });
+                    if let Some(connection) = wire_drop
+                        && completion.nodes.len() == 1
+                    {
+                        let (node, position) = completion.nodes.into_iter().next().unwrap();
+                        cx.emit(core::GraphEvent::NodeDroppedOnConnection { node, position, connection });
+                    } else {
+                        cx.emit(core::GraphEvent::NodesMoved { nodes: completion.nodes });
+                    }
                 }
                 for (group_id, node_ids) in completion.group_changes {
                     cx.emit(core::GraphEvent::GroupMembershipChanged { group_id, node_ids });
@@ -5698,6 +5775,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                         RoutingMode::Subway(core::subway::SubwayOptions::default())
                     }
                 };
+                cx.emit(RoutingChanged(self.config.routing));
             }
             EditorAction::FitView => {
                 if self.fit_view() {
@@ -6306,9 +6384,15 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             .values()
             .filter(|connection| !self.connection_is_detached(&connection.id))
             .filter_map(|connection| {
+                let drop_target = self.wire_drop_target.as_ref() == Some(&connection.id);
+                let route = if drop_target {
+                    self.wire_drop_routes.as_ref().and_then(|routes| routes.get(&connection.id))
+                } else {
+                    routes.get(&connection.id)
+                };
                 Some((
-                    routes.get(&connection.id)?.clone(),
-                    self.graph.selected_connections.contains(&connection.id),
+                    route?.clone(),
+                    self.graph.selected_connections.contains(&connection.id) || drop_target,
                     false,
                 ))
             })
@@ -6391,10 +6475,21 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             let end = draft
                 .snap_target
                 .as_ref()
-                .and_then(|id| self.graph.ports.get(id))
-                .map(|port| viewport.world_to_screen(port.position))
-                .unwrap_or(draft.current_screen);
-            Some((source, end))
+                .and_then(|id| self.resolved_port_position(id))
+                .unwrap_or_else(|| viewport.screen_to_world(draft.current_screen));
+            let reverse = self.graph.ports.get(&draft.origin)?.direction == PortDirection::Input;
+            let (start, end) = if reverse { (end, source) } else { (source, end) };
+            let route = if self.config.routing == RoutingMode::Bezier {
+                bezier_route(start, end)
+            } else {
+                core::orthogonal_route(start, end)
+            };
+            Some(
+                route
+                    .into_iter()
+                    .map(|point| viewport.world_to_screen(point))
+                    .collect::<Vec<_>>(),
+            )
         });
         let wire_color: gpui::Hsla = rgb(theme.connection.stroke.rgb)
             .opacity(theme.connection.stroke.alpha)
@@ -6493,18 +6588,11 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         automap_gap,
                     );
                 }
-                if let Some((source, end)) = draft {
-                    let start = viewport.world_to_screen(source);
-                    let mid = start.x * 0.5 + end.x * 0.5;
+                if let Some(route) = &draft {
                     paint_dashed_route(
                         window,
                         bounds,
-                        &[
-                            start,
-                            core::Point::new(mid, start.y),
-                            core::Point::new(mid, end.y),
-                            end,
-                        ],
+                        route,
                         draft_color,
                         wire_width,
                         6.0,
@@ -8159,7 +8247,12 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                     Some(port == draft.origin)
                                 })
                                 .unwrap_or(false);
-                            this.finish_left_gesture(preserve_click_draft, &world_up_theme, cx);
+                            this.wire_drop_target = this.wire_drop_at(local);
+                            if preserve_click_draft || !this.open_catalog_for_port_drop(local, &world_up_theme) {
+                                this.finish_left_gesture(preserve_click_draft, &world_up_theme, cx);
+                            } else {
+                                cx.notify();
+                            }
                         }),
                     ),
             );
@@ -8551,17 +8644,24 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             let menu_style = &theme.menu;
             let raw_anchor = viewport.world_to_screen(menu.anchor_world);
             let canvas = self.canvas_bounds.get();
-            let menu_width = menu_style.min_width;
+            let menu_border = visible_border_width(menu_style.border) * 2.0;
+            let menu_width = self.config.catalog_width.unwrap_or(menu_style.min_width).min(
+                (f32::from(canvas.size.width) - menu_style.viewport_margin * 2.0 - menu_border).max(0.0),
+            );
+            let menu_height = menu_style.max_height.min(
+                (f32::from(canvas.size.height) - menu_style.viewport_margin * 2.0 - menu_border).max(0.0),
+            );
             let anchor = core::Point::new(
                 raw_anchor.x.clamp(
                     menu_style.viewport_margin,
-                    (f32::from(canvas.size.width) - menu_width - menu_style.viewport_margin)
+                    (f32::from(canvas.size.width) - menu_width - menu_border - menu_style.viewport_margin)
                         .max(menu_style.viewport_margin),
                 ),
                 raw_anchor.y.clamp(
                     menu_style.viewport_margin,
                     (f32::from(canvas.size.height)
-                        - menu_style.max_height
+                        - menu_height
+                        - menu_border
                         - menu_style.viewport_margin)
                         .max(menu_style.viewport_margin),
                 ),
@@ -8572,6 +8672,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             let query_display = text_with_caret(&query_state);
             let filtered = self.filtered_catalog_indices();
             let connect_from = menu.connect_from.clone();
+            let connects_port = connect_from.is_some();
+            let search_label = if connects_port { "Search compatible nodes" } else { "Search nodes" };
             let border = menu_style.border;
             let input_border = menu_style.input_border;
             let search_padding = menu_style.search_padding;
@@ -8596,9 +8698,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 .left(px(anchor.x))
                 .top(px(anchor.y))
                 .w(px(menu_width + visible_border_width(border) * 2.0))
-                .max_h(px(
-                    menu_style.max_height + visible_border_width(border) * 2.0
-                ))
+                .max_h(px(menu_height + menu_border))
                 .overflow_hidden()
                 .rounded(px(menu_style.border_radius))
                 .shadow(menu_shadows)
@@ -8627,8 +8727,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             div()
                                 .id(("catalog-search", cx.entity().entity_id()))
                                 .role(gpui::Role::TextInput)
-                                .aria_label("Search nodes")
-                                .aria_placeholder("Search nodes")
+                                .aria_label(search_label)
+                                .aria_placeholder(search_label)
                                 .aria_value(query.clone())
                                 .flex()
                                 .items_center()
@@ -8654,7 +8754,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                         .opacity(menu_style.input_color.alpha)
                                 })
                                 .child(if query.is_empty() {
-                                    "Search nodes...".to_string()
+                                    format!("{search_label}…")
                                 } else {
                                     query_display.clone()
                                 })
@@ -8698,6 +8798,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 .role(gpui::Role::Menu)
                 .aria_label("Node catalog")
                 .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.catalog_scroll_handle)
                 .py(px(menu_style.list_padding_y));
@@ -8709,7 +8810,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         .text_color(
                             rgb(menu_style.empty_color.rgb).opacity(menu_style.empty_color.alpha),
                         )
-                        .child("No nodes found"),
+                        .child(if connect_from.is_some() { "No compatible nodes found" } else { "No nodes found" }),
                 );
             }
             let mut previous_category: Option<String> = None;
@@ -8720,7 +8821,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .as_ref()
                     .map(|origin| self.compatible_catalog_port_indices(item_index, origin))
                     .unwrap_or_default();
-                let connects_draft = connect_from.is_some();
+                let show_port_rows = compatible.len() > 1;
                 let consumed = compatible.len().max(1);
                 let base_entry = entry_index;
                 entry_index += consumed;
@@ -8740,24 +8841,31 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 }
                 let hover = menu_style.hover_background;
                 let item_id = item_index;
-                // A node row is informational while completing a draft. Even when
-                // there is only one compatible pin, selection belongs to that pin.
+                let only_port = compatible.first().copied().filter(|_| !show_port_rows);
                 let mut item_element = div()
                     .id(format!("catalog-item-{}", item.id))
                     .px(px(12.0))
                     .py(px(6.0))
-                    .when(!connects_draft, |element| {
+                    .when(!show_port_rows, |element| {
                         element
                             .role(gpui::Role::MenuItem)
                             .aria_label(item.label.clone())
                     })
-                    .when(!connects_draft && base_entry == selected, |element| {
+                    .when(!show_port_rows && base_entry == selected, |element| {
                         element
                             .bg(rgb(hover.rgb).opacity(hover.alpha))
                             .aria_active_descendant()
                     })
-                    .child(div().text_size(px(12.0)).child(item.label.clone()))
                     .child(
+                        div().flex().items_center().justify_between().gap_2()
+                            .child(div().text_size(px(12.0)).child(item.label.clone()))
+                            .children(only_port.map(|index| {
+                                div().text_size(px(10.0))
+                                    .text_color(rgb(menu_style.port_color.rgb).opacity(menu_style.port_color.alpha))
+                                    .child(item.ports[index].label.clone())
+                            })),
+                    )
+                    .children((self.config.catalog_descriptions && !item.description.is_empty()).then(|| {
                         div()
                             .mt(px(2.0))
                             .text_size(px(10.0))
@@ -8765,9 +8873,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                 rgb(menu_style.description_color.rgb)
                                     .opacity(menu_style.description_color.alpha),
                             )
-                            .child(item.description.clone()),
-                    );
-                if !connects_draft {
+                            .child(item.description.clone())
+                    }));
+                if !show_port_rows {
                     item_element = item_element
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             if *hovered
@@ -8783,7 +8891,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 window.prevent_default();
-                                this.choose_catalog(item_id, None, cx);
+                                this.choose_catalog(item_id, only_port, cx);
                             }),
                         );
                 } else {
@@ -9100,12 +9208,18 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         Some(port == draft.origin)
                     })
                     .unwrap_or(false);
-                this.finish_left_gesture(preserve_click_draft, &root_up_theme, cx);
+                this.wire_drop_target = this.wire_drop_at(local);
+                if preserve_click_draft || !this.open_catalog_for_port_drop(local, &root_up_theme) {
+                    this.finish_left_gesture(preserve_click_draft, &root_up_theme, cx);
+                } else {
+                    cx.notify();
+                }
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                this.wire_drop_target = None;
                 this.finish_left_gesture(false, &root_up_out_theme, cx)
             }),
         )
@@ -9468,6 +9582,28 @@ fn distance_to_segment(point: core::Point, start: core::Point, end: core::Point)
         start.x + segment.x * t,
         start.y + segment.y * t,
     ))
+}
+
+fn bezier_route(start: core::Point, end: core::Point) -> Vec<core::Point> {
+    let handle = ((end.x - start.x).abs() * 0.5).max(40.0);
+    let control_a = core::Point::new(start.x + handle, start.y);
+    let control_b = core::Point::new(end.x - handle, end.y);
+    (0..=24)
+        .map(|step| {
+            let t = step as f32 / 24.0;
+            let inverse = 1.0 - t;
+            let cubic = |a: f32, b: f32, c: f32, d: f32| {
+                a * inverse.powi(3)
+                    + 3.0 * b * inverse.powi(2) * t
+                    + 3.0 * c * inverse * t.powi(2)
+                    + d * t.powi(3)
+            };
+            core::Point::new(
+                cubic(start.x, control_a.x, control_b.x, end.x),
+                cubic(start.y, control_a.y, control_b.y, end.y),
+            )
+        })
+        .collect()
 }
 
 fn apply_route_lane(route: &mut Vec<core::Point>, lane: f32, mode: RoutingMode) {

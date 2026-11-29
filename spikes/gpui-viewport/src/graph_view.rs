@@ -6,22 +6,60 @@
 //! moves and deletions itself and reports them; connections and new nodes come
 //! as requests that the editor applies to the engine graph and then re-syncs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_node_graph::core::{
-    Connection, GraphSnapshot, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
+    Connection, GraphSnapshot, GraphState, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
 };
-use gpui_node_graph::{CatalogPort, NodeCatalogItem};
+use gpui_node_graph::{CatalogPort, NodeCatalogItem, NodeGraph, RoutingMode};
+use terrain_core::node::PortDef;
 use terrain_core::node::PortType;
-use terrain_core::{Graph, NodeRegistry};
+use terrain_core::{FieldUnit, Graph, NodeRegistry};
+
+use crate::preferences::{GraphPreferences, WireStyle};
+
+impl WireStyle {
+    pub fn routing(self) -> RoutingMode {
+        match self {
+            Self::Curved => RoutingMode::Bezier,
+            Self::AutoRoute => RoutingMode::Subway(Default::default()),
+            Self::RightAngle => RoutingMode::SimpleOrthogonal,
+        }
+    }
+}
+
+impl From<RoutingMode> for WireStyle {
+    fn from(routing: RoutingMode) -> Self {
+        match routing {
+            RoutingMode::Bezier => Self::Curved,
+            RoutingMode::Subway(_) => Self::AutoRoute,
+            RoutingMode::SimpleOrthogonal => Self::RightAngle,
+        }
+    }
+}
+
+pub fn configure(view: &mut NodeGraph<Kind>, preferences: GraphPreferences) {
+    view.config.routing = preferences.wire_style.routing();
+    view.config.catalog_width = Some(preferences.picker_width.pixels());
+    view.config.catalog_descriptions = preferences.picker_descriptions;
+    view.config.catalog_on_port_drop = preferences.picker_on_port_drop;
+    view.config.wire_drop_insertion = preferences.insert_on_wire;
+}
 
 /// An engine port type, as the view sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Kind(pub PortType);
+pub struct Kind(PortType, Option<FieldUnit>);
+
+impl From<&PortDef> for Kind {
+    fn from(port: &PortDef) -> Self {
+        Self(port.ty, port.unit)
+    }
+}
 
 impl ViewPortType for Kind {
     fn compatible(source: &Self, target: &Self) -> bool {
         source.0.can_feed(target.0)
+            && (source.0 != PortType::ScalarField || source.1.is_some() && source.1 == target.1)
     }
 
     fn type_label(&self) -> String {
@@ -101,7 +139,7 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
                         node: n.id.clone(),
                         label: def.label.clone(),
                         direction,
-                        kind: Kind(def.ty),
+                        kind: def.into(),
                         position: Point::new(position.x + x, position.y + HEADER + 6.0 + row as f32 * ROW),
                     },
                 );
@@ -140,15 +178,14 @@ pub fn catalog(registry: &NodeRegistry) -> Vec<NodeCatalogItem<Kind>> {
         .schemas()
         .filter(|s| !s.type_id.starts_with("test.") && !s.type_id.starts_with("portal."))
         .map(|s| {
-            let port = |key: &str, label: &str, direction, ty| CatalogPort {
-                id: key.into(),
-                label: label.into(),
+            let port = |def: &PortDef, direction| CatalogPort {
+                id: def.key.clone(),
+                label: def.label.clone(),
                 direction,
-                kind: Kind(ty),
+                kind: def.into(),
             };
-            let mut ports: Vec<_> =
-                s.inputs.iter().map(|p| port(&p.key, &p.label, PortDirection::Input, p.ty)).collect();
-            ports.extend(s.outputs.iter().map(|p| port(&p.key, &p.label, PortDirection::Output, p.ty)));
+            let mut ports: Vec<_> = s.inputs.iter().map(|p| port(p, PortDirection::Input)).collect();
+            ports.extend(s.outputs.iter().map(|p| port(p, PortDirection::Output)));
             NodeCatalogItem {
                 id: s.type_id.clone(),
                 label: s.label.clone(),
@@ -160,6 +197,128 @@ pub fn catalog(registry: &NodeRegistry) -> Vec<NodeCatalogItem<Kind>> {
             }
         })
         .collect()
+}
+
+type ViewGraph = GraphState<String, String, String, Kind>;
+
+pub fn can_insert_on_wire(graph: &ViewGraph, node: &String, wire: &String) -> bool {
+    wire_insertion(graph, node, wire).is_some()
+}
+
+fn wire_insertion<'a>(
+    graph: &'a ViewGraph,
+    node: &str,
+    wire: &str,
+) -> Option<(&'a Connection<String, String>, &'a str, &'a str)> {
+    let wire = graph.connections.get(wire)?;
+    let source = graph.ports.get(&wire.source)?;
+    let target = graph.ports.get(&wire.target)?;
+    if node == source.node || node == target.node {
+        return None;
+    }
+    let pick_port = |direction, compatible: &dyn Fn(&Kind) -> bool| {
+        graph
+            .ports
+            .values()
+            .filter(|port| {
+                port.node == node
+                    && port.direction == direction
+                    && compatible(&port.kind)
+                    && (direction != PortDirection::Input
+                        || !graph.connections.values().any(|wire| wire.target == port.id))
+            })
+            .min_by(|a, b| a.position.y.total_cmp(&b.position.y).then(a.id.cmp(&b.id)))
+            .map(|port| port.id.as_str())
+    };
+    let input = pick_port(PortDirection::Input, &|kind| Kind::compatible(&source.kind, kind))?;
+    let output = pick_port(PortDirection::Output, &|kind| Kind::compatible(kind, &target.kind))?;
+    // Adding source → node and node → target must preserve the DAG.
+    let mut downstream: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (id, edge) in &graph.connections {
+        if id == &wire.id {
+            continue;
+        }
+        if let (Some(from), Some(to)) = (graph.ports.get(&edge.source), graph.ports.get(&edge.target)) {
+            downstream.entry(&from.node).or_default().push(&to.node);
+        }
+    }
+    let reaches = |from: &str, to: &str| {
+        let mut remaining = vec![from];
+        let mut visited = HashSet::new();
+        while let Some(node) = remaining.pop() {
+            if node == to {
+                return true;
+            }
+            if visited.insert(node)
+                && let Some(children) = downstream.get(node)
+            {
+                remaining.extend(children);
+            }
+        }
+        false
+    };
+    if reaches(node, &source.node) || reaches(&target.node, node) {
+        return None;
+    }
+    Some((wire, input, output))
+}
+
+/// Apply both links to a scratch graph before replacing the original.
+pub fn insert_on_wire(
+    graph: &Graph,
+    registry: &NodeRegistry,
+    node: &str,
+    wire: &str,
+    position: [f32; 2],
+) -> Option<Graph> {
+    let view = GraphState::from_snapshot(snapshot(graph, registry)).ok()?;
+    let (wire, input, output) = wire_insertion(&view, node, wire)?;
+    let (from, _, from_port) = parse_port(&wire.source)?;
+    let (to, _, to_port) = parse_port(&wire.target)?;
+    let (_, _, input) = parse_port(input)?;
+    let (_, _, output) = parse_port(output)?;
+    let mut draft = graph.clone();
+    let position = clear_drop_position(&view, node, Point::new(position[0], position[1]))?;
+    draft.set_position(node, [position.x, position.y]).ok()?;
+    draft.connect(registry, &from, &from_port, node, &input).ok()?;
+    draft.connect(registry, node, &output, &to, &to_port).ok()?;
+    Some(draft)
+}
+
+fn clear_drop_position(graph: &ViewGraph, node: &str, drop: Point) -> Option<Point> {
+    const GAP: f32 = 12.0;
+    let size = graph.nodes.get(node)?.size;
+    let others: Vec<_> = graph.nodes.values().filter(|other| other.id != node).collect();
+    let fits = |at: Point| {
+        others.iter().all(|other| {
+            at.x <= other.position.x - size.width - GAP
+                || at.x >= other.position.x + other.size.width + GAP
+                || at.y <= other.position.y - size.height - GAP
+                || at.y >= other.position.y + other.size.height + GAP
+        })
+    };
+    if fits(drop) {
+        return Some(drop);
+    }
+    // Slide along either axis to the nearest open slot, keeping all other nodes in place.
+    others
+        .iter()
+        .flat_map(|other| {
+            [
+                Point::new(drop.x, other.position.y - size.height - GAP),
+                Point::new(drop.x, other.position.y + other.size.height + GAP),
+                Point::new(other.position.x - size.width - GAP, drop.y),
+                Point::new(other.position.x + other.size.width + GAP, drop.y),
+            ]
+        })
+        .filter(|position| fits(*position))
+        .min_by(|a, b| {
+            a.distance(drop)
+                .total_cmp(&b.distance(drop))
+                .then((a.x - drop.x).abs().total_cmp(&(b.x - drop.x).abs()))
+                .then(a.x.total_cmp(&b.x))
+                .then(a.y.total_cmp(&b.y))
+        })
 }
 
 #[cfg(test)]
@@ -177,11 +336,42 @@ mod tests {
     #[test]
     fn sample_snapshot_is_valid() {
         let registry = terrain_nodes::registry();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples/mesa.jlterrain");
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples/mesa.jlterrain");
         let (project, _) = terrain_core::Project::load(&root, &registry).unwrap();
         let snap = snapshot(&project.graph, &registry);
         assert_eq!(snap.nodes.len(), project.graph.nodes().count());
         assert_eq!(snap.connections.len(), project.graph.links().len());
         gpui_node_graph::core::GraphState::from_snapshot(snap).unwrap();
+    }
+
+    #[test]
+    fn wire_insertion_replaces_only_the_target_link() {
+        let registry = terrain_nodes::registry();
+        let mut graph = Graph::default();
+        let source = graph.add_node(&registry, "noise.fbm", [0.0, 0.0]).unwrap();
+        let target = graph.add_node(&registry, "adjust.levels", [400.0, 0.0]).unwrap();
+        let middle = graph.add_node(&registry, "adjust.blur", [200.0, 180.0]).unwrap();
+        let other = graph.add_node(&registry, "adjust.blur", [400.0, 180.0]).unwrap();
+        graph.connect(&registry, &source, "out", &target, "in").unwrap();
+        graph.connect(&registry, &source, "out", &other, "in").unwrap();
+        let wire = connection_id(
+            &port_id(&source, PortDirection::Output, "out"),
+            &port_id(&target, PortDirection::Input, "in"),
+        );
+
+        let inserted = insert_on_wire(&graph, &registry, &middle, &wire, [200.0, 0.0]).unwrap();
+        assert_eq!(inserted.node(&middle).unwrap().pos, [200.0, 0.0]);
+        assert_eq!(inserted.link_into(&middle, "in").unwrap().from.0, source);
+        assert_eq!(inserted.link_into(&target, "in").unwrap().from.0, middle);
+        assert_eq!(inserted.link_into(&other, "in").unwrap().from.0, source);
+        assert!(graph.link_into(&middle, "in").is_none());
+        assert_eq!(graph.link_into(&target, "in").unwrap().from.0, source);
+        assert!(insert_on_wire(&graph, &registry, &source, &wire, [200.0, 0.0]).is_none());
+        let inserted_near_target = insert_on_wire(&graph, &registry, &middle, &wire, [350.0, 0.0]).unwrap();
+        let displaced = inserted_near_target.node(&middle).unwrap().pos;
+        assert_eq!(displaced[0], 350.0);
+        assert_ne!(displaced[1], 0.0);
+        assert_eq!(inserted_near_target.node(&target).unwrap().pos, [400.0, 0.0]);
     }
 }

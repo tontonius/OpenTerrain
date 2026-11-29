@@ -5,7 +5,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, WindowExt as _};
 use gpui_kit::*;
 
-use crate::preferences::{EvaluationDevice, PreferenceStore, Preferences, Resolution, ThemePreference};
+use crate::preferences::{
+    EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, ThemePreference, WireStyle,
+};
 use crate::ui::{self, Palette};
 
 actions!(openterrain, [OpenPreferences]);
@@ -15,16 +17,18 @@ enum Category {
     #[default]
     Appearance,
     Viewport,
+    Graph,
     Evaluation,
 }
 
 impl Category {
-    const ALL: [Self; 3] = [Self::Appearance, Self::Viewport, Self::Evaluation];
+    const ALL: [Self; 4] = [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation];
 
     fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
             Self::Viewport => "Viewport",
+            Self::Graph => "Node Graph",
             Self::Evaluation => "Evaluation",
         }
     }
@@ -33,6 +37,7 @@ impl Category {
         match self {
             Self::Appearance => IconName::Palette,
             Self::Viewport => IconName::Eye,
+            Self::Graph => IconName::Network,
             Self::Evaluation => IconName::Cpu,
         }
     }
@@ -66,6 +71,22 @@ struct PreferencesView {
 }
 
 impl PreferencesView {
+    fn toggle(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        edit: impl Fn(&mut Preferences, bool) + Copy + 'static,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Switch {
+        Switch::new(id).accessibility_label(label).color(rgb(p.accent)).checked(checked).on_change(
+            cx.listener(move |this, checked: &bool, _, cx| {
+                this.change(|preferences| edit(preferences, *checked), cx);
+            }),
+        )
+    }
+
     fn change(&self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
             store.change(edit);
@@ -141,6 +162,19 @@ impl PreferencesView {
             }));
         div()
             .child(row(
+                "Follow node selection",
+                "Preview the selected node whenever the viewport is unpinned.",
+                self.toggle(
+                    "follow-node-selection",
+                    "Follow node selection",
+                    values.viewport.follow_selection,
+                    |preferences, checked| preferences.viewport.follow_selection = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
                 "Viewport statistics",
                 "Show render timings and evaluation status over the terrain.",
                 statistics,
@@ -150,6 +184,80 @@ impl PreferencesView {
                 "Shadows on startup",
                 "Set the initial state of the sidebar’s Shadows toggle.",
                 shadows,
+                p,
+            ))
+    }
+
+    fn graph(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {
+        let wire_style = self.choices(
+            "wire-style",
+            [
+                (WireStyle::Curved, "Curved".into()),
+                (WireStyle::AutoRoute, "Auto-route".into()),
+                (WireStyle::RightAngle, "Right angle".into()),
+            ],
+            Some(values.graph.wire_style),
+            |store, style| {
+                store.change(|preferences| preferences.graph.wire_style = style);
+            },
+            p,
+            cx,
+        );
+        let width = self.choices(
+            "picker-width",
+            [(PickerWidth::Compact, "Compact".into()), (PickerWidth::Wide, "Wide".into())],
+            Some(values.graph.picker_width),
+            |store, width| {
+                store.change(|preferences| preferences.graph.picker_width = width);
+            },
+            p,
+            cx,
+        );
+        div()
+            .child(row(
+                "Connection style",
+                "Auto-route avoids nodes. Press R in the graph to cycle styles.",
+                wire_style,
+                p,
+            ))
+            .child(row("Add Node width", "Choose the width of the node picker.", width, p))
+            .child(row(
+                "Node descriptions",
+                "Show descriptions under node names in the picker.",
+                self.toggle(
+                    "picker-descriptions",
+                    "Node descriptions",
+                    values.graph.picker_descriptions,
+                    |preferences, checked| preferences.graph.picker_descriptions = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Insert nodes on wires",
+                "Drop a compatible node onto a wire to connect it on both sides.",
+                self.toggle(
+                    "insert-on-wire",
+                    "Insert nodes on wires",
+                    values.graph.insert_on_wire,
+                    |preferences, checked| preferences.graph.insert_on_wire = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Open Add Node from a port",
+                "Drag from a port into empty graph space to find compatible nodes.",
+                self.toggle(
+                    "picker-on-port-drop",
+                    "Open Add Node from a port",
+                    values.graph.picker_on_port_drop,
+                    |preferences, checked| preferences.graph.picker_on_port_drop = checked,
+                    p,
+                    cx,
+                ),
                 p,
             ))
     }
@@ -212,6 +320,7 @@ impl Render for PreferencesView {
         let controls = match self.category {
             Category::Appearance => self.appearance(values, p, cx),
             Category::Viewport => self.viewport(values, p, cx),
+            Category::Graph => self.graph(values, p, cx),
             Category::Evaluation => self.evaluation(store, p, cx),
         };
         let body = div()

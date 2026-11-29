@@ -61,12 +61,61 @@ pub struct EvaluationPreferences {
 pub struct ViewportPreferences {
     pub statistics: bool,
     pub startup_shadows: bool,
+    pub follow_selection: bool,
 }
 
 impl Default for ViewportPreferences {
     fn default() -> Self {
-        Self { statistics: true, startup_shadows: true }
+        Self { statistics: true, startup_shadows: true, follow_selection: true }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickerWidth {
+    Compact,
+    #[default]
+    Wide,
+}
+
+impl PickerWidth {
+    pub fn pixels(self) -> f32 {
+        match self {
+            Self::Compact => 280.0,
+            Self::Wide => 380.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphPreferences {
+    pub wire_style: WireStyle,
+    pub insert_on_wire: bool,
+    pub picker_on_port_drop: bool,
+    pub picker_descriptions: bool,
+    pub picker_width: PickerWidth,
+}
+
+impl Default for GraphPreferences {
+    fn default() -> Self {
+        Self {
+            wire_style: WireStyle::default(),
+            insert_on_wire: true,
+            picker_on_port_drop: true,
+            picker_descriptions: false,
+            picker_width: PickerWidth::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireStyle {
+    #[default]
+    Curved,
+    AutoRoute,
+    RightAngle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +136,7 @@ impl Default for AppearancePreferences {
 pub struct Preferences {
     pub appearance: AppearancePreferences,
     pub viewport: ViewportPreferences,
+    pub graph: GraphPreferences,
     pub evaluation: EvaluationPreferences,
     pub workspace: WorkspaceLayout,
 }
@@ -195,6 +245,9 @@ mod tests {
         assert!(values.appearance.shortcut_hints);
         assert!(!values.viewport.statistics);
         assert!(values.viewport.startup_shadows);
+        assert!(values.viewport.follow_selection);
+        assert_eq!(values.graph, GraphPreferences::default());
+        assert_eq!(values.graph.wire_style, WireStyle::Curved);
         assert_eq!(values.evaluation, EvaluationPreferences::default());
     }
 
@@ -212,6 +265,7 @@ mod tests {
         assert_eq!(store.values, Preferences::default());
 
         store.change(|values| values.appearance.theme = ThemePreference::System);
+        store.change(|values| values.graph.wire_style = WireStyle::AutoRoute);
         assert_eq!(store.resolution(), 1536);
         assert_eq!(store.device(), EvaluationDevice::Cpu);
 

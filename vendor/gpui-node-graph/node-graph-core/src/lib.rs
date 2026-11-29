@@ -279,6 +279,13 @@ pub enum GraphEvent<N: Eq + Hash, P, C: Eq + Hash, T> {
     NodesMoved {
         nodes: Vec<(N, Point)>,
     },
+    /// An uncontrolled single-node move over a consumer-approved wire.
+    /// The consumer commits the move and any rewiring together.
+    NodeDroppedOnConnection {
+        node: N,
+        position: Point,
+        connection: C,
+    },
     NodeResized {
         id: N,
         size: Size,

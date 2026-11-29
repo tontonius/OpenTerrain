@@ -85,6 +85,21 @@ the right, projects and render controls on the left.
   number fields with scrubbing and exact entry; resizable, collapsible
   panes; a preferences window (appearance, viewport, evaluation, layout;
   saved to `~/Library/Application Support/OpenTerrain/preferences.json`).
+  Graph editing:
+  - drop a node onto a wire to insert it on both sides; the node slides
+    to a free spot, and links that would make a cycle are refused;
+  - drag from a port into empty space to open Add Node filtered to
+    compatible nodes;
+  - connection styles (curved, auto-route around nodes, right angle; R
+    cycles them);
+  - an Add Node toolbar button;
+  - scalar ports only connect when their units match.
+
+  Viewport preview: it follows the node selection unless pinned (Pin
+  preview, View selected), and the pin is saved with the project. The
+  preferences window has a Node Graph page (connection style, picker
+  width and descriptions, insert on wires, Add Node from a port) and a
+  Follow node selection setting.
   Evaluation runs on a background thread with a shared result cache
   (upstream nodes aren't re-run), a 512² preview before the full
   resolution, and 256² previews while a slider is dragged.

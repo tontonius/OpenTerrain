@@ -35,11 +35,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::{Disableable as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_node_graph::NodeGraph;
+use gpui_node_graph::{NodeGraph, RoutingChanged};
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
@@ -246,6 +246,7 @@ struct Editor {
     selected: Option<String>,
     /// Node shown in the viewport.
     viewed: Option<String>,
+    preview_pinned: bool,
     controls: Vec<Control>,
 
     loaded: Option<Loaded>,
@@ -318,17 +319,30 @@ impl Editor {
         ui::apply_appearance(defaults.appearance.theme, window, cx);
         let preferences = cx.new(|_| store);
         let mut previous_theme = defaults.appearance.theme;
+        let mut previous_graph = defaults.graph;
+        let mut previous_follow = defaults.viewport.follow_selection;
         cx.observe_in(&preferences, window, move |this, preferences, window, cx| {
             let preferences = preferences.read(cx);
             let theme = preferences.values.appearance.theme;
             let res = preferences.resolution();
             let use_gpu = preferences.device() == EvaluationDevice::Gpu;
+            let graph = preferences.values.graph;
+            let follow = preferences.values.viewport.follow_selection;
             if theme != previous_theme {
                 previous_theme = theme;
                 ui::set_native_appearance(theme, cx);
                 ui::sync_appearance(theme, window, cx);
             }
-            if (this.res, this.use_gpu) != (res, use_gpu) {
+            if graph != previous_graph {
+                previous_graph = graph;
+                this.graph_view.update(cx, |view, cx| {
+                    graph_view::configure(view, graph);
+                    cx.notify();
+                });
+            }
+            let preview_changed = follow != previous_follow && this.follow_selected(follow);
+            previous_follow = follow;
+            if (this.res, this.use_gpu) != (res, use_gpu) || preview_changed {
                 this.res = res;
                 this.use_gpu = use_gpu;
                 this.evaluate(JobKind::Full, cx);
@@ -359,9 +373,29 @@ impl Editor {
 
         let registry = Arc::new(terrain_nodes::registry());
         let catalog = graph_view::catalog(&registry);
-        let graph_view = cx.new(|cx| NodeGraph::new(GraphState::default(), cx).with_catalog(catalog));
+        let graph_view = cx.new(|cx| {
+            let mut view = NodeGraph::new(GraphState::default(), cx)
+                .with_catalog(catalog)
+                .with_wire_drop_filter(graph_view::can_insert_on_wire);
+            graph_view::configure(&mut view, defaults.graph);
+            view
+        });
         cx.subscribe(&graph_view, |this: &mut Self, _, event: &GraphEvent<String, String, String, Kind>, cx| {
             this.on_graph_event(event, cx)
+        })
+        .detach();
+        cx.subscribe(&graph_view, |this, view, event: &RoutingChanged, cx| {
+            let saved_style = this.preferences.update(cx, |store, cx| {
+                let saved = store.change(|values| values.graph.wire_style = event.0.into());
+                cx.notify();
+                (!saved).then_some(store.values.graph.wire_style)
+            });
+            if let Some(style) = saved_style {
+                view.update(cx, |view, cx| {
+                    view.config.routing = style.routing();
+                    cx.notify();
+                });
+            }
         })
         .detach();
 
@@ -395,6 +429,7 @@ impl Editor {
             graph_view,
             selected: None,
             viewed: None,
+            preview_pinned: false,
             controls: Vec::new(),
             loaded: None,
             job: None,
@@ -446,7 +481,9 @@ impl Editor {
         self.history.reset();
         self.error = None;
         let viewed = self.project.ui.get("viewed_node").and_then(|v| v.as_str()).map(String::from);
-        let viewed = viewed.filter(|id| shown(&self.registry, &self.project, id).is_some()).or_else(|| {
+        let viewed = viewed.filter(|id| shown(&self.registry, &self.project, id).is_some());
+        self.preview_pinned = viewed.is_some() && self.saved_pin();
+        let viewed = viewed.or_else(|| {
             let ids: Vec<_> = self.project.graph.nodes().map(|n| n.id.clone()).collect();
             ids.into_iter().rev().find(|id| shown(&self.registry, &self.project, id).is_some())
         });
@@ -494,20 +531,29 @@ impl Editor {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let (_, file) = PROJECTS[self.project_index];
-        if let Some(v) = &self.viewed {
-            if !self.project.ui.is_object() {
-                self.project.ui = serde_json::json!({});
-            }
-            self.project.ui["viewed_node"] = serde_json::Value::String(v.clone());
+        let mut project = self.project.clone();
+        if !project.ui.is_object() {
+            project.ui = serde_json::json!({});
         }
-        match self.project.save(&repo_root().join(file)) {
+        project.ui["viewed_node"] = serde_json::json!(self.viewed);
+        if self.preview_pinned {
+            project.ui["preview_pinned"] = true.into();
+        } else if let Some(ui) = project.ui.as_object_mut() {
+            ui.remove("preview_pinned");
+        }
+        match project.save(&repo_root().join(file)) {
             Ok(()) => {
+                self.project.ui = project.ui;
                 self.history.mark_saved();
                 self.error = None;
             }
             Err(e) => self.error = Some(format!("save failed: {e}")),
         }
         cx.notify();
+    }
+
+    fn saved_pin(&self) -> bool {
+        self.project.ui.get("preview_pinned").and_then(|value| value.as_bool()).unwrap_or(false)
     }
 
     /// Record an edit made since `before` for undo.
@@ -531,11 +577,7 @@ impl Editor {
         let step = if redo { self.history.redo(current) } else { self.history.undo(current) };
         let Some((state, _label)) = step else { return };
         state.apply_to(&mut self.project);
-        for id in [&mut self.selected, &mut self.viewed] {
-            if id.as_ref().is_some_and(|n| self.project.graph.node(n).is_none()) {
-                *id = None;
-            }
-        }
+        self.clear_removed_nodes(cx);
         self.sync_graph(cx);
         self.rebuild_controls(cx);
         self.evaluate(JobKind::Full, cx);
@@ -560,6 +602,25 @@ impl Editor {
                     let _ = self.project.graph.set_position(id, [p.x, p.y]);
                 }
                 self.record("Move nodes", Some("move"), before);
+                cx.notify();
+            }
+            GraphEvent::NodeDroppedOnConnection { node, position, connection } => {
+                let before = EditState::of(&self.project);
+                let position = [position.x, position.y];
+                if let Some(graph) =
+                    graph_view::insert_on_wire(&self.project.graph, &self.registry, node, connection, position)
+                {
+                    self.project.graph = graph;
+                    self.record("Insert node on wire", None, before);
+                    self.error = None;
+                    self.sync_graph(cx);
+                    self.follow_selected(self.preferences.read(cx).values.viewport.follow_selection);
+                    self.evaluate(JobKind::Full, cx);
+                } else if self.project.graph.set_position(node, position).is_ok() {
+                    self.record("Move node", Some("move"), before);
+                    self.sync_graph(cx);
+                }
+                cx.notify();
             }
             GraphEvent::ConnectionRequested { source, target } => {
                 let (Some(a), Some(b)) = (graph_view::parse_port(source), graph_view::parse_port(target)) else {
@@ -571,11 +632,7 @@ impl Editor {
                     Ok(()) => {
                         self.record("Connect", None, before);
                         self.error = None;
-                        if self.selected.as_ref() == Some(&to.0)
-                            && shown(&self.registry, &self.project, &to.0).is_some()
-                        {
-                            self.viewed = Some(to.0.clone());
-                        }
+                        self.follow_selected(self.preferences.read(cx).values.viewport.follow_selection);
                         self.evaluate(JobKind::Full, cx);
                     }
                     Err(e) => self.error = Some(format!("can't connect: {e}")),
@@ -598,18 +655,15 @@ impl Editor {
                 }
                 self.record("Delete nodes", None, before);
                 self.error = None;
-                for id in [&mut self.selected, &mut self.viewed] {
-                    if id.as_ref().is_some_and(|n| ids.contains(n)) {
-                        *id = None;
-                    }
-                }
+                self.clear_removed_nodes(cx);
                 self.sync_graph(cx);
                 self.rebuild_controls(cx);
                 self.evaluate(JobKind::Full, cx);
             }
             GraphEvent::CreateNode { item_id, position, connect_from, connect_to, connect_direction, .. } => {
                 let before = EditState::of(&self.project);
-                let id = match self.project.graph.add_node(&self.registry, item_id, [position.x, position.y]) {
+                let mut graph = self.project.graph.clone();
+                let id = match graph.add_node(&self.registry, item_id, [position.x, position.y]) {
                     Ok(id) => id,
                     Err(e) => {
                         self.error = Some(format!("can't add {item_id}: {e}"));
@@ -617,25 +671,35 @@ impl Editor {
                         return;
                     }
                 };
-                if let (Some(existing), Some(key), Some(direction)) = (connect_from, connect_to, connect_direction)
+                let connected = if let (Some(existing), Some(key), Some(direction)) =
+                    (connect_from, connect_to, connect_direction)
                     && let Some((other, _, other_key)) = graph_view::parse_port(existing)
                 {
                     let result = if *direction == PortDirection::Output {
-                        self.project.graph.connect(&self.registry, &other, &other_key, &id, key)
+                        graph.connect(&self.registry, &other, &other_key, &id, key)
                     } else {
-                        self.project.graph.connect(&self.registry, &id, key, &other, &other_key)
+                        graph.connect(&self.registry, &id, key, &other, &other_key)
                     };
                     if let Err(e) = result {
                         self.error = Some(format!("can't connect: {e}"));
+                        cx.notify();
+                        return;
                     }
-                }
+                    true
+                } else {
+                    false
+                };
+                self.project.graph = graph;
+                self.error = None;
                 self.record("Add node", None, before);
                 self.sync_graph(cx);
                 self.graph_view.update(cx, |v, cx| {
                     v.graph.selected_nodes = [id.clone()].into_iter().collect();
                     cx.notify();
                 });
-                self.select(Some(id), cx);
+                if !self.select(Some(id), cx) && connected {
+                    self.evaluate(JobKind::Full, cx);
+                }
             }
             GraphEvent::Undo => self.undo(false, cx),
             GraphEvent::Redo => self.undo(true, cx),
@@ -643,19 +707,46 @@ impl Editor {
         }
     }
 
-    /// Show a node's settings, and view it if it has a heightfield output.
-    fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+    /// Show the node in the inspector and update the viewport when it follows selection.
+    fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) -> bool {
         if id == self.selected {
-            return;
+            return false;
         }
-        self.selected = id.clone();
+        self.selected = id;
         self.rebuild_controls(cx);
-        if let Some(id) = id
-            && shown(&self.registry, &self.project, &id).is_some()
-            && self.viewed.as_ref() != Some(&id)
-        {
-            self.viewed = Some(id);
+        let changed = self.follow_selected(self.preferences.read(cx).values.viewport.follow_selection);
+        if changed {
             self.evaluate(JobKind::Full, cx);
+        }
+        cx.notify();
+        changed
+    }
+
+    fn viewable_selection(&self) -> Option<&String> {
+        self.selected.as_ref().filter(|id| shown(&self.registry, &self.project, id).is_some())
+    }
+
+    fn view_selected(&mut self) -> bool {
+        let Some(id) = self.viewable_selection().filter(|id| Some(*id) != self.viewed.as_ref()) else {
+            return false;
+        };
+        self.viewed = Some(id.clone());
+        true
+    }
+
+    fn follow_selected(&mut self, follow: bool) -> bool {
+        follow && !self.preview_pinned && self.view_selected()
+    }
+
+    fn clear_removed_nodes(&mut self, cx: &mut Context<Self>) {
+        if self.selected.as_ref().is_some_and(|id| self.project.graph.node(id).is_none()) {
+            self.selected = None;
+        }
+        if self.viewed.as_ref().is_some_and(|id| self.project.graph.node(id).is_none()) {
+            self.viewed = None;
+            self.loaded = None;
+            self.preview_pinned = false;
+            self.follow_selected(self.preferences.read(cx).values.viewport.follow_selection);
         }
         cx.notify();
     }
@@ -1065,6 +1156,7 @@ impl Render for Editor {
             ),
             None => "nothing shown".into(),
         };
+        let preview_title = self.viewed.as_ref().map(|id| title(id)).unwrap_or_else(|| "No preview".into());
         let status = match &self.job {
             Some((job, kind)) => format!(
                 "{} {}… {:.0}% ({:.1} s)  ·  showing {}",
@@ -1187,7 +1279,10 @@ impl Render for Editor {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_project(i, false, cx)));
             projects = projects.child(ui::choice(button, i == self.project_index));
         }
-        let modified = self.history.is_modified();
+        let modified = self.history.is_modified()
+            || self.preview_pinned != self.saved_pin()
+            || (self.preview_pinned
+                && self.viewed.as_deref() != self.project.ui.get("viewed_node").and_then(|value| value.as_str()));
 
         let settings_button = || {
             ui::button("open-settings")
@@ -1330,13 +1425,70 @@ impl Render for Editor {
                     .px_3()
                     .bg(rgb(p.panel))
                     .child(ui::section("Node Graph", p))
-                    .child(self.pane_toggle(Pane::Graph, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children((!self.workspace.hidden(Pane::Graph)).then(|| {
+                                ui::button("add-node")
+                                    .ghost()
+                                    .icon(IconName::Plus)
+                                    .label("Add Node")
+                                    .tooltip("Add Node (Tab)")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.graph_view.update(cx, |view, cx| view.show_catalog(window, cx));
+                                    }))
+                            }))
+                            .child(self.pane_toggle(Pane::Graph, cx)),
+                    ),
             )
             .children((!self.workspace.hidden(Pane::Graph)).then(|| {
                 div().flex_1().min_h_0().w_full().overflow_hidden().child(self.graph_view.clone())
             }))
             .child(self.pane_handle(Pane::Graph, docks.graph, cx));
-        let centre = div().flex_1().min_w_0().h_full().flex().flex_col().child(viewport).child(graph);
+        let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
+        let preview_bar = div()
+            .h(px(workspace::GRAPH_RAIL))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .bg(rgb(p.panel))
+            .child(ui::section("Preview", p))
+            .child(
+                div().flex_1().min_w_0().text_ellipsis().text_size(px(12.0)).text_color(rgb(p.text)).child(preview_title),
+            )
+            .children(self.viewable_selection().filter(|id| Some(*id) != self.viewed.as_ref()).map(|_| {
+                ui::button("preview-selection")
+                    .ghost()
+                    .label("View selected")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.view_selected() {
+                            this.evaluate(JobKind::Full, cx);
+                            cx.notify();
+                        }
+                    }))
+            }))
+            .child(ui::choice(
+                ui::button("pin-preview")
+                    .ghost()
+                    .label(pin_label)
+                    .disabled(self.viewed.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.viewed.is_some() {
+                            this.preview_pinned = !this.preview_pinned;
+                            if this.follow_selected(this.preferences.read(cx).values.viewport.follow_selection) {
+                                this.evaluate(JobKind::Full, cx);
+                            }
+                            cx.notify();
+                        }
+                    })),
+                self.preview_pinned,
+            ));
+        let centre =
+            div().flex_1().min_w_0().h_full().flex().flex_col().child(preview_bar).child(viewport).child(graph);
 
         div()
             .flex()
