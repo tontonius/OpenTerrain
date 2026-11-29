@@ -4326,6 +4326,13 @@
         "max": 20000.0,
         "min": 20.0
       },
+      "gully_depth": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      },
       "repose_deg": {
         "default": 33.0,
         "drivable": false,

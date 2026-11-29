@@ -66,6 +66,11 @@ pub struct Settings {
     pub duration: f64,
     /// Multiplies the erosion rate.
     pub downcutting: f64,
+    /// Erosion rate on the finest level relative to the coarsest (1 = all
+    /// alike); levels between are interpolated by position in the pyramid.
+    /// Below 1, fine gullies cut less deep while big valleys keep their
+    /// depth.
+    pub gully_depth: f64,
     /// Size of the largest valleys (m): the coarsest level's cells are an
     /// eighth of it.
     pub erosion_scale_m: f64,
@@ -88,6 +93,9 @@ pub struct Level {
     pub erosion: u32,
     pub thermal: u32,
     pub deposition: u32,
+    /// Multiplies Downcutting on this level (Gully depth, by position in
+    /// the pyramid: 1 on the coarsest level).
+    pub downcutting: f32,
 }
 
 /// The f32 values a level's passes use, shared with the GPU kernel.
@@ -131,6 +139,14 @@ impl Constants {
         }
     }
 
+    /// The constants for one level: as [`Constants::new`], with the level's
+    /// own downcutting.
+    pub fn for_level(s: &Settings, level: &Level) -> Self {
+        let mut c = Self::new(s, level.spec);
+        c.k *= level.downcutting;
+        c
+    }
+
     fn n(&self) -> usize {
         self.width as usize * self.height as usize
     }
@@ -165,7 +181,10 @@ pub fn levels(s: &Settings, sim: GridSpec) -> Result<Vec<Level>> {
         .enumerate()
         .map(|(l, spec)| {
             let [erosion, thermal, deposition] = schedule(l);
-            Level { spec, erosion, thermal, deposition }
+            // 0 on the coarsest level, 1 on the finest.
+            let t = if count == 1 { 0.0 } else { l as f64 / (count - 1) as f64 };
+            let downcutting = (1.0 + (s.gully_depth.max(0.0) - 1.0) * t) as f32;
+            Level { spec, erosion, thermal, deposition, downcutting }
         })
         .collect())
 }
@@ -467,7 +486,7 @@ pub fn simulate(
     let mut z = inputs[0].clone();
     let mut flow = vec![0.0; z.len()];
     for (l, level) in levels.iter().enumerate() {
-        let c = Constants::new(s, level.spec);
+        let c = Constants::for_level(s, level);
         let n = c.n();
         if l > 0 {
             let prev = Constants::new(s, levels[l - 1].spec);
@@ -598,6 +617,7 @@ mod tests {
         Settings {
             duration: 0.1,
             downcutting: 1.0,
+            gully_depth: 1.0,
             erosion_scale_m: 320.0,
             detail_m: 10.0,
             shape: 1.0,
@@ -657,6 +677,31 @@ mod tests {
             // `z + 1·(eroded − z)` may round a few ulps below `eroded`.
             assert!(z2[i] >= lowest - 1.0e-4 * lowest.abs().max(1.0), "cell {i}: {} below {lowest}", z2[i]);
         }
+    }
+
+    #[test]
+    fn gully_depth_scales_finer_levels_only() {
+        let sim = GridSpec::new(257, 257, [0.0, 0.0], [2560.0, 2560.0]);
+        let s = Settings { gully_depth: 0.25, ..settings() };
+        let levels = levels(&s, sim).unwrap();
+        assert!(levels.len() >= 3, "{}", levels.len());
+        assert_eq!(levels[0].downcutting, 1.0, "the coarsest level keeps full downcutting");
+        assert_eq!(levels.last().unwrap().downcutting, 0.25, "the finest level takes Gully depth");
+        assert!(levels.windows(2).all(|w| w[1].downcutting < w[0].downcutting));
+        let full = levels_default(sim);
+        assert!(full.iter().all(|l| l.downcutting == 1.0), "Gully depth 1 changes nothing");
+
+        // Lower Gully depth erodes less in total.
+        let g = cone(129, 10.0);
+        let eroded = |gully| {
+            let out = solve(&g, None, &Settings { gully_depth: gully, ..settings() }, &Quiet).unwrap();
+            g.data.iter().zip(&out.height.data).map(|(a, b)| (a - b).max(0.0) as f64).sum::<f64>()
+        };
+        assert!(eroded(0.2) < eroded(1.0));
+    }
+
+    fn levels_default(sim: GridSpec) -> Vec<Level> {
+        levels(&settings(), sim).unwrap()
     }
 
     #[test]

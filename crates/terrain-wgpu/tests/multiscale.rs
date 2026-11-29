@@ -56,6 +56,26 @@ fn gpu_runs_are_bit_identical_and_match_the_cpu() {
     }
 }
 
+/// Gully depth reaches the kernel: the GPU matches the CPU with it set, and
+/// the result differs from Gully depth 1.
+#[test]
+fn gully_depth_matches_the_cpu() {
+    let Ok(device) = WgpuDevice::new() else { return };
+    let gpu = Gpu::new(Arc::new(device));
+    let reg = terrain_nodes::registry();
+    let (mut p, id) = project(0.1);
+    p.graph.set_param(&reg, &id, "gully_depth", ParamValue::Float(0.3)).unwrap();
+    let gpu_out = output(&p, &id, Some(&gpu), "height");
+    assert_eq!(gpu.stats().fallbacks, 0, "{:?}", gpu.stats().last_error);
+    let cpu = output(&p, &id, None, "height");
+    let range = cpu.iter().copied().fold(f32::MIN, f32::max) - cpu.iter().copied().fold(f32::MAX, f32::min);
+    let worst = cpu.iter().zip(&gpu_out).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+    assert!(worst < 1e-3 * range, "GPU against CPU: {worst} m of {range}");
+    let full = output(&project(0.1).0, &id, Some(&gpu), "height");
+    let differ = full.iter().zip(&gpu_out).filter(|(x, y)| (*x - *y).abs() > 0.01).count();
+    assert!(differ > 100, "Gully depth should change the result ({differ} samples)");
+}
+
 /// One pass of each kind on identical inputs: the kernel's arithmetic
 /// against the CPU reference's.
 #[test]
@@ -73,6 +93,7 @@ fn single_passes_match_the_cpu() {
     let s = Settings {
         duration: 1.0,
         downcutting: 1.0,
+        gully_depth: 1.0,
         erosion_scale_m: 320.0,
         detail_m: 10.0,
         shape: 1.0,

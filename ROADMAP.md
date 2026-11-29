@@ -185,6 +185,13 @@ by masks. Two erosion nodes exist so far.
     ravines with smooth flanks between;
   - 2.2 s at 1024² and about 10 s at 2048² on Metal, roughly 11× faster than
     the 18-core CPU.
+- **Gully depth** (default 0.2) scales Downcutting per level, from 1 on the
+  coarsest level to its value on the finest. Flow is measured in metres of
+  upstream length, so it doesn't shrink on finer grids, and the finest
+  level used to cut one- or two-cell slots as hard as the coarse levels cut
+  valleys. The default 0.2 keeps the valleys and makes fine gullies
+  shallow; 1 gives the old, deeply slotted look. Shape about 1.5 softens
+  the walls further.
 - **Speed work:**
   - each cell's flow shares are computed once per pass;
   - thermal passes are batched 8 to 1, moving the same total;

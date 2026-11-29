@@ -53,6 +53,11 @@ impl Default for Multiscale {
                     ),
                     ParamDef::float("downcutting", "Downcutting", 0.8, 0.0, 20.0)
                         .describe("How deeply water cuts into the terrain: deeper valleys and gullies."),
+                    ParamDef::float("gully_depth", "Gully depth", 0.2, 0.0, 2.0).describe(
+                        "How deeply the finest gullies cut compared with the big valleys: 1 cuts every \
+                         scale alike; lower keeps the valleys and makes fine gullies shallower, \
+                         higher deepens them. Scales in between are blended.",
+                    ),
                     ParamDef::metres("erosion_scale_m", "Erosion scale", 1000.0, 20.0, 20_000.0).describe(
                         "Size of the largest erosion features, from fine gullies to wide ravines. Larger \
                          scales add coarser levels.",
@@ -87,6 +92,7 @@ fn settings(ctx: &EvalContext) -> Settings {
     Settings {
         duration: ctx.f64("duration"),
         downcutting: ctx.f64("downcutting"),
+        gully_depth: ctx.f64("gully_depth"),
         erosion_scale_m: ctx.f64("erosion_scale_m"),
         detail_m: ctx.f64("detail_m"),
         shape: ctx.f64("shape"),
@@ -188,7 +194,7 @@ impl NodeKind for Multiscale {
         let mut height = d.clone();
         let mut input_b = d.clone();
         for (l, level) in levels.iter().enumerate() {
-            let c = Constants::new(&s, level.spec);
+            let c = Constants::for_level(&s, level);
             let n = level.spec.len();
             let input = gpu.upload(&inputs[l])?;
             let mask = match &strength {
