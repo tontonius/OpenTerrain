@@ -1,7 +1,7 @@
 //! Background evaluation: the editor never evaluates on the UI thread.
 //!
-//! A [`Job`] evaluates the viewed node's heightfield (and, for a colour node,
-//! its colour map) on its own thread, optionally a
+//! A [`Job`] evaluates the viewed node's heightfield (and, for a colour or
+//! mask output, the colours to drape over it) on its own thread, optionally a
 //! quick low-resolution preview first, and hands finished results to the UI
 //! thread, which polls it. Starting a new job cancels the previous one.
 
@@ -25,8 +25,13 @@ pub struct Target {
     /// The heightfield shown: the node's own, or the one a colour node is
     /// built on.
     pub height: Port,
-    /// The colour map draped over it, for a colour node.
+    /// The output draped over it: a colour map, or a mask shown through
+    /// `mask_ramp`.
     pub colour: Option<Port>,
+    /// Colours for a draped mask.
+    pub mask_ramp: crate::mask_view::MaskRamp,
+    /// Show a draped mask flat (its colours read as values), not lit.
+    pub mask_flat: bool,
     /// Only the colour changed (a gradient drag): skip the heightfield.
     pub colour_only: bool,
 }
@@ -37,6 +42,8 @@ pub struct Evaluated {
     pub value: Option<Value>,
     /// The colour map to drape, or `None` to clear the albedo.
     pub colour: Option<Arc<ColorGrid>>,
+    /// Show the drape flat: a mask, whose colours read as values.
+    pub flat: bool,
     pub info: TerrainInfo,
     pub took: Duration,
 }
@@ -71,15 +78,17 @@ pub fn evaluate(
         Some(port) => {
             let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
             let value = output(target, port, spec, registry, &options)?;
-            let colour = value
-                .color()
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("{}.{} is not a colour map", port.0, port.1))?;
+            let colour = match value.color() {
+                Some(colour) => colour.clone(),
+                None => Arc::new(target.mask_ramp.colourise(value.grid())),
+            };
             anyhow::ensure!(colour.spec.width == colour.spec.height, "colour map is not square");
-            Some(colour)
+            Some((colour, value.color().is_none()))
         }
         None => None,
     };
+    let flat = target.mask_flat && colour.as_ref().is_some_and(|(_, mask)| *mask);
+    let colour = colour.map(|(c, _)| c);
     let value = if target.colour_only {
         None
     } else {
@@ -96,7 +105,7 @@ pub fn evaluate(
         size_m: target.world.size_m[0] as f32,
         height_range_m: target.world.height_range_m,
     };
-    Ok(Evaluated { value, colour, info, took: start.elapsed() })
+    Ok(Evaluated { value, colour, flat, info, took: start.elapsed() })
 }
 
 /// Run `f`, turning a panic (wgpu panics on validation errors) into an error.

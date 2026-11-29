@@ -192,6 +192,9 @@ pub struct Viewport {
     depth: Option<(wgpu::TextureView, (u32, u32))>,
     terrain: Option<Terrain>,
     albedo: Option<wgpu::TextureView>,
+    /// Show the albedo with flat, mild shading (for masks, where the colour
+    /// is a value to read), rather than lit like a material.
+    albedo_flat: bool,
     masks: Option<wgpu::TextureView>,
     pack_pipeline: wgpu::ComputePipeline,
 }
@@ -369,6 +372,7 @@ impl Viewport {
             depth: None,
             terrain: None,
             albedo: None,
+            albedo_flat: false,
             masks: None,
             pack_pipeline: compute("pack_cs"),
         }
@@ -632,6 +636,12 @@ impl Viewport {
         self.rebuild_bind_group();
     }
 
+    /// Show the albedo flat (mild shading, no tonemapping or haze), so its
+    /// colours read as values; for masks. Off: lit like a material.
+    pub fn set_albedo_flat(&mut self, flat: bool) {
+        self.albedo_flat = flat;
+    }
+
     fn render_bind_group(&self, heights: &wgpu::TextureView, shadow: &wgpu::TextureView) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("viewport"),
@@ -764,7 +774,11 @@ impl Viewport {
                 heights: [
                     info.height_range_m[0],
                     info.height_range_m[1],
-                    if terrain.has_albedo { 1.0 } else { 0.0 },
+                    match (terrain.has_albedo, self.albedo_flat) {
+                        (false, _) => 0.0,
+                        (true, false) => 1.0,
+                        (true, true) => 2.0,
+                    },
                     info.size_m,
                 ],
                 material: [

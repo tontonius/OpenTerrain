@@ -11,6 +11,7 @@ use crate::preferences::{
     EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, SettingsPage, TerrainLook,
     ThemePreference, WireStyle,
 };
+use crate::mask_view::MaskRamp;
 use crate::ui::{self, Palette};
 
 actions!(openterrain, [OpenPreferences]);
@@ -167,12 +168,42 @@ impl PreferencesView {
             p,
             cx,
         );
+        let mask_ramp = self.choices(
+            "mask-ramp",
+            [(MaskRamp::Heat, "Heat".into()), (MaskRamp::Greyscale, "Greyscale".into())],
+            Some(values.viewport.mask_ramp),
+            |store, ramp| {
+                store.change(|preferences| preferences.viewport.mask_ramp = ramp);
+            },
+            p,
+            cx,
+        );
         div()
             .child(row(
                 "Terrain look",
                 "Colouring of terrain without a colour map: neutral clay to judge the shape, or \
                  grass, rock and snow.",
                 look,
+                p,
+            ))
+            .child(row(
+                "Mask colours",
+                "Colours masks are draped in: Heat keeps values distinct from the terrain's \
+                 shading; Greyscale runs black to white.",
+                mask_ramp,
+                p,
+            ))
+            .child(row(
+                "Light masks",
+                "Shade masks like a material. Off shows their colours flat, so they read as values.",
+                self.toggle(
+                    "mask-lit",
+                    "Light masks",
+                    values.viewport.mask_lit,
+                    |preferences, checked| preferences.viewport.mask_lit = checked,
+                    p,
+                    cx,
+                ),
                 p,
             ))
             .child(row(

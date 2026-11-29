@@ -16,7 +16,8 @@ struct Frame {
     // exaggeration, w: number of height mips.
     terrain: vec4<f32>,
     // x, y: the world's height range in metres (for the material),
-    // z: 1 to use the albedo texture, w: terrain width in metres.
+    // z: 1 to use the albedo texture, 2 to show it flat (a mask's colours,
+    // to read as values), w: terrain width in metres.
     heights: vec4<f32>,
     // x: 1 to colour from the erosion masks, y: snow line (0..1 of the
     // height range), z: 1 for the natural material, 0 for clay, w: cavity
@@ -194,6 +195,13 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     let sky_light = mix(vec3<f32>(0.28, 0.27, 0.24), vec3<f32>(0.40, 0.50, 0.70), n.y * 0.5 + 0.5);
     let sun_color = vec3<f32>(2.9, 2.65, 2.3) * smoothstep(-0.02, 0.15, frame.sun_dir.y);
     var color = albedo * (sun_color * sun * mix(1.0, cavity, 0.3) + sky_light * (0.75 + 0.25 * n.y) * cavity);
+
+    // A mask: its colours are values, so show them as they are with just
+    // enough shading to see the landform (no tonemapping or haze).
+    if (frame.heights.z > 1.5) {
+        let shade = 0.78 + 0.22 * sun + 0.05 * n.y;
+        return vec4<f32>(albedo * shade * mix(1.0, cavity, 0.5), 1.0);
+    }
 
     // Aerial perspective: haze towards the sky colour with distance.
     let view = in.world - frame.cam_pos.xyz;

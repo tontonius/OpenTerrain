@@ -18,6 +18,7 @@
 mod curve_edit;
 mod graph_view;
 mod job;
+mod mask_view;
 mod number_field;
 mod preferences;
 mod preferences_view;
@@ -127,6 +128,7 @@ fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<
         None => None,
     };
     r.viewport.set_albedo(e.colour.as_ref().map(|c| (&c.data[..], c.spec.width)));
+    r.viewport.set_albedo_flat(e.flat);
     Ok(loaded)
 }
 
@@ -134,19 +136,47 @@ fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<
 /// colour node, the heightfield it is built on with its colour map draped
 /// over it. `None` when it shows nothing, or when a required input isn't
 /// connected yet (so selecting a freshly added node keeps the current view).
-fn shown(registry: &NodeRegistry, project: &Project, node: &str) -> Option<(job::Port, Option<job::Port>)> {
-    let n = project.graph.node(node)?;
-    let schema = registry.schema(&n.type_id)?;
+fn shown(
+    registry: &NodeRegistry,
+    project: &Project,
+    node: &str,
+    output: Option<&str>,
+) -> Option<(job::Port, Option<job::Port>)> {
+    project.graph.node(node)?;
     let inputs = project.graph.input_ports(registry, node).ok()?;
     if inputs.iter().any(|p| !p.optional && project.graph.link_into(node, &p.key).is_none()) {
         return None;
     }
-    if let Some(p) = schema.outputs.iter().find(|p| p.ty == PortType::Heightfield) {
-        return Some(((node.into(), p.key.clone()), None));
+    let viewable = viewable_outputs(registry, project, node);
+    // The chosen output, else a heightfield, a colour map, then a mask.
+    let chosen = output
+        .and_then(|key| viewable.iter().find(|p| p.key == key))
+        .or_else(|| {
+            [PortType::Heightfield, PortType::ColorMap, PortType::Mask]
+                .iter()
+                .find_map(|ty| viewable.iter().find(|p| p.ty == *ty))
+        })?;
+    if chosen.ty == PortType::Heightfield {
+        return Some(((node.into(), chosen.key.clone()), None));
     }
-    let colour = schema.outputs.iter().find(|p| p.ty == PortType::ColorMap)?;
+    // A colour map or mask drapes over the terrain it belongs to: the node's
+    // own heightfield, or the nearest one upstream.
     let base = project.graph.base_heightfield(registry, node)?;
-    Some((base, Some((node.into(), colour.key.clone()))))
+    Some((base, Some((node.into(), chosen.key.clone()))))
+}
+
+/// The outputs of `node` the viewport can show: heightfields, colour maps
+/// and masks, in port order.
+fn viewable_outputs(registry: &NodeRegistry, project: &Project, node: &str) -> Vec<terrain_core::node::PortDef> {
+    let Some(schema) = project.graph.node(node).and_then(|n| registry.schema(&n.type_id)) else {
+        return Vec::new();
+    };
+    schema
+        .outputs
+        .iter()
+        .filter(|p| matches!(p.ty, PortType::Heightfield | PortType::ColorMap | PortType::Mask))
+        .cloned()
+        .collect()
 }
 
 /// Lay nodes out left to right by depth when several share a position (the
@@ -247,6 +277,9 @@ struct Editor {
     selected: Option<String>,
     /// Node shown in the viewport.
     viewed: Option<String>,
+    /// The output of the viewed node shown, when chosen in the preview bar;
+    /// `None` shows its heightfield (or colour map, or mask).
+    viewed_output: Option<String>,
     preview_pinned: bool,
     controls: Vec<Control>,
 
@@ -323,6 +356,7 @@ impl Editor {
         let mut previous_theme = defaults.appearance.theme;
         let mut previous_graph = defaults.graph;
         let mut previous_follow = defaults.viewport.follow_selection;
+        let mut previous_masks = (defaults.viewport.mask_ramp, defaults.viewport.mask_lit);
         cx.observe_in(&preferences, window, move |this, preferences, window, cx| {
             let preferences = preferences.read(cx);
             let theme = preferences.values.appearance.theme;
@@ -330,6 +364,7 @@ impl Editor {
             let use_gpu = preferences.device() == EvaluationDevice::Gpu;
             let graph = preferences.values.graph;
             let follow = preferences.values.viewport.follow_selection;
+            let masks = (preferences.values.viewport.mask_ramp, preferences.values.viewport.mask_lit);
             if theme != previous_theme {
                 previous_theme = theme;
                 ui::set_native_appearance(theme, cx);
@@ -344,7 +379,9 @@ impl Editor {
             }
             let preview_changed = follow != previous_follow && this.follow_selected(follow);
             previous_follow = follow;
-            if (this.res, this.use_gpu) != (res, use_gpu) || preview_changed {
+            let masks_changed = masks != previous_masks;
+            previous_masks = masks;
+            if (this.res, this.use_gpu) != (res, use_gpu) || preview_changed || masks_changed {
                 this.res = res;
                 this.use_gpu = use_gpu;
                 this.evaluate(JobKind::Full, cx);
@@ -433,6 +470,7 @@ impl Editor {
             graph_view,
             selected: None,
             viewed: None,
+            viewed_output: None,
             preview_pinned: false,
             controls: Vec::new(),
             loaded: None,
@@ -488,13 +526,14 @@ impl Editor {
         self.history.reset();
         self.error = None;
         let viewed = self.project.ui.get("viewed_node").and_then(|v| v.as_str()).map(String::from);
-        let viewed = viewed.filter(|id| shown(&self.registry, &self.project, id).is_some());
+        let viewed = viewed.filter(|id| shown(&self.registry, &self.project, id, None).is_some());
         self.preview_pinned = viewed.is_some() && self.saved_pin();
         let viewed = viewed.or_else(|| {
             let ids: Vec<_> = self.project.graph.nodes().map(|n| n.id.clone()).collect();
-            ids.into_iter().rev().find(|id| shown(&self.registry, &self.project, id).is_some())
+            ids.into_iter().rev().find(|id| shown(&self.registry, &self.project, id, None).is_some())
         });
         self.viewed = viewed.clone();
+        self.viewed_output = None;
         self.selected = viewed.clone();
 
         let mut state = GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &self.registry))
@@ -510,7 +549,7 @@ impl Editor {
         });
         self.rebuild_controls(cx);
 
-        if first && let Some(target) = self.target(false) {
+        if first && let Some(target) = self.target(false, cx) {
             let engine = self.engine();
             let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None)
                 .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
@@ -729,8 +768,15 @@ impl Editor {
         changed
     }
 
+    /// The key of the viewed node's output being shown.
+    fn current_output(&self) -> Option<String> {
+        let viewed = self.viewed.as_ref()?;
+        let (height, drape) = shown(&self.registry, &self.project, viewed, self.viewed_output.as_deref())?;
+        Some(drape.map_or(height.1, |port| port.1))
+    }
+
     fn viewable_selection(&self) -> Option<&String> {
-        self.selected.as_ref().filter(|id| shown(&self.registry, &self.project, id).is_some())
+        self.selected.as_ref().filter(|id| shown(&self.registry, &self.project, id, None).is_some())
     }
 
     fn view_selected(&mut self) -> bool {
@@ -738,6 +784,7 @@ impl Editor {
             return false;
         };
         self.viewed = Some(id.clone());
+        self.viewed_output = None;
         true
     }
 
@@ -751,6 +798,7 @@ impl Editor {
         }
         if self.viewed.as_ref().is_some_and(|id| self.project.graph.node(id).is_none()) {
             self.viewed = None;
+            self.viewed_output = None;
             self.loaded = None;
             self.preview_pinned = false;
             self.follow_selected(self.preferences.read(cx).values.viewport.follow_selection);
@@ -854,10 +902,13 @@ impl Editor {
 
     // ---- evaluation ------------------------------------------------------
 
-    fn target(&self, colour_only: bool) -> Option<Target> {
+    fn target(&self, colour_only: bool, cx: &App) -> Option<Target> {
         let node = self.viewed.clone()?;
-        let (height, colour) = shown(&self.registry, &self.project, &node)?;
+        let (height, colour) = shown(&self.registry, &self.project, &node, self.viewed_output.as_deref())?;
+        let viewport = self.preferences.read(cx).values.viewport;
         Some(Target {
+            mask_ramp: viewport.mask_ramp,
+            mask_flat: !viewport.mask_lit,
             graph: self.project.graph.clone(),
             world: self.project.world.clone(),
             node,
@@ -875,7 +926,10 @@ impl Editor {
         self.selected.as_ref() == Some(viewed)
             && loaded.node == *viewed
             && loaded.res == self.res
-            && shown(&self.registry, &self.project, viewed).is_some_and(|(_, c)| c.is_some())
+            // Only a drape built on another node's terrain: a node's own
+            // mask (erosion's Flow) changes with its heightfield.
+            && shown(&self.registry, &self.project, viewed, self.viewed_output.as_deref())
+                .is_some_and(|(height, c)| c.is_some() && height.0 != *viewed)
     }
 
     /// Start evaluating the viewed node in the background.
@@ -887,7 +941,7 @@ impl Editor {
         }
         self.drag_pending = false;
         let colour_edit = self.colour_edit();
-        let Some(target) = self.target(colour_edit && kind == JobKind::Drag) else {
+        let Some(target) = self.target(colour_edit && kind == JobKind::Drag, cx) else {
             self.job = None;
             return;
         };
@@ -1173,7 +1227,7 @@ impl Render for Editor {
                 job.started.elapsed().as_secs_f32(),
                 shown,
             ),
-            None if self.viewed.is_none() => "Select a node with a heightfield output to view it.".into(),
+            None if self.viewed.is_none() => "Select a node with a heightfield, colour or mask output to view it.".into(),
             None => shown,
         };
         let overlay_text = format!(
@@ -1455,6 +1509,27 @@ impl Render for Editor {
             }))
             .child(self.pane_handle(Pane::Graph, docks.graph, cx));
         let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
+        // Output chips: which output of the viewed node is shown, when it
+        // has more than one to show (an erosion node's Height, Flow, Wear…).
+        let output_chips = self.viewed.as_ref().and_then(|viewed| {
+            let outputs = viewable_outputs(&self.registry, &self.project, viewed);
+            if outputs.len() < 2 {
+                return None;
+            }
+            let current = self.current_output();
+            Some(ui::segmented(p).children(outputs.into_iter().enumerate().map(|(i, port)| {
+                let key = port.key.clone();
+                let selected = current.as_deref() == Some(key.as_str());
+                let b = ui::button(("output-chip", i)).ghost().label(port.label.clone()).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.viewed_output = Some(key.clone());
+                        this.evaluate(JobKind::Full, cx);
+                        cx.notify();
+                    },
+                ));
+                ui::choice(b, selected)
+            })))
+        });
         let preview_bar = div()
             .h(px(workspace::GRAPH_RAIL))
             .flex_shrink_0()
@@ -1467,6 +1542,7 @@ impl Render for Editor {
             .child(
                 div().flex_1().min_w_0().text_ellipsis().text_size(px(12.0)).text_color(rgb(p.text)).child(preview_title),
             )
+            .children(output_chips)
             .children(self.viewable_selection().filter(|id| Some(*id) != self.viewed.as_ref()).map(|_| {
                 ui::button("preview-selection")
                     .ghost()

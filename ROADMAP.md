@@ -103,6 +103,11 @@ the right, projects and render controls on the left.
   Evaluation runs on a background thread with a shared result cache
   (upstream nodes aren't re-run), a 512² preview before the full
   resolution, and 256² previews while a slider is dragged.
+- **Masks in the viewport:** selecting a mask node drapes the mask over
+  the terrain it belongs to. The ramp is Heat or Greyscale, shown flat with
+  mild shading so colours read as values (Settings → Viewport). Nodes with
+  several outputs (erosion's Height, Flow, Wear, Deposition; Layers) get
+  output chips in the preview bar.
 - **Colour in the viewport:** selecting a node with a colour-map output
   (Colourise) shows the heightfield it is built on with the colour draped
   over it; viewing a heightfield node clears it. Edits to the viewed
@@ -116,8 +121,8 @@ the right, projects and render controls on the left.
   - add-node search ranks description matches above name matches;
   - double-clicking empty graph space can create the first menu entry
     straight away (seen with synthetic clicks);
-  - node thumbnails, mask outputs in the viewport, keyboard shortcuts for
-    save/undo outside the graph.
+  - node thumbnails, a 2D map view, a value readout under the cursor,
+    keyboard shortcuts for save/undo outside the graph.
 - **Done when:** alpine_range can be rebuilt from scratch in the UI, and
   dragging a slider takes under 50 ms at preview resolution.
 

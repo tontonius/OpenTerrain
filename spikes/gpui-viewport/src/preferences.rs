@@ -66,6 +66,10 @@ pub struct ViewportPreferences {
     pub terrain_look: TerrainLook,
     /// Darken hollows and the foot of ledges.
     pub cavity_shading: bool,
+    /// Colours masks are shown with.
+    pub mask_ramp: crate::mask_view::MaskRamp,
+    /// Light masks like a material instead of showing their colours flat.
+    pub mask_lit: bool,
 }
 
 impl Default for ViewportPreferences {
@@ -76,6 +80,8 @@ impl Default for ViewportPreferences {
             follow_selection: true,
             terrain_look: TerrainLook::default(),
             cavity_shading: true,
+            mask_ramp: crate::mask_view::MaskRamp::default(),
+            mask_lit: false,
         }
     }
 }
