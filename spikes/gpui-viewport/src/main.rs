@@ -451,11 +451,14 @@ impl Editor {
     }
 
     fn lighting(&self, cx: &App) -> Lighting {
+        let viewport = self.preferences.read(cx).values.viewport;
         Lighting {
             sun_azimuth_deg: self.sun_azimuth.read(cx).value() as f32,
             sun_elevation_deg: self.sun_elevation.read(cx).value() as f32,
             vertical_exaggeration: self.exaggeration.read(cx).value() as f32,
             shadows: self.shadows,
+            material: viewport.terrain_look.material(),
+            cavity: if viewport.cavity_shading { 1.0 } else { 0.0 },
             ..Lighting::default()
         }
     }

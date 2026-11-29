@@ -18,7 +18,9 @@ struct Frame {
     // x, y: the world's height range in metres (for the material),
     // z: 1 to use the albedo texture, w: terrain width in metres.
     heights: vec4<f32>,
-    // x: 1 to colour from the erosion masks.
+    // x: 1 to colour from the erosion masks, y: snow line (0..1 of the
+    // height range), z: 1 for the natural material, 0 for clay, w: cavity
+    // shading strength.
     material: vec4<f32>,
 };
 
@@ -164,9 +166,13 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     let h = in.world.y / max(ex, 1e-6);
     let height01 = clamp((h - frame.heights.x) / max(frame.heights.y - frame.heights.x, 1e-3), 0.0, 1.0);
     let slope = 1.0 - n.y;
-    var albedo = procedural_albedo(height01, slope, n);
-    if (frame.material.x > 0.5) {
-        albedo = masked_albedo(height01, slope, n, textureSampleLevel(mask_tex, lin, uv, 0.0));
+    // Clay: one neutral grey, to judge the shape.
+    var albedo = vec3<f32>(0.22, 0.23, 0.25);
+    if (frame.material.z > 0.5) {
+        albedo = procedural_albedo(height01, slope, n);
+        if (frame.material.x > 0.5) {
+            albedo = masked_albedo(height01, slope, n, textureSampleLevel(mask_tex, lin, uv, 0.0));
+        }
     }
     if (frame.heights.z > 0.5) {
         albedo = textureSampleLevel(albedo_tex, lin, uv, 0.0).rgb;
@@ -176,10 +182,18 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     if (frame.sun_dir.w > 0.5) {
         sun *= textureSampleLevel(shadow_tex, lin, uv, 0.0).r;
     }
-    // Hemisphere sky light, dimmer in hollows (cheap occlusion from the slope).
-    let sky_light = mix(vec3<f32>(0.20, 0.19, 0.17), vec3<f32>(0.30, 0.40, 0.58), n.y * 0.5 + 0.5);
-    let sun_color = vec3<f32>(3.4, 3.1, 2.7) * smoothstep(-0.02, 0.15, frame.sun_dir.y);
-    var color = albedo * (sun_color * sun + sky_light * (0.75 + 0.25 * n.y));
+    // Cavity: height against the surroundings (eight times coarser), as a
+    // slope. Hollows and the foot of ledges see less sky; ridges and lips
+    // catch a little more.
+    let around = height_at(in.t, mip + 3.0);
+    let here = height_at(in.t, mip);
+    let cavity = mix(1.0, clamp(1.0 + 0.8 * (here - around) * ex / (8.0 * e * frame.terrain.y), 0.6, 1.1), frame.material.w);
+    // Hemisphere sky light, dimmer in hollows. Bright enough that slopes
+    // facing away from the sun read as blue-grey rather than black (sun to
+    // sky about 5:1).
+    let sky_light = mix(vec3<f32>(0.28, 0.27, 0.24), vec3<f32>(0.40, 0.50, 0.70), n.y * 0.5 + 0.5);
+    let sun_color = vec3<f32>(2.9, 2.65, 2.3) * smoothstep(-0.02, 0.15, frame.sun_dir.y);
+    var color = albedo * (sun_color * sun * mix(1.0, cavity, 0.3) + sky_light * (0.75 + 0.25 * n.y) * cavity);
 
     // Aerial perspective: haze towards the sky colour with distance.
     let view = in.world - frame.cam_pos.xyz;

@@ -6,7 +6,8 @@ use gpui_kit::component::{IconName, WindowExt as _};
 use gpui_kit::*;
 
 use crate::preferences::{
-    EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, ThemePreference, WireStyle,
+    EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, TerrainLook, ThemePreference,
+    WireStyle,
 };
 use crate::ui::{self, Palette};
 
@@ -160,7 +161,37 @@ impl PreferencesView {
             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                 this.change(|preferences| preferences.viewport.startup_shadows = *checked, cx);
             }));
+        let look = self.choices(
+            "terrain-look",
+            [(TerrainLook::Clay, "Clay".into()), (TerrainLook::Natural, "Natural".into())],
+            Some(values.viewport.terrain_look),
+            |store, look| {
+                store.change(|preferences| preferences.viewport.terrain_look = look);
+            },
+            p,
+            cx,
+        );
         div()
+            .child(row(
+                "Terrain look",
+                "Colouring of terrain without a colour map: neutral clay to judge the shape, or \
+                 grass, rock and snow.",
+                look,
+                p,
+            ))
+            .child(row(
+                "Cavity shading",
+                "Darken hollows, gullies and the foot of ledges.",
+                self.toggle(
+                    "cavity-shading",
+                    "Cavity shading",
+                    values.viewport.cavity_shading,
+                    |preferences, checked| preferences.viewport.cavity_shading = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
             .child(row(
                 "Follow node selection",
                 "Preview the selected node whenever the viewport is unpinned.",

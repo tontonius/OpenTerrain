@@ -69,6 +69,17 @@ impl Camera {
     }
 }
 
+/// How terrain without a colour map is coloured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Material {
+    /// Neutral grey clay, to judge the shape (like Gaea's untextured view).
+    #[default]
+    Clay,
+    /// Grass, rock and snow by height and slope, or banded rock and
+    /// sediment from erosion masks.
+    Natural,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lighting {
     pub sun_azimuth_deg: f32,
@@ -78,6 +89,10 @@ pub struct Lighting {
     /// Snow above this share of the world's height range (0..1); 1 or more
     /// for none.
     pub snow_line: f32,
+    /// Colouring of terrain without a colour map.
+    pub material: Material,
+    /// Strength of cavity shading (hollows see less sky), 0..1.
+    pub cavity: f32,
 }
 
 impl Default for Lighting {
@@ -88,6 +103,8 @@ impl Default for Lighting {
             vertical_exaggeration: 1.0,
             shadows: true,
             snow_line: 0.78,
+            material: Material::Clay,
+            cavity: 1.0,
         }
     }
 }
@@ -750,7 +767,12 @@ impl Viewport {
                     if terrain.has_albedo { 1.0 } else { 0.0 },
                     info.size_m,
                 ],
-                material: [if self.masks.is_some() { 1.0 } else { 0.0 }, lighting.snow_line, 0.0, 0.0],
+                material: [
+                    if self.masks.is_some() { 1.0 } else { 0.0 },
+                    lighting.snow_line,
+                    if lighting.material == Material::Natural { 1.0 } else { 0.0 },
+                    lighting.cavity,
+                ],
             }),
         );
 

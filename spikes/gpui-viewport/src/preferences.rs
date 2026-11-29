@@ -62,11 +62,41 @@ pub struct ViewportPreferences {
     pub statistics: bool,
     pub startup_shadows: bool,
     pub follow_selection: bool,
+    /// How terrain without a colour map is coloured.
+    pub terrain_look: TerrainLook,
+    /// Darken hollows and the foot of ledges.
+    pub cavity_shading: bool,
 }
 
 impl Default for ViewportPreferences {
     fn default() -> Self {
-        Self { statistics: true, startup_shadows: true, follow_selection: true }
+        Self {
+            statistics: true,
+            startup_shadows: true,
+            follow_selection: true,
+            terrain_look: TerrainLook::default(),
+            cavity_shading: true,
+        }
+    }
+}
+
+/// How terrain without a colour map is coloured in the viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainLook {
+    /// Neutral grey, to judge the shape.
+    #[default]
+    Clay,
+    /// Grass, rock and snow, or banded rock from erosion masks.
+    Natural,
+}
+
+impl TerrainLook {
+    pub fn material(self) -> viewport::Material {
+        match self {
+            Self::Clay => viewport::Material::Clay,
+            Self::Natural => viewport::Material::Natural,
+        }
     }
 }
 

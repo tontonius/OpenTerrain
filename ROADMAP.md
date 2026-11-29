@@ -16,7 +16,7 @@ speed, and how the editor feels.
 | M1: engine GPU nodes on wgpu (Metal) | ✅ Done |
 | M2: real-time viewport | ✅ Target met |
 | M3: editor MVP | 🚧 Node graph, settings panel, undo, background evaluation, preferences and colour draping working |
-| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea; strata, ponds and cell-size scaling still open |
+| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea, Fractal Terraces and Stratify for rock layers; strata in erosion, ponds and cell-size scaling still open |
 | M4b: colour and textures | 🚧 Steps 1–3 done: colour draping, Texture mask node, SatMap library and node; Mixer next |
 | M5: release 0.1 | ⏳ Not started |
 
@@ -194,6 +194,42 @@ by masks. Two erosion nodes exist so far.
     below simulation resolution (`tiled.rs`,
     `global_nodes_close_below_simulation_resolution` fails on main);
   - no rock strata, rivers or lakes yet.
+
+**Viewport look:** terrain without a colour map is drawn in neutral grey
+clay, like Gaea's untextured view, with cavity shading that darkens hollows
+and the foot of ledges. Settings → Viewport switches Terrain look between
+Clay and Natural (the old grass, rock and snow material) and turns Cavity
+shading on or off; `openterrain shot` has `--material` and `--cavity`. Sky
+light is brighter than before (sun to sky about 5:1), so slopes facing away
+from the sun read as blue-grey rather than near black.
+
+**Rock layers: `adjust.fractal_terraces` and `adjust.stratify`, after Gaea's nodes**
+Both share one layer engine (`crates/terrain-nodes/src/stratify.rs`). It
+cuts layers into the terrain as benches and risers, leaves ground flatter
+than Flat below uncut, and has a Layers output with a random value per
+layer, so Layers into SatMap paints strata colour bands.
+- **Fractal Terraces:** terraces in octaves, like noise.
+  - Main layers vary in thickness (Thickness uniformity), and each octave
+    adds layers a third as thick, cut half as deep.
+  - Bold benches mix with medium steps and fine lines.
+  - Each octave is cut in proportion to its own thickness (0.7× per
+    octave), so fine lines stay crisp as in Gaea's picture.
+  - Warp is one smooth field moving every octave together, so fine layers
+    run parallel to the bold ones. Apply tilt, Tilt amount and Direction
+    dip the stack.
+- **Stratify:** broken strata.
+  - Each plate (warped cellular noise) shifts its layers by its own amount,
+    so ledges jump at ragged plate edges, wander and pinch out.
+  - Octaves is the detail of that breakup noise, as in Gaea.
+- **Settings follow Gaea's** (types from the docs' icons), plus Plate size,
+  Flat below and Layers. Gaea's advanced FractalTerraces settings aren't
+  built: Macro Octaves, Micro Shape, Character, Hardness Uniformity, Strata
+  Details, Protect Range and Warp Style.
+- **Not yet:** Gaea's ledges overhang and crumble at the edges. A heightfield
+  can't overhang, and erosion afterwards would have to supply the crumbling.
+- **Source:** the docs give only the settings, so the methods are inferred
+  from the pictures. The 2018 "Shattered Slope" tutorial adds screenshots of
+  Stratify at two strengths.
 
 **Key findings so far**
 1. **Defaults matter more than the algorithm.** Fluvial's first results were

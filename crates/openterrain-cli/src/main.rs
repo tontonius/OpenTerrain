@@ -5,7 +5,7 @@
 //! openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
 //! openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
 //!                    [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-//!                    [--snow LINE (0..1, 1 = none)] [--no-shadows] [--set NODE.PARAM=VALUE ...]
+//!                    [--snow LINE (0..1, 1 = none)] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]
 //! ```
 //!
 //! `shot` renders a 3D view with the real-time viewport.
@@ -27,7 +27,7 @@ const USAGE: &str = "usage:
   openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
   openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
                      [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-                     [--snow LINE] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
+                     [--snow LINE] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -85,6 +85,14 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--zoom" => o.zoom = num(value()?)?,
             "--no-shadows" => o.lighting.shadows = false,
             "--snow" => o.lighting.snow_line = num(value()?)?,
+            "--cavity" => o.lighting.cavity = num(value()?)?,
+            "--material" => {
+                o.lighting.material = match value()?.as_str() {
+                    "clay" => viewport::Material::Clay,
+                    "natural" => viewport::Material::Natural,
+                    _ => return Err("--material is clay or natural".into()),
+                }
+            }
             "--set" => sets.push(value()?),
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
