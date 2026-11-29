@@ -594,6 +594,14 @@ fn finds_the_terrain_under_a_mask() {
         p.graph.base_heightfield(&reg, &erosion),
         Some((erosion.clone(), "height".to_string()))
     );
+    // A node reached through one of its masks gives its own terrain, not its
+    // input: colouring erosion's Flow drapes it over the eroded height.
+    let colour = p.graph.add_node(&reg, "colour.colourise", [0.0, 0.0]).unwrap();
+    p.graph.connect(&reg, &erosion, "flow", &colour, "in").unwrap();
+    assert_eq!(
+        p.graph.base_heightfield(&reg, &colour),
+        Some((erosion.clone(), "height".to_string()))
+    );
 }
 
 /// The bundled examples (reference landforms and complete worlds) load without warnings,

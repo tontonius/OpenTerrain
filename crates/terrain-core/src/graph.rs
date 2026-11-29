@@ -645,7 +645,8 @@ impl Graph {
     /// The terrain a mask output of `id` belongs to, for draping the mask over
     /// it in the 3D view: the node's own Heightfield output if it has one (e.g.
     /// an erosion node's Height next to its Flow mask), otherwise the nearest
-    /// Heightfield output upstream (breadth-first, inputs in port order).
+    /// Heightfield upstream (breadth-first, inputs in port order). An upstream
+    /// node reached through one of its masks gives its own Heightfield output.
     /// `None` if there isn't one.
     pub fn base_heightfield(&self, registry: &NodeRegistry, id: &str) -> Option<(NodeId, String)> {
         let own = self
@@ -679,6 +680,17 @@ impl Graph {
                     .map(|o| o.ty);
                 if ty == Some(crate::node::PortType::Heightfield) {
                     return Some(from.clone());
+                }
+                // Reached through a mask (an erosion node's Flow, Stratify's
+                // Layers): the mask belongs to that node's own heightfield,
+                // not to its input.
+                let own = self
+                    .nodes
+                    .get(&from.0)
+                    .and_then(|f| registry.schema(&f.type_id))
+                    .and_then(|s| s.outputs.iter().find(|o| o.ty == crate::node::PortType::Heightfield));
+                if let Some(port) = own {
+                    return Some((from.0.clone(), port.key.clone()));
                 }
                 if seen.insert(from.0.clone()) {
                     queue.push_back(from.0.clone());

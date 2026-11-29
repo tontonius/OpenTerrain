@@ -99,6 +99,109 @@
     },
     "type_version": 1
   },
+  "adjust.fractal_terraces": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "layers": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "apply_tilt": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "direction_deg": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 359,
+        "min": 0
+      },
+      "flats_deg": {
+        "default": 6.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "intensity": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "octaves": {
+        "default": 5,
+        "drivable": false,
+        "kind": "int",
+        "max": 6,
+        "min": 1
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "shape": {
+        "default": 0.75,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.5
+      },
+      "tilt_deg": {
+        "default": 10.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "uniformity": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "warp": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "warp_m": {
+        "default": 600.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 5.0
+      }
+    },
+    "type_version": 1
+  },
   "adjust.invert": {
     "inputs": {
       "in": {
@@ -226,6 +329,90 @@
         "drivable": false,
         "kind": "float",
         "max": 100000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
+  "adjust.stratify": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "layers": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "direction_deg": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 359,
+        "min": 0
+      },
+      "flats_deg": {
+        "default": 6.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
+        "min": 0.0
+      },
+      "intensity": {
+        "default": 0.8,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "octaves": {
+        "default": 4,
+        "drivable": false,
+        "kind": "int",
+        "max": 8,
+        "min": 1
+      },
+      "plate_m": {
+        "default": 400.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 5.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "shape": {
+        "default": 0.75,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "spacing_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 5000.0,
+        "min": 0.5
+      },
+      "tilt_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 45.0,
         "min": 0.0
       }
     },

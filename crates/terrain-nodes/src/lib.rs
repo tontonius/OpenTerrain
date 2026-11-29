@@ -33,6 +33,7 @@ pub mod noise;
 pub mod primitives;
 pub mod satmap;
 pub mod soil;
+pub mod stratify;
 pub mod sun;
 pub mod terrain;
 pub mod texture;
@@ -90,6 +91,8 @@ pub fn registry() -> NodeRegistry {
     r.register(adjust::Clamp::default());
     r.register(adjust::Invert::default());
     r.register(adjust::Terrace::default());
+    r.register(stratify::FractalTerraces::default());
+    r.register(stratify::Stratify::default());
     r.register(adjust::Blur::default());
     r.register(adjust::Sharpen::default());
     r.register(adjust::Transform::default());
