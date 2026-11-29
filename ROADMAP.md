@@ -17,7 +17,7 @@ speed, and how the editor feels.
 | M2: real-time viewport | ✅ Target met |
 | M3: editor MVP | 🚧 Node graph, settings panel, undo, background evaluation, preferences and colour draping working |
 | M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea; strata, ponds and cell-size scaling still open |
-| M4b: colour and textures | 🚧 Steps 1–2 done: colour maps draped in the viewport, Texture mask node; SatMaps next |
+| M4b: colour and textures | 🚧 Steps 1–3 done: colour draping, Texture mask node, SatMap library and node; Mixer next |
 | M5: release 0.1 | ⏳ Not started |
 
 ## Architecture as built
@@ -287,13 +287,16 @@ slope, height and curvature, then mixed in layers.
     Equalize over the whole world. Flow, Wear and Deposition come from an
     erosion node when connected, otherwise from the shape. The mesa feeds
     it to Colourise (Desert).
+- **Open on SatMaps:** sampled strips bring back the variety that medians
+  lost, but real ground colour still has a narrower spread than Gaea's
+  SatMaps, which look enhanced. Contrast and Saturation make up for it by
+  hand; a per-map "enhanced" variant could ship that look by default.
+  Elevation and slope is smooth only. More sites (forests, coasts,
+  volcanic black sand) would widen the library.
 - **Open on Texture:** after Autolevel the cliff faces come out almost
   uniformly pale; a lower Slope default or rock bands would vary them.
   Judge against `reference/gaea/` once SatMaps exist.
 - **To build:**
-  - our own SatMap library: gradients sampled from open imagery (Landsat is
-    public domain, Copernicus Sentinel-2 is free and open), with a browser
-    in the editor. Gaea's own SatMaps are not ours to reuse;
   - a texture-mask node that combines flow, wear, deposition, slope and
     cavity into one texture mask, like Gaea's Texture node;
   - a mixer with more than four layers and blend modes;
@@ -310,11 +313,18 @@ slope, height and curvature, then mixed in layers.
   2. ✅ a texture-mask node like TextureBase: `colour.texture` layers
      height, slope, peaks, wear, flows, soil and noise into one mask, with
      Autolevel/Equalize; the mesa feeds it to Colourise (Desert);
-  3. SatMap library built offline from Landsat (public domain) or
-     Sentinel-2 imagery plus elevation data (Copernicus DEM, SRTM): 1-D
-     ramps by elevation, and 2-D tables by (elevation, slope), which Gaea
-     doesn't seem to offer; a `colour.satmap` node (library, Bias, Clip,
-     Reverse, HSL) and a browser in the editor;
+  3. ✅ SatMaps. [`tools/satmap/build_satmaps.py`](tools/satmap/build_satmaps.py)
+     builds [`assets/satmaps/library.json`](assets/satmaps/README.md) from
+     Copernicus Sentinel-2 L2A and the Copernicus DEM (AWS Open Data). For
+     each 12 km site it takes the least cloudy acquisition that covers it,
+     masks clouds, shadow and water, and removes terrain shading. It then
+     stores 32-step ramps by elevation and by brightness, and a 16 × 8 table
+     by (elevation, slope). Both ramps also come as 256 real, unaveraged
+     pixels ("sampled", which matches how Gaea's strips look). The
+     `colour.satmap` node offers Colours by, Style (sampled or smooth),
+     Roughness, Bias, Clip, Reverse, Contrast and HSL. The editor shows the library as
+     swatch strips grouped by category. The mesa uses Canyonlands by
+     brightness;
   4. Mixer with more layers, and colour erosion.
 - **Done when:** the mesa and cone samples, coloured in the editor, read as
   convincingly as the Gaea reference shots.

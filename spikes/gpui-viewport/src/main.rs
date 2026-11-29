@@ -22,6 +22,7 @@ mod number_field;
 mod preferences;
 mod preferences_view;
 mod renderer;
+mod satmap_browser;
 mod settings;
 mod ui;
 mod workspace;
@@ -942,6 +943,26 @@ impl Editor {
                             this.set_param(&key, ParamValue::Bool(!on), JobKind::Full, cx)
                         }));
                     ui::choice(b, on).toggled(on).into_any_element()
+                }
+                (ParamKind::Enum { .. }, _) if node.type_id == "colour.satmap" && c.def.key == "map" => {
+                    let current = match &value {
+                        ParamValue::Text(t) => t.clone(),
+                        _ => String::new(),
+                    };
+                    let text = |key: &str, default: &str| match node.params.get(key) {
+                        Some(ParamValue::Text(t)) => t.clone(),
+                        _ => default.to_string(),
+                    };
+                    let (mode, style) = (text("mode", "elevation"), text("style", "sampled"));
+                    let editor = cx.entity().downgrade();
+                    let key = c.def.key.clone();
+                    let pick: satmap_browser::OnPick = std::rc::Rc::new(move |map, _, cx| {
+                        let key = key.clone();
+                        editor
+                            .update(cx, |this, cx| this.set_param(&key, ParamValue::Text(map), JobKind::Full, cx))
+                            .ok();
+                    });
+                    satmap_browser::browser(&current, satmap_browser::View { mode: &mode, style: &style }, p, pick)
                 }
                 (ParamKind::Enum { options }, _) => {
                     let current = match &value {

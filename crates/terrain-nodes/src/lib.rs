@@ -31,6 +31,7 @@ pub mod instances;
 pub mod kernels;
 pub mod noise;
 pub mod primitives;
+pub mod satmap;
 pub mod soil;
 pub mod sun;
 pub mod terrain;
@@ -122,6 +123,7 @@ pub fn registry() -> NodeRegistry {
     // Colour
     r.register(texture::Texture::default());
     r.register(colour::Colourise::default());
+    r.register(satmap::SatMapNode::default());
     r.register(colour::Blend::default());
     r.register(colour::Layers::default());
     r.register(colour::Image::default());

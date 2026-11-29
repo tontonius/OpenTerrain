@@ -103,14 +103,15 @@
     },
     {
       "id": "n_0008",
-      "type": "colour.colourise",
+      "type": "colour.satmap",
       "type_version": 1,
       "pos": [
-        800.0,
+        1000.0,
         0.0
       ],
       "params": {
-        "preset": "desert"
+        "map": "canyonlands",
+        "mode": "brightness"
       }
     },
     {
@@ -211,6 +212,16 @@
         "height"
       ],
       "to": [
+        "n_0008",
+        "terrain"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
         "n_0009",
         "in"
       ]
@@ -264,6 +275,6 @@
     "tile_size": 2048
   },
   "ui": {
-    "viewed_node": "n_0005"
+    "viewed_node": "n_0008"
   }
 }

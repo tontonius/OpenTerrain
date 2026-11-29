@@ -593,6 +593,148 @@
     "params": {},
     "type_version": 1
   },
+  "colour.satmap": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      },
+      "terrain": {
+        "optional": true,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "bias": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      },
+      "contrast": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": -1.0
+      },
+      "high": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "hue": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 180.0,
+        "min": -180.0
+      },
+      "lightness": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      },
+      "low": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "map": {
+        "default": "canyonlands",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "canyonlands",
+          "grand_canyon",
+          "painted_desert",
+          "death_valley",
+          "sossusvlei",
+          "hoggar",
+          "atacama",
+          "zhangye",
+          "zermatt",
+          "dolomites",
+          "southern_alps",
+          "everest",
+          "patagonia",
+          "jotunheimen",
+          "glencoe",
+          "simien",
+          "landmannalaugar",
+          "mauna_kea",
+          "brooks_range",
+          "tibet"
+        ]
+      },
+      "mode": {
+        "default": "elevation",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "elevation",
+          "brightness",
+          "slope"
+        ]
+      },
+      "reverse": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "roughness": {
+        "default": 0.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "roughness_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 1.0
+      },
+      "saturation": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": -1.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "style": {
+        "default": "sampled",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "sampled",
+          "smooth"
+        ]
+      }
+    },
+    "type_version": 1
+  },
   "colour.texture": {
     "inputs": {
       "deposition": {

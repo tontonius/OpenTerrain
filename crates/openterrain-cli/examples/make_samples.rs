@@ -1,8 +1,10 @@
 //! Writes the M4 sample projects to `assets/samples/`.
 //!
 //! ```bash
-//! cargo run --release -p openterrain-cli --example make_samples
+//! cargo run --release -p openterrain-cli --example make_samples [name ...]
 //! ```
+//!
+//! With names, only those samples are written.
 
 use std::path::Path;
 
@@ -267,10 +269,19 @@ fn mesa(reg: &NodeRegistry) -> Project {
     );
     p.graph.connect(reg, &fluvial, "height", &chained, "in").expect("link");
     // A curve to reshape the eroded heights, and colour: a texture mask
-    // from the erosion's flow, wear and deposition, through a gradient.
+    // from the erosion's flow, wear and deposition, through a SatMap.
     let curve = node(&mut p, reg, "adjust.curve", &[], 800.0);
     p.graph.connect(reg, &multiscale, "height", &curve, "in").expect("link");
-    let colour = node(&mut p, reg, "colour.colourise", &[("preset", ParamValue::Text("desert".into()))], 800.0);
+    // Real ground colours from Canyonlands, ordered by brightness to suit
+    // the texture mask; the terrain input lets "elevation and slope" work.
+    let colour = node(
+        &mut p,
+        reg,
+        "colour.satmap",
+        &[("map", ParamValue::Text("canyonlands".into())), ("mode", ParamValue::Text("brightness".into()))],
+        1000.0,
+    );
+    p.graph.connect(reg, &multiscale, "height", &colour, "terrain").expect("link");
     let texture = node(&mut p, reg, "colour.texture", &[], 800.0);
     p.graph.connect(reg, &multiscale, "height", &texture, "in").expect("link");
     for key in ["flow", "wear", "deposition"] {
@@ -278,7 +289,8 @@ fn mesa(reg: &NodeRegistry) -> Project {
     }
     p.graph.connect(reg, &texture, "out", &colour, "in").expect("link");
     export(&mut p, &multiscale, &["height", "flow", "wear", "deposition"]);
-    p.ui = serde_json::json!({ "viewed_node": multiscale });
+    // Open on the coloured result.
+    p.ui = serde_json::json!({ "viewed_node": colour });
     p
 }
 
@@ -292,6 +304,10 @@ fn main() {
         ("steep_range", steep_range(&reg)),
         ("mesa", mesa(&reg)),
     ] {
+        let only: Vec<String> = std::env::args().skip(1).collect();
+        if !only.is_empty() && !only.iter().any(|n| n == name) {
+            continue;
+        }
         let path = dir.join(format!("{name}.jlterrain"));
         project.save(&path).expect("save");
         let nodes: Vec<_> = project.graph.nodes().map(|n| format!("{} {}", n.id, n.type_id)).collect();
