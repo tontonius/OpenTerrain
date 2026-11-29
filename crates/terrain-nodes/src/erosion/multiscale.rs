@@ -133,7 +133,7 @@ impl NodeKind for Multiscale {
     }
 
     fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
-        Some(multiscale::sim_spec(ctx.spec.whole(), ctx.f64("detail_m")))
+        Some(multiscale::sim_spec(ctx.spec.whole(), &settings(ctx)))
     }
 
     fn finish_tile(&self, ctx: &EvalContext, world: &terrain_core::WorldPass) -> Result<Outputs> {
@@ -167,7 +167,7 @@ impl NodeKind for Multiscale {
         check_cancel(ctx)?;
         let spec = ctx.spec;
         let s = settings(ctx);
-        let sim = multiscale::sim_spec(spec, s.detail_m);
+        let sim = multiscale::sim_spec(spec, &s);
         let levels = solved(ctx, multiscale::levels(&s, sim))?;
         let terrain = ctx.input_grid("in")?;
         let inputs = multiscale::level_inputs(terrain.as_ref(), &levels);

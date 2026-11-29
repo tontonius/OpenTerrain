@@ -16,7 +16,7 @@ speed, and how the editor feels.
 | M1: engine GPU nodes on wgpu (Metal) | ✅ Done |
 | M2: real-time viewport | ✅ Target met |
 | M3: editor MVP | 🚧 Node graph, settings panel, undo, background evaluation, preferences and colour draping working |
-| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea, Fractal Terraces and Stratify for rock layers; strata in erosion, ponds and cell-size scaling still open |
+| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea, Fractal Terraces and Stratify for rock layers; strata in erosion and ponds still open |
 | M4b: colour and textures | 🚧 Steps 1–3 done: colour draping, Texture mask node, SatMap library and node; Mixer next |
 | M5: release 0.1 | ⏳ Not started |
 
@@ -116,8 +116,9 @@ the right, projects and render controls on the left.
 - **To do:**
   - editors for file, text and polygon parameters;
   - open/save dialogs and new projects (only the samples now), export;
-  - drag previews are misleading for erosion (256² erodes much harder
-    than 2048²; see cell-size scaling in M4);
+  - drag previews of multiscale now match full resolution (see "Scale
+    and previews" in M4); fluvial and transport previews still erode
+    differently from 2048²;
   - add-node search ranks description matches above name matches;
   - double-clicking empty graph space can create the first menu entry
     straight away (seen with synthetic clicks);
@@ -192,6 +193,24 @@ by masks. Two erosion nodes exist so far.
   valleys. The default 0.2 keeps the valleys and makes fine gullies
   shallow; 1 gives the old, deeply slotted look. Shape about 1.5 softens
   the walls further.
+- **Scale and previews** (2026-11-29):
+  - each pass is scaled by cell size so a level does the same in its own
+    cells whatever their size: stream power ×(cell/32 m)^0.2 (flow is in
+    metres, which gives the rest), thermal material ∝ cell size (Schott's
+    is ∝ cell area), deposition rain ∝ cell^(10/3). A world twice the size
+    at twice the Erosion scale now erodes to the same shape twice as large
+    (test `twice_the_world_at_twice_the_scale_erodes_twice_as_deep`).
+    Before, the coarse levels' thermal grew with cell area, so Erosion
+    scale 4–8 km melted the mesa into a cone; now it keeps its cliffs and
+    cuts proportionally larger valleys. The 32 m reference keeps the
+    tuned default look on the mesa;
+  - pass counts and Gully depth follow each level's cell size within the
+    full pyramid (down to Detail size), not its position in whatever
+    pyramid a resolution gives, and a preview runs on the full pyramid's
+    own grid nearest its cell size. A preview is now the full run minus
+    its finest levels. Change against 2048², low-passed to 257²
+    (`--example multiscale_scale`): mesa 256² 62% → 18%, 512² 47% → 7%,
+    1024² 13% → 3%; steep_range 256² 48% → 7%.
 - **Speed work:**
   - each cell's flow shares are computed once per pass;
   - thermal passes are batched 8 to 1, moving the same total;
@@ -200,8 +219,6 @@ by masks. Two erosion nodes exist so far.
   - deposition fills closed hollows to dead-flat ponds, where GPU and CPU
     flow routing drift apart (hence the loose parity tolerance with
     deposition on);
-  - erosion strength grows with cell size, because flow is measured in
-    metres, so a large Erosion scale flattens relief;
   - its Flow output differs by over 1% between tiled and untiled builds
     below simulation resolution (`tiled.rs`,
     `global_nodes_close_below_simulation_resolution` fails on main);
@@ -294,8 +311,8 @@ layer, so Layers into SatMap paints strata colour bands.
 
 **Next for M4, in order**
 1. **Multiscale: make it the main erosion node.**
-   - make erosion strength independent of cell size (normalise flow by cell
-     size per level), so Erosion scale only sets feature size;
+   - ✅ erosion independent of cell size, and previews that match full
+     resolution (see "Scale and previews");
    - stop deposition making dead-flat ponds (fill to a small slope, or
      route flow across flats);
    - side-by-sides against `reference/gaea/` (the `mesa` sample is the
@@ -329,6 +346,8 @@ layer, so Layers into SatMap paints strata colour bands.
   node is built on.
 - `cargo run --release -p openterrain-cli --example fluvial_health`: drainage
   network health per step (environment-variable knobs).
+- `cargo run --release -p openterrain-cli --example multiscale_scale -- <project> <node> 256,512,1024,2048 [NODE.PARAM=VALUE ...]`:
+  how far a node's change at each resolution is from the finest run's.
 - `cargo run --release -p openterrain-cli --example transport_trace`: transport
   field statistics per step on a 128² cone (knobs K, KD, FD, STEPS…).
 - `cargo test -p terrain-wgpu`: GPU-vs-CPU parity, determinism.

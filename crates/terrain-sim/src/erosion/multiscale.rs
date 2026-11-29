@@ -42,16 +42,20 @@ pub const SCHEDULE: [[u32; 3]; 4] = [[3000, 600, 2000], [1500, 1000, 700], [700,
 pub const THERMAL_BATCH: u32 = 8;
 /// Coarsest cell size as a share of the Erosion scale.
 pub const COARSE_SHARE: f64 = 1.0 / 8.0;
+/// Cell size (m) at which every pass is as strong as Schott's; other cell
+/// sizes are scaled from it (see [`Constants::new`]).
+pub const REF_CELL_M: f64 = 32.0;
 /// Erosion per pass at Downcutting 1 (Schott's `k`).
 const K: f32 = 0.0005;
-/// Thermal material per pass per m² of cell at Shape 1 (Schott's `eps`).
+/// Thermal material per pass per m² of a REF_CELL_M cell at Shape 1
+/// (Schott's `eps`).
 const EPS: f32 = 0.00005;
 /// Flow-sharing exponent and stream-power exponents.
 const FLOW_P: f32 = 1.3;
 const P_SA: f32 = 0.8;
 const MAX_SPE: f32 = 10000.0;
-/// Rain per pass in the deposition passes, per m² of cell (Schott's
-/// `rain·cellArea` with its 1e-5 area scale).
+/// Rain per pass in the deposition passes, per m² of a REF_CELL_M cell
+/// (Schott's `rain·cellArea` with its 1e-5 area scale).
 const RAIN: f32 = 2.6e-5;
 /// Repose-angle noise frequency (1/m).
 const NOISE_FREQ: f32 = 0.0023;
@@ -122,18 +126,29 @@ pub struct Constants {
 impl Constants {
     pub fn new(s: &Settings, spec: GridSpec) -> Self {
         let [dx, dy] = spec.cell_size_m();
+        // Every pass is scaled so that a level does the same in its own
+        // cells whatever their size (`r` = cell size over REF_CELL_M): a
+        // terrain twice the size, eroded at twice the scale, comes out the
+        // same shape twice as large. Schott's constants hold at REF_CELL_M.
+        // - Erosion: stream power `k·flow^0.8·S²` with flow in metres
+        //   (cells × diagonal) is ∝ r^0.8, so k takes the other r^0.2.
+        // - Thermal: material per pass ∝ r (Schott's is ∝ cell area).
+        // - Deposition: its height change is ∝ `(rain·cells)^0.3`, so rain
+        //   ∝ r^(10/3) makes it ∝ r.
+        let r = ((dx * dy).sqrt() / REF_CELL_M) as f32;
+        let ref_area = (REF_CELL_M * REF_CELL_M) as f32;
         Self {
             width: spec.width,
             height: spec.height,
             dx: dx as f32,
             dy: dy as f32,
             diag: (dx * dx + dy * dy).sqrt() as f32,
-            k: K * s.downcutting.max(0.0) as f32,
-            matter: EPS * THERMAL_BATCH as f32 * s.shape.max(0.0) as f32 * (dx * dy) as f32,
+            k: K * s.downcutting.max(0.0) as f32 * r.powf(0.2),
+            matter: EPS * THERMAL_BATCH as f32 * s.shape.max(0.0) as f32 * ref_area * r,
             tan_repose: s.repose_deg.clamp(1.0, 89.0).to_radians().tan() as f32,
             variation: s.repose_variation.clamp(0.0, 0.9) as f32,
             deposition: s.deposition.max(0.0) as f32,
-            rain: RAIN * (dx * dy) as f32,
+            rain: RAIN * ref_area * r.powf(10.0 / 3.0),
             origin: [spec.origin_m[0] as f32, spec.origin_m[1] as f32],
             seed: (s.seed ^ (s.seed >> 32)) as u32,
         }
@@ -152,13 +167,10 @@ impl Constants {
     }
 }
 
-/// The level pyramid for the simulation grid `sim`, coarsest first.
-pub fn levels(s: &Settings, sim: GridSpec) -> Result<Vec<Level>> {
-    if sim.width < 3 || sim.height < 3 {
-        return Err(invalid("multiscale erosion needs at least 3 × 3 cells"));
-    }
-    let coarse = s.erosion_scale_m.max(1.0) * COARSE_SHARE;
-    let mut specs = vec![sim];
+/// Grids from `finest` up, halving until the next would be coarser than
+/// `coarse` metres or smaller than 9 samples; coarsest first.
+fn pyramid(finest: GridSpec, coarse: f64) -> Vec<GridSpec> {
+    let mut specs = vec![finest];
     loop {
         let last = *specs.last().unwrap();
         let cell = last.cell_size_m();
@@ -169,24 +181,57 @@ pub fn levels(s: &Settings, sim: GridSpec) -> Result<Vec<Level>> {
         specs.push(GridSpec::new(w, h, last.origin_m, last.extent_m));
     }
     specs.reverse();
-    let count = specs.len();
-    let duration = s.duration.max(0.0);
-    let schedule = |l: usize| -> [u32; 3] {
-        let row = if count == 1 { 3 } else { ((l * 3) as f64 / (count - 1) as f64).round() as usize };
-        let [e, t, d] = SCHEDULE[row].map(|n| (n as f64 * duration).round() as u32);
-        [e, t.div_ceil(THERMAL_BATCH), d]
+    specs
+}
+
+/// The level pyramid for the simulation grid `sim`, coarsest first.
+///
+/// Pass counts and Gully depth follow each level's cell size, taken from
+/// the full pyramid down to Detail size. A coarser `sim` (a preview) runs
+/// the full pyramid's coarse levels as they are and leaves out the finest,
+/// so it shows the same valleys the full resolution would.
+pub fn levels(s: &Settings, sim: GridSpec) -> Result<Vec<Level>> {
+    if sim.width < 3 || sim.height < 3 {
+        return Err(invalid("multiscale erosion needs at least 3 × 3 cells"));
+    }
+    let coarse = coarse_m(s);
+    let specs = pyramid(sim, coarse);
+    let full: Vec<f64> = pyramid(detail_spec(sim, s.detail_m), coarse).iter().map(|g| cell_m(*g)).collect();
+    let count = full.len();
+    // Position of a cell size in the full pyramid: 0 coarsest, 1 finest.
+    let position = |cell: f64| -> f64 {
+        if count == 1 {
+            return 1.0;
+        }
+        let (finest, coarsest) = (full[count - 1], full[0]);
+        ((coarsest / cell).ln() / (coarsest / finest).ln()).clamp(0.0, 1.0)
     };
+    let duration = s.duration.max(0.0);
     Ok(specs
         .into_iter()
-        .enumerate()
-        .map(|(l, spec)| {
-            let [erosion, thermal, deposition] = schedule(l);
-            // 0 on the coarsest level, 1 on the finest.
-            let t = if count == 1 { 0.0 } else { l as f64 / (count - 1) as f64 };
+        .map(|spec| {
+            let t = position(cell_m(spec));
+            let row = (t * 3.0).round() as usize;
+            let [erosion, thermal, deposition] = SCHEDULE[row].map(|n| (n as f64 * duration).round() as u32);
             let downcutting = (1.0 + (s.gully_depth.max(0.0) - 1.0) * t) as f32;
-            Level { spec, erosion, thermal, deposition, downcutting }
+            Level { spec, erosion, thermal: thermal.div_ceil(THERMAL_BATCH), deposition, downcutting }
         })
         .collect())
+}
+
+/// The grid over `spec`'s area with cells of `detail_m` (what
+/// [`sim_spec`] gives at full resolution).
+fn detail_spec(spec: GridSpec, detail_m: f64) -> GridSpec {
+    let samples = |extent: f64| {
+        ((extent / detail_m.max(0.01)).round() as u32 + 1).clamp(2, terrain_field::grid::MAX_RESOLUTION)
+    };
+    GridSpec::new(samples(spec.extent_m[0]), samples(spec.extent_m[1]), spec.origin_m, spec.extent_m)
+}
+
+/// A grid's cell size (m), the larger of its two sides.
+fn cell_m(spec: GridSpec) -> f64 {
+    let [dx, dy] = spec.cell_size_m();
+    dx.max(dy)
 }
 
 /// Neighbour offsets, Schott's order: N, NE, E, SE, S, SW, W, NW.
@@ -449,9 +494,26 @@ pub fn upsample(coarse: &Constants, z: &[f32], input: &[f32], fine: &Constants, 
         .collect()
 }
 
-/// The simulation grid for `detail_m`.
-pub fn sim_spec(spec: GridSpec, detail_m: f64) -> GridSpec {
-    simulation_spec(spec, detail_m.max(0.01))
+/// The simulation grid for output grid `spec`: the Detail size grid, or for
+/// an output much coarser than Detail size (a preview), the level of the
+/// full pyramid nearest its cell size, so a preview runs exactly the full
+/// resolution's coarse levels.
+pub fn sim_spec(spec: GridSpec, s: &Settings) -> GridSpec {
+    let detail = s.detail_m.max(0.01);
+    let sim = simulation_spec(spec, detail);
+    if sim != spec {
+        return sim;
+    }
+    let target = cell_m(spec).ln();
+    pyramid(detail_spec(spec, detail), coarse_m(s))
+        .into_iter()
+        .min_by(|a, b| (cell_m(*a).ln() - target).abs().total_cmp(&(cell_m(*b).ln() - target).abs()))
+        .unwrap_or(spec)
+}
+
+/// The coarsest level's target cell size (m).
+fn coarse_m(s: &Settings) -> f64 {
+    s.erosion_scale_m.max(1.0) * COARSE_SHARE
 }
 
 /// The input resampled to every level.
@@ -585,7 +647,7 @@ pub struct Outputs {
 pub fn solve(terrain: &Grid, strength: Option<&Grid>, s: &Settings, monitor: &dyn Monitor) -> Result<Outputs> {
     check(monitor)?;
     let spec = terrain.spec;
-    let sim = sim_spec(spec, s.detail_m);
+    let sim = sim_spec(spec, s);
     let levels = levels(s, sim)?;
     let st = simulate(s, &levels, terrain, strength, monitor)?;
     let c = Constants::new(s, sim);
@@ -702,6 +764,39 @@ mod tests {
 
     fn levels_default(sim: GridSpec) -> Vec<Level> {
         levels(&settings(), sim).unwrap()
+    }
+
+    #[test]
+    fn previews_run_the_full_pyramids_coarse_levels() {
+        // Detail size 6 m gives a pyramid that 32 m previews don't divide.
+        let s = Settings { detail_m: 6.0, erosion_scale_m: 1000.0, ..settings() };
+        let world = GridSpec::new(256, 256, [0.0, 0.0], [8192.0, 8192.0]);
+        let full = levels(&s, sim_spec(GridSpec::new(2048, 2048, [0.0, 0.0], [8192.0, 8192.0]), &s)).unwrap();
+        let preview = levels(&s, sim_spec(world, &s)).unwrap();
+        assert!(preview.len() < full.len());
+        assert_eq!(preview[..], full[..preview.len()], "same grids, passes and downcutting");
+    }
+
+    #[test]
+    fn twice_the_world_at_twice_the_scale_erodes_twice_as_deep() {
+        // The same steep cone (50°) at 1× and 2× (the angle noise is in metres,
+        // so off).
+        let run = |f: f64| {
+            let small = cone(65, 10.0);
+            let size = 640.0 * f;
+            let g = Grid {
+                spec: GridSpec::new(65, 65, [0.0, 0.0], [size, size]),
+                data: small.data.iter().map(|v| 2.0 * v * f as f32).collect(),
+            };
+            let s = Settings { erosion_scale_m: 320.0 * f, detail_m: 10.0 * f, repose_variation: 0.0, ..settings() };
+            let out = solve(&g, None, &s, &Quiet).unwrap();
+            out.height.data.iter().zip(&g.data).map(|(a, b)| (a - b) as f64 / f).collect::<Vec<_>>()
+        };
+        let (a, b) = (run(1.0), run(2.0));
+        let mean = a.iter().map(|v| v.abs()).sum::<f64>() / a.len() as f64;
+        let diff = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum::<f64>() / a.len() as f64;
+        assert!(mean > 0.5, "erodes ({mean} m)");
+        assert!(diff < 0.02 * mean, "change differs by {diff} m against {mean} m");
     }
 
     #[test]
