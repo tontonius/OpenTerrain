@@ -126,6 +126,11 @@ by masks. Two erosion nodes exist so far.
 - **Status:**
   - deterministic: GPU and CPU agree to about 0.1 mm over short runs;
   - steep_range and cone come out as clean, branching gully networks;
+  - defaults retuned against Gaea's Erosion 2 tutorial shots: Downcutting
+    0.8 (was 4), Erosion scale 1000 m (was 320), Shape 0.7 (was 0.3). The
+    old defaults shredded the `mesa` sample (a Gaea-like flat-topped start
+    shape) into a comb of one-cell ridges; the new ones cut wide, sharp
+    ravines with smooth flanks between;
   - 2.2 s at 1024² and about 10 s at 2048² on Metal, roughly 11× faster than
     the 18-core CPU.
 - **Speed work:**
@@ -195,7 +200,9 @@ by masks. Two erosion nodes exist so far.
      size per level), so Erosion scale only sets feature size;
    - stop deposition making dead-flat ponds (fill to a small slope, or
      route flow across flats);
-   - side-by-sides against `reference/gaea/`;
+   - side-by-sides against `reference/gaea/` (the `mesa` sample is the
+     like-for-like start shape); Gaea leaves smooth sediment aprons at the
+     foot that we don't yet;
    - add rock hardness and strata (from fluvial), and a runevision filter
      layer for detail finer than one cell;
    - decide what happens to fluvial and transport.

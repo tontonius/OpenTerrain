@@ -433,8 +433,12 @@ fn output_pass(i: u32) {
 }
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
+fn main(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    // Long 1-D dispatches wrap onto y (see Gpu::dispatch_lines).
+    let i = id.x + id.y * groups.x * 64u;
     let pass_id = pc.u[4];
     if (pass_id == 1u) {
         if (i < pc.u[2]) { particle_pass(i); }

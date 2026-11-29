@@ -15,6 +15,8 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -34,64 +36,155 @@ const SAMPLES: &[(&str, &str, &str, &str)] = &[
     ("River coast", "tests/format/v1/river_coast.lterrain", "n_0006", "height"),
     ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain", "n_0016", "height"),
     ("Alpine range", "tests/format/v1/alpine_range.lterrain", "n_000d", "out"),
+    // Erosion samples (assets/samples). Multiscale erosion takes about 10 s at
+    // 2048² on the GPU and minutes on the CPU, so pick GPU first.
+    ("Mesa: multiscale", "assets/samples/mesa.jlterrain", "n_0005", "height"),
+    ("Mesa: fluvial", "assets/samples/mesa.jlterrain", "n_0004", "height"),
+    ("Mesa: fluvial → multiscale", "assets/samples/mesa.jlterrain", "n_0006", "height"),
+    ("Steep range: multiscale", "assets/samples/steep_range.jlterrain", "n_0005", "height"),
+    ("Steep range: transport", "assets/samples/steep_range.jlterrain", "n_0004", "height"),
+    ("Cone: multiscale", "assets/samples/cone.jlterrain", "n_0007", "height"),
+    ("Cone: fluvial + hydraulic", "assets/samples/cone.jlterrain", "n_0005", "height"),
 ];
 const RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
 
+/// Side of the quick preview evaluated before a larger resolution.
+const PREVIEW_RES: u32 = 512;
+
 /// How a heightfield was produced, for the overlay.
 struct Loaded {
+    res: u32,
     took: Duration,
     on_gpu: bool,
     /// The result stayed on the GPU and went to the viewport directly.
     zero_copy: bool,
 }
 
-/// Evaluate a sample project and hand its heights to the viewport.
-fn load_sample(r: &mut Renderer, index: usize, res: u32, use_gpu: bool) -> anyhow::Result<Loaded> {
+/// One evaluated heightfield, ready to hand to the viewport.
+struct Evaluated {
+    value: terrain_core::Value,
+    info: TerrainInfo,
+    took: Duration,
+}
+
+/// Evaluate a sample's node at `res` (any thread).
+fn evaluate_sample(
+    index: usize,
+    res: u32,
+    gpu: Option<&terrain_core::Gpu>,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&(dyn Fn(f32) + Sync)>,
+) -> anyhow::Result<Evaluated> {
     let (_, file, node, port) = SAMPLES[index];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = terrain_nodes::registry();
     let (project, _) = terrain_core::Project::load(&root.join(file), &registry)?;
     let spec = terrain_core::GridSpec::full_world(&project.world, res)?;
     let start = Instant::now();
-    let outputs = terrain_core::evaluate_node(
+    let mut outputs = terrain_core::evaluate_node(
         &project.graph,
         &registry,
         &project.world,
         spec,
         node,
-        &terrain_core::EvalOptions {
-            gpu: use_gpu.then_some(&r.gpu),
-            ..Default::default()
-        },
+        &terrain_core::EvalOptions { gpu, cancel, progress, ..Default::default() },
     )?;
     let value = outputs
-        .get(port)
+        .remove(port)
         .ok_or_else(|| anyhow::anyhow!("{node} has no output {port}"))?;
+    // Submit the queued GPU work here, off the UI thread.
+    if let Some(gpu) = gpu {
+        gpu.flush()?;
+    }
     let info = TerrainInfo {
         res,
         size_m: project.world.size_m[0] as f32,
         height_range_m: project.world.height_range_m,
     };
-    let zero_copy = match value {
+    Ok(Evaluated { value, info, took: start.elapsed() })
+}
+
+/// Hand an evaluated heightfield to the viewport (main thread).
+fn upload(r: &mut Renderer, e: &Evaluated) -> anyhow::Result<Loaded> {
+    let zero_copy = match &e.value {
         terrain_core::Value::Gpu(_, grid) => {
             r.compute.flush()?;
             let buffer = r
                 .compute
                 .raw_buffer(grid.buffer.id())
                 .ok_or_else(|| anyhow::anyhow!("GPU result buffer missing"))?;
-            r.viewport.set_heightfield_from_buffer(&buffer, info);
+            r.viewport.set_heightfield_from_buffer(&buffer, e.info);
             true
         }
         other => {
-            r.viewport.set_heightfield(&other.grid().data, info);
+            r.viewport.set_heightfield(&other.grid().data, e.info);
             false
         }
     };
-    Ok(Loaded {
-        took: start.elapsed(),
-        on_gpu: use_gpu,
-        zero_copy,
+    Ok(Loaded { res: e.info.res, took: e.took, on_gpu: matches!(e.value, terrain_core::Value::Gpu(..)), zero_copy })
+}
+
+/// Run `f`, turning a panic (wgpu panics on validation errors) into an error.
+fn catching<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|panic| {
+        let text = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("unknown panic");
+        Err(anyhow::anyhow!("evaluation panicked: {text}"))
     })
+}
+
+/// A sample being evaluated on a background thread: a quick low-resolution
+/// preview first (when the target is larger), then the full resolution.
+struct Job {
+    sample: usize,
+    res: u32,
+    started: Instant,
+    cancel: Arc<AtomicBool>,
+    /// Progress of the full-resolution pass, 0..1, as `f32` bits.
+    progress: Arc<AtomicU32>,
+    /// Finished evaluations, in order, waiting for the UI thread.
+    results: Arc<Mutex<Vec<anyhow::Result<Evaluated>>>>,
+    /// The thread has nothing more to send.
+    finished: Arc<AtomicBool>,
+    /// The first result has replaced the previous terrain.
+    shown: bool,
+}
+
+impl Job {
+    fn start(sample: usize, res: u32, gpu: Option<terrain_core::Gpu>) -> Self {
+        let job = Self {
+            sample,
+            res,
+            started: Instant::now(),
+            cancel: Arc::default(),
+            progress: Arc::default(),
+            results: Arc::default(),
+            finished: Arc::default(),
+            shown: false,
+        };
+        let (cancel, progress, results, finished) =
+            (job.cancel.clone(), job.progress.clone(), job.results.clone(), job.finished.clone());
+        std::thread::spawn(move || {
+            let gpu = gpu.as_ref();
+            let push = |r| results.lock().unwrap().push(r);
+            if res > PREVIEW_RES {
+                push(catching(|| evaluate_sample(sample, PREVIEW_RES, gpu, Some(&cancel), None)));
+            }
+            if !cancel.load(Ordering::Relaxed) {
+                let report = |p: f32| progress.store(p.to_bits(), Ordering::Relaxed);
+                push(catching(|| evaluate_sample(sample, res, gpu, Some(&cancel), Some(&report))));
+            }
+            finished.store(true, Ordering::Release);
+        });
+        job
+    }
+
+    fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
 }
 
 struct Editor {
@@ -110,6 +203,12 @@ struct Editor {
     use_gpu: bool,
     shadows: bool,
     loaded: Option<Loaded>,
+    /// The evaluation running in the background, if any.
+    job: Option<Job>,
+    /// Polls `job` from the UI thread while it runs.
+    _poll: Option<Task<()>>,
+    /// Progress last drawn, in percent, so polling redraws only on change.
+    shown_percent: Option<u32>,
     /// Smoothed frame interval, for the overlay.
     avg_interval: f32,
     error: Option<String>,
@@ -172,7 +271,8 @@ impl Editor {
         let mut renderer = unsafe { Renderer::new(ptr) }.expect("wgpu renderer");
         let res = std::env::var("OT_RES").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
         let use_gpu = std::env::var_os("OT_GPU").is_some();
-        let loaded = load_sample(&mut renderer, 0, res, use_gpu).expect("load sample project");
+        let first = evaluate_sample(0, res, use_gpu.then_some(&renderer.gpu), None, None).expect("load sample project");
+        let loaded = upload(&mut renderer, &first).expect("upload sample project");
         let camera = renderer.viewport.default_camera();
         // SAFETY: the view is live and in no other view hierarchy.
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
@@ -201,6 +301,9 @@ impl Editor {
             use_gpu,
             shadows: true,
             loaded: Some(loaded),
+            job: None,
+            _poll: None,
+            shown_percent: None,
             avg_interval: 0.0,
             error: None,
         }
@@ -216,23 +319,67 @@ impl Editor {
         }
     }
 
+    /// Start evaluating a sample in the background. The current terrain stays
+    /// up until the preview (then the full result) is ready.
     fn reload(&mut self, sample: usize, res: u32, use_gpu: bool, cx: &mut Context<Self>) {
-        let mut r = self.renderer.borrow_mut();
-        match load_sample(&mut r, sample, res, use_gpu) {
-            Ok(loaded) => {
-                if sample != self.sample {
-                    self.camera = r.viewport.default_camera();
-                }
-                self.sample = sample;
-                self.res = res;
-                self.use_gpu = use_gpu;
-                self.loaded = Some(loaded);
-                self.error = None;
-            }
-            Err(e) => self.error = Some(e.to_string()),
+        if let Some(old) = self.job.take() {
+            old.cancel.store(true, Ordering::Relaxed);
         }
-        drop(r);
+        let gpu = use_gpu.then(|| self.renderer.borrow().gpu.clone());
+        let mut job = Job::start(sample, res, gpu);
+        // Keep the camera when only the resolution or device changes.
+        job.shown = sample == self.sample;
+        self.job = Some(job);
+        self.sample = sample;
+        self.res = res;
+        self.use_gpu = use_gpu;
+        self.error = None;
+        self.shown_percent = None;
+        self._poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let running = this.update(cx, |this, cx| this.poll_job(cx)).unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        }));
         cx.notify();
+    }
+
+    /// Show any finished evaluations; false once the job is done.
+    fn poll_job(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(job) = &mut self.job else { return false };
+        let finished = job.finished.load(Ordering::Acquire);
+        let ready: Vec<_> = job.results.lock().unwrap().drain(..).collect();
+        let mut changed = !ready.is_empty();
+        for result in ready {
+            let mut r = self.renderer.borrow_mut();
+            match result.and_then(|e| catching(|| upload(&mut r, &e))) {
+                Ok(loaded) => {
+                    if !job.shown {
+                        self.camera = r.viewport.default_camera();
+                        job.shown = true;
+                    }
+                    self.loaded = Some(loaded);
+                }
+                Err(e) if job.cancel.load(Ordering::Relaxed) => drop(e),
+                Err(e) => self.error = Some(format!("{e:#}")),
+            }
+        }
+        let percent = (job.progress() * 100.0) as u32;
+        if self.shown_percent != Some(percent) {
+            self.shown_percent = Some(percent);
+            changed = true;
+        }
+        if finished {
+            self.job = None;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+        !finished
     }
 }
 
@@ -301,9 +448,29 @@ impl Render for Editor {
             }
         }
         let fps = if self.spinning && self.avg_interval > 0.0 { 1000.0 / self.avg_interval } else { 0.0 };
-        let loaded = self.loaded.as_ref();
+        let shown = match &self.loaded {
+            Some(l) => format!(
+                "{}² evaluated in {} ms on the {}{}",
+                l.res,
+                l.took.as_millis(),
+                if l.on_gpu { "GPU" } else { "CPU" },
+                if l.zero_copy { ", heights stayed on the GPU" } else { "" },
+            ),
+            None => "nothing loaded".into(),
+        };
+        let status = match &self.job {
+            Some(job) => format!(
+                "{}: evaluating {}²… {:.0}%  ({:.1} s)  ·  showing {}",
+                SAMPLES[job.sample].0,
+                job.res,
+                job.progress() * 100.0,
+                job.started.elapsed().as_secs_f32(),
+                if job.shown { shown } else { "the previous terrain".into() },
+            ),
+            None => format!("{}: {}", SAMPLES[self.sample].0, shown),
+        };
         let overlay_text = format!(
-            "{}  ·  {}×{} px  ·  {} levels, {:.2} M tris\nencode+present {:.2} ms  ·  {}\n{} at {}² evaluated in {} ms on the {}{}",
+            "{}  ·  {}×{} px  ·  {} levels, {:.2} M tris\nencode+present {:.2} ms  ·  {}\n{}",
             self.renderer.borrow().adapter_name,
             stats.size.0,
             stats.size.1,
@@ -311,12 +478,17 @@ impl Render for Editor {
             stats.render.triangles as f64 / 1e6,
             stats.cpu.as_secs_f32() * 1000.0,
             if self.spinning { format!("{fps:.0} fps ({:.2} ms/frame)", self.avg_interval) } else { "idle (renders on change)".into() },
-            SAMPLES[self.sample].0,
-            self.res,
-            loaded.map_or(0, |l| l.took.as_millis()),
-            if loaded.is_some_and(|l| l.on_gpu) { "GPU" } else { "CPU" },
-            if loaded.is_some_and(|l| l.zero_copy) { ", heights stayed on the GPU" } else { "" },
+            status,
         );
+        let progress_bar = self.job.as_ref().map(|job| {
+            div()
+                .mt_1()
+                .h(px(4.0))
+                .w_full()
+                .rounded_sm()
+                .bg(hsla(0.0, 0.0, 1.0, 0.2))
+                .child(div().h_full().rounded_sm().bg(rgb(0x7cc4ff)).w(relative(job.progress().clamp(0.02, 1.0))))
+        });
 
         let renderer = self.renderer.clone();
         let viewport = div()
@@ -391,7 +563,8 @@ impl Render for Editor {
                             .text_xs()
                             .font_family("Menlo")
                             .whitespace_normal()
-                            .children(overlay_text.lines().map(|l| div().child(l.to_string())).collect::<Vec<_>>()),
+                            .children(overlay_text.lines().map(|l| div().child(l.to_string())).collect::<Vec<_>>())
+                            .children(progress_bar),
                     ),
             );
 

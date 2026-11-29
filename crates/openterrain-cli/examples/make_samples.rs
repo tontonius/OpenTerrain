@@ -221,6 +221,56 @@ fn steep_range(reg: &NodeRegistry) -> Project {
     p
 }
 
+/// A flat-topped mesa with steep, smooth flanks, like the shape Gaea's
+/// Erosion 2 tutorial starts from: the side-by-side test for erosion.
+fn mesa(reg: &NodeRegistry) -> Project {
+    let mut p = Project {
+        world: World {
+            size_m: [8192.0, 8192.0],
+            height_range_m: [0.0, 1600.0],
+            seed: 52,
+        },
+        ..Default::default()
+    };
+    let plateau = node(
+        &mut p,
+        reg,
+        "terrain.plateau",
+        &[
+            ("radius_m", f(2000.0)),
+            ("height_m", f(1200.0)),
+            ("cliff_m", f(900.0)),
+            ("talus_m", f(1100.0)),
+            ("talus_height", f(0.25)),
+            ("edge_m", f(500.0)),
+            ("roughness", f(0.2)),
+        ],
+        0.0,
+    );
+    let noise = node(&mut p, reg, "noise.fbm", &[("feature_size_m", f(400.0)), ("height_m", f(15.0))], 0.0);
+    let base = node(&mut p, reg, "combine.combine", &[], 200.0);
+    link(&mut p, reg, &plateau, &base, "a");
+    link(&mut p, reg, &noise, &base, "b");
+    let fluvial = node(&mut p, reg, "simulate.fluvial", &[("strata", f(0.0))], 400.0);
+    link(&mut p, reg, &base, &fluvial, "in");
+    let multiscale = node(&mut p, reg, "simulate.multiscale", &[], 400.0);
+    link(&mut p, reg, &base, &multiscale, "in");
+    // Fluvial first cuts scalloped, branching notches back into the rim;
+    // a short, gentle multiscale pass then adds sharp ravines down the
+    // flanks.
+    let chained = node(
+        &mut p,
+        reg,
+        "simulate.multiscale",
+        &[("duration", f(0.3)), ("downcutting", f(0.4)), ("shape", f(1.0))],
+        600.0,
+    );
+    p.graph.connect(reg, &fluvial, "height", &chained, "in").expect("link");
+    export(&mut p, &multiscale, &["height", "flow", "wear", "deposition"]);
+    p.ui = serde_json::json!({ "viewed_node": multiscale });
+    p
+}
+
 fn main() {
     let reg = terrain_nodes::registry();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples");
@@ -229,6 +279,7 @@ fn main() {
         ("alpine_valleys", alpine_valleys(&reg)),
         ("cone", cone(&reg)),
         ("steep_range", steep_range(&reg)),
+        ("mesa", mesa(&reg)),
     ] {
         let path = dir.join(format!("{name}.jlterrain"));
         project.save(&path).expect("save");

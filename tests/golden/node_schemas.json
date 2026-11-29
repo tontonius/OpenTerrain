@@ -3856,7 +3856,7 @@
         "min": 1.0
       },
       "downcutting": {
-        "default": 4.0,
+        "default": 0.8,
         "drivable": false,
         "kind": "float",
         "max": 20.0,
@@ -3870,7 +3870,7 @@
         "min": 0.0
       },
       "erosion_scale_m": {
-        "default": 320.0,
+        "default": 1000.0,
         "drivable": false,
         "kind": "float",
         "max": 20000.0,
@@ -3898,7 +3898,7 @@
         "min": 0
       },
       "shape": {
-        "default": 0.3,
+        "default": 0.7,
         "drivable": false,
         "kind": "float",
         "max": 20.0,

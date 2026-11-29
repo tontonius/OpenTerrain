@@ -316,7 +316,11 @@ impl Gpu {
         )
     }
 
-    /// Dispatch `n` invocations of a kernel with 64-wide groups.
+    /// Dispatch at least `n` invocations of a kernel with 64-wide groups.
+    ///
+    /// GPUs allow at most 65,535 groups per axis (4.2 M invocations), so
+    /// longer dispatches wrap onto y: kernels that can get that many must
+    /// index with `id.x + id.y * num_workgroups.x * 64` and bounds-check it.
     pub fn dispatch_lines(
         &self,
         kernel: &Kernel,
@@ -324,7 +328,7 @@ impl Gpu {
         params: &Params,
         n: u32,
     ) -> Result<()> {
-        self.dispatch(kernel, buffers, params, [n.div_ceil(64), 1, 1])
+        self.dispatch(kernel, buffers, params, line_groups(n))
     }
 
     pub fn flush(&self) -> Result<()> {
@@ -487,6 +491,34 @@ mod tests {
             let s = k.source();
             assert!(s.starts_with("#version 450\n"), "{}", k.name);
             assert!(s.contains("void main()"), "{}", k.name);
+        }
+    }
+}
+
+/// The groups for `n` 64-wide invocations, wrapped onto y past the per-axis
+/// limit (see [`Gpu::dispatch_lines`]).
+fn line_groups(n: u32) -> [u32; 3] {
+    const MAX_X: u32 = 32_768;
+    let groups = n.div_ceil(64);
+    if groups <= 65_535 {
+        [groups, 1, 1]
+    } else {
+        [MAX_X, groups.div_ceil(MAX_X), 1]
+    }
+}
+
+#[cfg(test)]
+mod line_group_tests {
+    use super::line_groups;
+
+    #[test]
+    fn long_dispatches_wrap_onto_y_and_cover_every_invocation() {
+        assert_eq!(line_groups(1000), [16, 1, 1]);
+        assert_eq!(line_groups(65_535 * 64), [65_535, 1, 1]);
+        for n in [65_536 * 64, 2048 * 2048, 4096 * 4096, 4096 * 4096 + 1] {
+            let [x, y, _] = line_groups(n);
+            assert!(x <= 65_535 && y <= 65_535);
+            assert!(x as u64 * y as u64 * 64 >= n as u64);
         }
     }
 }

@@ -51,9 +51,9 @@ impl Default for Multiscale {
                         "How long erosion runs. Longer reshapes the terrain more; shorter keeps the \
                          original forms.",
                     ),
-                    ParamDef::float("downcutting", "Downcutting", 4.0, 0.0, 20.0)
+                    ParamDef::float("downcutting", "Downcutting", 0.8, 0.0, 20.0)
                         .describe("How deeply water cuts into the terrain: deeper valleys and gullies."),
-                    ParamDef::metres("erosion_scale_m", "Erosion scale", 320.0, 20.0, 20_000.0).describe(
+                    ParamDef::metres("erosion_scale_m", "Erosion scale", 1000.0, 20.0, 20_000.0).describe(
                         "Size of the largest erosion features, from fine gullies to wide ravines. Larger \
                          scales add coarser levels.",
                     ),
@@ -61,7 +61,7 @@ impl Default for Multiscale {
                         "Finest scale simulated (cell size in metres). Larger is faster and leaves fine \
                          detail to later nodes.",
                     ),
-                    ParamDef::float("shape", "Shape", 0.3, 0.0, 20.0).describe(
+                    ParamDef::float("shape", "Shape", 0.7, 0.0, 20.0).describe(
                         "How much slopes collapse to their angle of repose: low keeps sharp, original \
                          shapes, high rounds and reshapes peaks into talus.",
                     ),
