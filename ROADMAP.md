@@ -278,6 +278,22 @@ slope, height and curvature, then mixed in layers.
   - a mixer with more than four layers and blend modes;
   - colour export alongside heightmaps (PNG/EXR), plus splat maps for
     engines.
+- **How Gaea does it** (docs read 2026-11-29): a 1-D ramp (CLUTer or
+  SatMap, 1400+ ramps from satellite data) is looked up by one grayscale
+  mask; the combination lives in the mask (TextureBase mixes slope, flow,
+  soil, patches, peaks, noise). Mixer stacks up to 15 masked layers;
+  ColorErosion smears colour downhill along flow (colour map + heightfield).
+- **Plan, in order:**
+  1. Viewport: selecting a colour-map node drapes it over the heightfield
+     it sits on (`Graph::base_heightfield`, `Viewport::set_albedo`);
+  2. a texture-mask node like TextureBase (slope, flow, wear,
+     deposition, cavity, noise);
+  3. SatMap library built offline from Landsat (public domain) or
+     Sentinel-2 imagery plus elevation data (Copernicus DEM, SRTM): 1-D
+     ramps by elevation, and 2-D tables by (elevation, slope), which Gaea
+     doesn't seem to offer; a `colour.satmap` node (library, Bias, Clip,
+     Reverse, HSL) and a browser in the editor;
+  4. Mixer with more layers, and colour erosion.
 - **Done when:** the mesa and cone samples, coloured in the editor, read as
   convincingly as the Gaea reference shots.
 

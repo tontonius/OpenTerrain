@@ -84,43 +84,58 @@ struct Loaded {
     zero_copy: bool,
 }
 
-/// Hand an evaluated heightfield to the viewport (main thread).
-fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Loaded> {
-    let zero_copy = match &e.value {
-        terrain_core::Value::Gpu(_, grid) => {
-            r.compute.flush()?;
-            let buffer = r
-                .compute
-                .raw_buffer(grid.buffer.id())
-                .ok_or_else(|| anyhow::anyhow!("GPU result buffer missing"))?;
-            r.viewport.set_heightfield_from_buffer(&buffer, e.info);
-            true
+/// Hand an evaluation to the viewport (main thread): the heightfield, if it
+/// was evaluated, and the colour map draped over it (or none, which clears
+/// the albedo). `None` when only the colour changed.
+fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<Loaded>> {
+    let loaded = match &e.value {
+        Some(value) => {
+            let zero_copy = match value {
+                terrain_core::Value::Gpu(_, grid) => {
+                    r.compute.flush()?;
+                    let buffer = r
+                        .compute
+                        .raw_buffer(grid.buffer.id())
+                        .ok_or_else(|| anyhow::anyhow!("GPU result buffer missing"))?;
+                    r.viewport.set_heightfield_from_buffer(&buffer, e.info);
+                    true
+                }
+                other => {
+                    r.viewport.set_heightfield(&other.grid().data, e.info);
+                    false
+                }
+            };
+            Some(Loaded {
+                node: node.into(),
+                res: e.info.res,
+                took: e.took,
+                on_gpu: matches!(value, terrain_core::Value::Gpu(..)),
+                zero_copy,
+            })
         }
-        other => {
-            r.viewport.set_heightfield(&other.grid().data, e.info);
-            false
-        }
+        None => None,
     };
-    Ok(Loaded {
-        node: node.into(),
-        res: e.info.res,
-        took: e.took,
-        on_gpu: matches!(e.value, terrain_core::Value::Gpu(..)),
-        zero_copy,
-    })
+    r.viewport.set_albedo(e.colour.as_ref().map(|c| (&c.data[..], c.spec.width)));
+    Ok(loaded)
 }
 
-/// The output a node shows in the viewport: its first heightfield output.
-/// `None` when it has none, or when a required input isn't connected yet (so
-/// selecting a freshly added node keeps the current view).
-fn shown_port(registry: &NodeRegistry, project: &Project, node: &str) -> Option<String> {
+/// What a node shows in the viewport: its first heightfield output, or for a
+/// colour node, the heightfield it is built on with its colour map draped
+/// over it. `None` when it shows nothing, or when a required input isn't
+/// connected yet (so selecting a freshly added node keeps the current view).
+fn shown(registry: &NodeRegistry, project: &Project, node: &str) -> Option<(job::Port, Option<job::Port>)> {
     let n = project.graph.node(node)?;
     let schema = registry.schema(&n.type_id)?;
     let inputs = project.graph.input_ports(registry, node).ok()?;
     if inputs.iter().any(|p| !p.optional && project.graph.link_into(node, &p.key).is_none()) {
         return None;
     }
-    schema.outputs.iter().find(|p| p.ty == PortType::Heightfield).map(|p| p.key.clone())
+    if let Some(p) = schema.outputs.iter().find(|p| p.ty == PortType::Heightfield) {
+        return Some(((node.into(), p.key.clone()), None));
+    }
+    let colour = schema.outputs.iter().find(|p| p.ty == PortType::ColorMap)?;
+    let base = project.graph.base_heightfield(registry, node)?;
+    Some((base, Some((node.into(), colour.key.clone()))))
 }
 
 /// Lay nodes out left to right by depth when several share a position (the
@@ -381,9 +396,9 @@ impl Editor {
         self.history.reset();
         self.error = None;
         let viewed = self.project.ui.get("viewed_node").and_then(|v| v.as_str()).map(String::from);
-        let viewed = viewed.filter(|id| shown_port(&self.registry, &self.project, id).is_some()).or_else(|| {
+        let viewed = viewed.filter(|id| shown(&self.registry, &self.project, id).is_some()).or_else(|| {
             let ids: Vec<_> = self.project.graph.nodes().map(|n| n.id.clone()).collect();
-            ids.into_iter().rev().find(|id| shown_port(&self.registry, &self.project, id).is_some())
+            ids.into_iter().rev().find(|id| shown(&self.registry, &self.project, id).is_some())
         });
         self.viewed = viewed.clone();
         self.selected = viewed.clone();
@@ -401,12 +416,12 @@ impl Editor {
         });
         self.rebuild_controls(cx);
 
-        if first && let Some(target) = self.target() {
+        if first && let Some(target) = self.target(false) {
             let engine = self.engine();
             let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None)
                 .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
             match shown {
-                Ok(l) => self.loaded = Some(l),
+                Ok(l) => self.loaded = l,
                 Err(e) => self.error = Some(format!("{e:#}")),
             }
         }
@@ -507,7 +522,7 @@ impl Editor {
                         self.record("Connect", None, before);
                         self.error = None;
                         if self.selected.as_ref() == Some(&to.0)
-                            && shown_port(&self.registry, &self.project, &to.0).is_some()
+                            && shown(&self.registry, &self.project, &to.0).is_some()
                         {
                             self.viewed = Some(to.0.clone());
                         }
@@ -586,7 +601,7 @@ impl Editor {
         self.selected = id.clone();
         self.rebuild_controls(cx);
         if let Some(id) = id
-            && shown_port(&self.registry, &self.project, &id).is_some()
+            && shown(&self.registry, &self.project, &id).is_some()
             && self.viewed.as_ref() != Some(&id)
         {
             self.viewed = Some(id);
@@ -691,10 +706,28 @@ impl Editor {
 
     // ---- evaluation ------------------------------------------------------
 
-    fn target(&self) -> Option<Target> {
+    fn target(&self, colour_only: bool) -> Option<Target> {
         let node = self.viewed.clone()?;
-        let port = shown_port(&self.registry, &self.project, &node)?;
-        Some(Target { graph: self.project.graph.clone(), world: self.project.world.clone(), node, port })
+        let (height, colour) = shown(&self.registry, &self.project, &node)?;
+        Some(Target {
+            graph: self.project.graph.clone(),
+            world: self.project.world.clone(),
+            node,
+            height,
+            colour_only: colour_only && colour.is_some(),
+            colour,
+        })
+    }
+
+    /// The edit only changes the colour of what is shown: the selected node
+    /// is the viewed colour node, and its heightfield is already shown at the
+    /// chosen resolution. Such edits skip the heightfield and the preview.
+    fn colour_edit(&self) -> bool {
+        let (Some(viewed), Some(loaded)) = (&self.viewed, &self.loaded) else { return false };
+        self.selected.as_ref() == Some(viewed)
+            && loaded.node == *viewed
+            && loaded.res == self.res
+            && shown(&self.registry, &self.project, viewed).is_some_and(|(_, c)| c.is_some())
     }
 
     /// Start evaluating the viewed node in the background.
@@ -705,11 +738,15 @@ impl Editor {
             return;
         }
         self.drag_pending = false;
-        let Some(target) = self.target() else {
+        let colour_edit = self.colour_edit();
+        let Some(target) = self.target(colour_edit && kind == JobKind::Drag) else {
             self.job = None;
             return;
         };
         let resolutions = match kind {
+            // Colouring is per sample and the heightfield comes from the
+            // cache, so a colour drag runs at the shown resolution.
+            _ if colour_edit => vec![self.res],
             JobKind::Drag => vec![DRAG_RES],
             JobKind::Full if self.res > PREVIEW_RES => vec![PREVIEW_RES, self.res],
             JobKind::Full => vec![self.res],
@@ -740,7 +777,9 @@ impl Editor {
             let mut r = self.renderer.borrow_mut();
             match result.and_then(|e| job::catching(|| upload(&mut r, &node, &e))) {
                 Ok(loaded) => {
-                    self.loaded = Some(loaded);
+                    if loaded.is_some() {
+                        self.loaded = loaded;
+                    }
                     self.error = None;
                 }
                 Err(e) if e.to_string().to_lowercase().contains("cancel") => {}

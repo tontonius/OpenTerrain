@@ -1,6 +1,7 @@
 //! Background evaluation: the editor never evaluates on the UI thread.
 //!
-//! A [`Job`] evaluates one node's heightfield on its own thread, optionally a
+//! A [`Job`] evaluates the viewed node's heightfield (and, for a colour node,
+//! its colour map) on its own thread, optionally a
 //! quick low-resolution preview first, and hands finished results to the UI
 //! thread, which polls it. Starting a new job cancels the previous one.
 
@@ -8,23 +9,47 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use terrain_core::{EvalCache, Gpu, Graph, GridSpec, NodeRegistry, Value, World};
+use terrain_core::{ColorGrid, EvalCache, Gpu, Graph, GridSpec, NodeRegistry, Value, World};
 use viewport::TerrainInfo;
+
+/// A node output: (node id, port key).
+pub type Port = (String, String);
 
 /// What to evaluate.
 #[derive(Clone)]
 pub struct Target {
     pub graph: Graph,
     pub world: World,
+    /// The viewed node.
     pub node: String,
-    pub port: String,
+    /// The heightfield shown: the node's own, or the one a colour node is
+    /// built on.
+    pub height: Port,
+    /// The colour map draped over it, for a colour node.
+    pub colour: Option<Port>,
+    /// Only the colour changed (a gradient drag): skip the heightfield.
+    pub colour_only: bool,
 }
 
-/// One evaluated heightfield, ready for the viewport.
+/// One evaluation, ready for the viewport.
 pub struct Evaluated {
-    pub value: Value,
+    /// The heightfield; `None` when only the colour was evaluated.
+    pub value: Option<Value>,
+    /// The colour map to drape, or `None` to clear the albedo.
+    pub colour: Option<Arc<ColorGrid>>,
     pub info: TerrainInfo,
     pub took: Duration,
+}
+
+fn output(
+    target: &Target,
+    (node, port): &Port,
+    spec: GridSpec,
+    registry: &NodeRegistry,
+    options: &terrain_core::EvalOptions,
+) -> anyhow::Result<Value> {
+    let mut outputs = terrain_core::evaluate_node(&target.graph, registry, &target.world, spec, node, options)?;
+    outputs.remove(port).ok_or_else(|| anyhow::anyhow!("{node} has no output {port}"))
 }
 
 /// Evaluate `target` at `res` (any thread).
@@ -39,17 +64,29 @@ pub fn evaluate(
 ) -> anyhow::Result<Evaluated> {
     let spec = GridSpec::full_world(&target.world, res)?;
     let start = Instant::now();
-    let mut outputs = terrain_core::evaluate_node(
-        &target.graph,
-        registry,
-        &target.world,
-        spec,
-        &target.node,
-        &terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() },
-    )?;
-    let value = outputs
-        .remove(&target.port)
-        .ok_or_else(|| anyhow::anyhow!("{} has no output {}", target.node, target.port))?;
+    // The colour node is downstream of its heightfield, so evaluating it
+    // first reports progress for the whole chain and leaves the heightfield
+    // in the cache.
+    let colour = match &target.colour {
+        Some(port) => {
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
+            let value = output(target, port, spec, registry, &options)?;
+            let colour = value
+                .color()
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("{}.{} is not a colour map", port.0, port.1))?;
+            anyhow::ensure!(colour.spec.width == colour.spec.height, "colour map is not square");
+            Some(colour)
+        }
+        None => None,
+    };
+    let value = if target.colour_only {
+        None
+    } else {
+        let progress = if colour.is_some() { None } else { progress };
+        let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
+        Some(output(target, &target.height, spec, registry, &options)?)
+    };
     // Submit the queued GPU work here, off the UI thread.
     if let Some(gpu) = gpu {
         gpu.flush()?;
@@ -59,7 +96,7 @@ pub fn evaluate(
         size_m: target.world.size_m[0] as f32,
         height_range_m: target.world.height_range_m,
     };
-    Ok(Evaluated { value, info, took: start.elapsed() })
+    Ok(Evaluated { value, colour, info, took: start.elapsed() })
 }
 
 /// Run `f`, turning a panic (wgpu panics on validation errors) into an error.
