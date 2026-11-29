@@ -1,58 +1,81 @@
-//! Spike app: the `viewport` crate inside a GPUI window on macOS.
+//! OpenTerrain editor (M3): the `viewport` crate and a node graph inside a
+//! GPUI window on macOS.
 //!
 //! wgpu renders into a plain `NSView` that GPUI hosts with `NativeView`.
 //! GPUI composites its own content over that view, so the transparent layer
 //! on top takes mouse input for the camera and draws the stats overlay. One
 //! wgpu device serves the window, the engine's GPU nodes and the viewport.
 //!
+//! The engine's project (graph, parameters, undo history) is the source of
+//! truth. The graph pane (vendored `gpui-node-graph`) shows it and sends
+//! edits back; the settings panel edits the selected node's parameters.
+//! Evaluation always runs on a background thread (see [`job`]).
+//!
 //! Benchmark: `OT_BENCH_SECS=N` spins for N seconds, prints frame timings
-//! and quits. `OT_RES=4096` and `OT_GPU=1` pick the start-up resolution and
+//! and quits. `OT_RES=4096` and `OT_CPU=1` pick the start-up resolution and
 //! evaluation device.
 
+mod graph_view;
+mod job;
 mod renderer;
+mod settings;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::*;
+use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
+use gpui_node_graph::{NodeGraph, NodeGraphTheme};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use terrain_core::gpu::GpuDevice as _;
-use viewport::{Camera, Lighting, TerrainInfo};
+use terrain_core::node::PortType;
+use terrain_core::{EditState, EvalCache, History, NodeRegistry, ParamDef, ParamKind, ParamValue, Project};
+use viewport::{Camera, Lighting};
 
+use graph_view::Kind;
+use job::{Engine, Evaluated, Job, Target};
 use renderer::Renderer;
+use settings::Scale;
 
-/// Sample projects: (label, file, node, port).
-const SAMPLES: &[(&str, &str, &str, &str)] = &[
-    ("River coast", "tests/format/v1/river_coast.lterrain", "n_0006", "height"),
-    ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain", "n_0016", "height"),
-    ("Alpine range", "tests/format/v1/alpine_range.lterrain", "n_000d", "out"),
-    // Erosion samples (assets/samples). Multiscale erosion takes about 10 s at
-    // 2048² on the GPU and minutes on the CPU, so pick GPU first.
-    ("Mesa: multiscale", "assets/samples/mesa.jlterrain", "n_0005", "height"),
-    ("Mesa: fluvial", "assets/samples/mesa.jlterrain", "n_0004", "height"),
-    ("Mesa: fluvial → multiscale", "assets/samples/mesa.jlterrain", "n_0006", "height"),
-    ("Steep range: multiscale", "assets/samples/steep_range.jlterrain", "n_0005", "height"),
-    ("Steep range: transport", "assets/samples/steep_range.jlterrain", "n_0004", "height"),
-    ("Cone: multiscale", "assets/samples/cone.jlterrain", "n_0007", "height"),
-    ("Cone: fluvial + hydraulic", "assets/samples/cone.jlterrain", "n_0005", "height"),
+/// Projects the editor can open: (label, file relative to the repository).
+const PROJECTS: &[(&str, &str)] = &[
+    ("Mesa", "assets/samples/mesa.jlterrain"),
+    ("Cone", "assets/samples/cone.jlterrain"),
+    ("Steep range", "assets/samples/steep_range.jlterrain"),
+    ("Canyonlands", "assets/samples/canyonlands.jlterrain"),
+    ("Alpine valleys", "assets/samples/alpine_valleys.jlterrain"),
+    ("River coast", "tests/format/v1/river_coast.lterrain"),
+    ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain"),
+    ("Alpine range", "tests/format/v1/alpine_range.lterrain"),
 ];
 const RESOLUTIONS: [u32; 3] = [1024, 2048, 4096];
-
-/// Side of the quick preview evaluated before a larger resolution.
+/// Quick preview evaluated before a larger resolution.
 const PREVIEW_RES: u32 = 512;
+/// Resolution evaluated while a slider is being dragged.
+const DRAG_RES: u32 = 256;
+/// Memory for cached node results (upstream nodes aren't recomputed when a
+/// downstream setting changes).
+const CACHE_BYTES: usize = 3 << 30;
+/// Column spacing and vertical gap for the automatic graph layout.
+const LAYOUT_DX: f32 = 240.0;
+const LAYOUT_GAP: f32 = 30.0;
 
-/// How a heightfield was produced, for the overlay.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// How the shown heightfield was produced, for the overlay.
 struct Loaded {
+    node: String,
     res: u32,
     took: Duration,
     on_gpu: bool,
@@ -60,52 +83,8 @@ struct Loaded {
     zero_copy: bool,
 }
 
-/// One evaluated heightfield, ready to hand to the viewport.
-struct Evaluated {
-    value: terrain_core::Value,
-    info: TerrainInfo,
-    took: Duration,
-}
-
-/// Evaluate a sample's node at `res` (any thread).
-fn evaluate_sample(
-    index: usize,
-    res: u32,
-    gpu: Option<&terrain_core::Gpu>,
-    cancel: Option<&AtomicBool>,
-    progress: Option<&(dyn Fn(f32) + Sync)>,
-) -> anyhow::Result<Evaluated> {
-    let (_, file, node, port) = SAMPLES[index];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let registry = terrain_nodes::registry();
-    let (project, _) = terrain_core::Project::load(&root.join(file), &registry)?;
-    let spec = terrain_core::GridSpec::full_world(&project.world, res)?;
-    let start = Instant::now();
-    let mut outputs = terrain_core::evaluate_node(
-        &project.graph,
-        &registry,
-        &project.world,
-        spec,
-        node,
-        &terrain_core::EvalOptions { gpu, cancel, progress, ..Default::default() },
-    )?;
-    let value = outputs
-        .remove(port)
-        .ok_or_else(|| anyhow::anyhow!("{node} has no output {port}"))?;
-    // Submit the queued GPU work here, off the UI thread.
-    if let Some(gpu) = gpu {
-        gpu.flush()?;
-    }
-    let info = TerrainInfo {
-        res,
-        size_m: project.world.size_m[0] as f32,
-        height_range_m: project.world.height_range_m,
-    };
-    Ok(Evaluated { value, info, took: start.elapsed() })
-}
-
 /// Hand an evaluated heightfield to the viewport (main thread).
-fn upload(r: &mut Renderer, e: &Evaluated) -> anyhow::Result<Loaded> {
+fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Loaded> {
     let zero_copy = match &e.value {
         terrain_core::Value::Gpu(_, grid) => {
             r.compute.flush()?;
@@ -121,70 +100,90 @@ fn upload(r: &mut Renderer, e: &Evaluated) -> anyhow::Result<Loaded> {
             false
         }
     };
-    Ok(Loaded { res: e.info.res, took: e.took, on_gpu: matches!(e.value, terrain_core::Value::Gpu(..)), zero_copy })
-}
-
-/// Run `f`, turning a panic (wgpu panics on validation errors) into an error.
-fn catching<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|panic| {
-        let text = panic
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| panic.downcast_ref::<&str>().copied())
-            .unwrap_or("unknown panic");
-        Err(anyhow::anyhow!("evaluation panicked: {text}"))
+    Ok(Loaded {
+        node: node.into(),
+        res: e.info.res,
+        took: e.took,
+        on_gpu: matches!(e.value, terrain_core::Value::Gpu(..)),
+        zero_copy,
     })
 }
 
-/// A sample being evaluated on a background thread: a quick low-resolution
-/// preview first (when the target is larger), then the full resolution.
-struct Job {
-    sample: usize,
-    res: u32,
-    started: Instant,
-    cancel: Arc<AtomicBool>,
-    /// Progress of the full-resolution pass, 0..1, as `f32` bits.
-    progress: Arc<AtomicU32>,
-    /// Finished evaluations, in order, waiting for the UI thread.
-    results: Arc<Mutex<Vec<anyhow::Result<Evaluated>>>>,
-    /// The thread has nothing more to send.
-    finished: Arc<AtomicBool>,
-    /// The first result has replaced the previous terrain.
-    shown: bool,
+/// The output a node shows in the viewport: its first heightfield output.
+/// `None` when it has none, or when a required input isn't connected yet (so
+/// selecting a freshly added node keeps the current view).
+fn shown_port(registry: &NodeRegistry, project: &Project, node: &str) -> Option<String> {
+    let n = project.graph.node(node)?;
+    let schema = registry.schema(&n.type_id)?;
+    let inputs = project.graph.input_ports(registry, node).ok()?;
+    if inputs.iter().any(|p| !p.optional && project.graph.link_into(node, &p.key).is_none()) {
+        return None;
+    }
+    schema.outputs.iter().find(|p| p.ty == PortType::Heightfield).map(|p| p.key.clone())
 }
 
-impl Job {
-    fn start(sample: usize, res: u32, gpu: Option<terrain_core::Gpu>) -> Self {
-        let job = Self {
-            sample,
-            res,
-            started: Instant::now(),
-            cancel: Arc::default(),
-            progress: Arc::default(),
-            results: Arc::default(),
-            finished: Arc::default(),
-            shown: false,
-        };
-        let (cancel, progress, results, finished) =
-            (job.cancel.clone(), job.progress.clone(), job.results.clone(), job.finished.clone());
-        std::thread::spawn(move || {
-            let gpu = gpu.as_ref();
-            let push = |r| results.lock().unwrap().push(r);
-            if res > PREVIEW_RES {
-                push(catching(|| evaluate_sample(sample, PREVIEW_RES, gpu, Some(&cancel), None)));
-            }
-            if !cancel.load(Ordering::Relaxed) {
-                let report = |p: f32| progress.store(p.to_bits(), Ordering::Relaxed);
-                push(catching(|| evaluate_sample(sample, res, gpu, Some(&cancel), Some(&report))));
-            }
-            finished.store(true, Ordering::Release);
-        });
-        job
+/// Lay nodes out left to right by depth when several share a position (the
+/// sample projects place nodes on one row).
+fn layout_if_overlapping(project: &mut Project, registry: &NodeRegistry) {
+    let positions: Vec<_> =
+        project.graph.nodes().map(|n| (n.pos[0].round() as i64, n.pos[1].round() as i64)).collect();
+    let mut unique = positions.clone();
+    unique.sort();
+    unique.dedup();
+    if unique.len() == positions.len() {
+        return;
     }
+    let ids: Vec<String> = project.graph.nodes().map(|n| n.id.clone()).collect();
+    let mut depth = std::collections::BTreeMap::new();
+    // Longest path from a source; the graph is acyclic and small.
+    for _ in 0..ids.len() {
+        for l in project.graph.links() {
+            let d = depth.get(&l.from.0).copied().unwrap_or(0) + 1;
+            if depth.get(&l.to.0).copied().unwrap_or(0) < d {
+                depth.insert(l.to.0.clone(), d);
+            }
+        }
+    }
+    let snap = graph_view::snapshot(&project.graph, registry);
+    let mut columns: std::collections::BTreeMap<usize, f32> = Default::default();
+    for id in &ids {
+        let d = depth.get(id).copied().unwrap_or(0);
+        let y = columns.entry(d).or_default();
+        let _ = project.graph.set_position(id, [d as f32 * LAYOUT_DX, *y]);
+        *y += snap.nodes.get(id).map_or(120.0, |n| n.size.height) + LAYOUT_GAP;
+    }
+}
 
-    fn progress(&self) -> f32 {
-        f32::from_bits(self.progress.load(Ordering::Relaxed))
+/// A viewport that shows every node, for a pane of roughly `size`.
+fn fit_graph(project: &Project, size: (f32, f32)) -> GraphViewport {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for n in project.graph.nodes() {
+        x0 = x0.min(n.pos[0]);
+        y0 = y0.min(n.pos[1]);
+        x1 = x1.max(n.pos[0] + 180.0);
+        y1 = y1.max(n.pos[1] + 110.0);
     }
+    if x0 > x1 {
+        return GraphViewport::default();
+    }
+    let pad = 40.0;
+    let zoom = ((size.0 - 2.0 * pad) / (x1 - x0)).min((size.1 - 2.0 * pad) / (y1 - y0)).clamp(0.3, 1.0);
+    GraphViewport { zoom, pan: gpui_node_graph::core::Point::new(pad - x0 * zoom, pad - y0 * zoom) }
+}
+
+/// One parameter of the selected node in the settings panel.
+struct Control {
+    def: ParamDef,
+    slider: Option<Entity<SliderState>>,
+}
+
+/// What a running job is for.
+#[derive(Clone, Copy, PartialEq)]
+enum JobKind {
+    /// Preview while a slider is dragged.
+    Drag,
+    /// A preview, then the full resolution.
+    Full,
 }
 
 struct Editor {
@@ -198,21 +197,34 @@ struct Editor {
     sun_azimuth: Entity<SliderState>,
     sun_elevation: Entity<SliderState>,
     exaggeration: Entity<SliderState>,
-    sample: usize,
     res: u32,
     use_gpu: bool,
     shadows: bool,
+    /// Smoothed frame interval, for the overlay.
+    avg_interval: f32,
+    bench: Option<Bench>,
+
+    registry: Arc<NodeRegistry>,
+    cache: Arc<EvalCache>,
+    project: Project,
+    project_index: usize,
+    history: History,
+    clock: Instant,
+    graph_view: Entity<NodeGraph<Kind>>,
+    /// Node whose settings are shown.
+    selected: Option<String>,
+    /// Node shown in the viewport.
+    viewed: Option<String>,
+    controls: Vec<Control>,
+
     loaded: Option<Loaded>,
-    /// The evaluation running in the background, if any.
-    job: Option<Job>,
-    /// Polls `job` from the UI thread while it runs.
+    job: Option<(Job, JobKind)>,
+    /// A slider moved while a drag preview was running: run another after it.
+    drag_pending: bool,
     _poll: Option<Task<()>>,
     /// Progress last drawn, in percent, so polling redraws only on change.
     shown_percent: Option<u32>,
-    /// Smoothed frame interval, for the overlay.
-    avg_interval: f32,
     error: Option<String>,
-    bench: Option<Bench>,
 }
 
 /// `OT_BENCH_SECS=N`: spin for N seconds, print frame timings, quit.
@@ -268,12 +280,9 @@ impl Editor {
         let ptr = NonNull::new(Retained::as_ptr(&ns_view) as *mut _).expect("view pointer");
 
         // SAFETY: `_ns_view` keeps the view alive as long as the renderer.
-        let mut renderer = unsafe { Renderer::new(ptr) }.expect("wgpu renderer");
+        let renderer = unsafe { Renderer::new(ptr) }.expect("wgpu renderer");
         let res = std::env::var("OT_RES").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
-        let use_gpu = std::env::var_os("OT_GPU").is_some();
-        let first = evaluate_sample(0, res, use_gpu.then_some(&renderer.gpu), None, None).expect("load sample project");
-        let loaded = upload(&mut renderer, &first).expect("upload sample project");
-        let camera = renderer.viewport.default_camera();
+        let use_gpu = std::env::var_os("OT_CPU").is_none();
         // SAFETY: the view is live and in no other view hierarchy.
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
         native.set_background(rgb(0xb8cce4), cx);
@@ -283,8 +292,18 @@ impl Editor {
             cx.subscribe(&state, |_, _, _: &SliderEvent, cx| cx.notify()).detach();
             state
         };
+
+        let registry = Arc::new(terrain_nodes::registry());
+        let catalog = graph_view::catalog(&registry);
+        let graph_view = cx.new(|cx| NodeGraph::new(GraphState::default(), cx).with_catalog(catalog));
+        cx.subscribe(&graph_view, |this: &mut Self, _, event: &GraphEvent<String, String, String, Kind>, cx| {
+            this.on_graph_event(event, cx)
+        })
+        .detach();
+
         let bench = Bench::from_env();
-        Self {
+        let camera = renderer.viewport.default_camera();
+        let mut editor = Self {
             spinning: bench.is_some(),
             bench,
             renderer: Rc::new(RefCell::new(renderer)),
@@ -295,17 +314,37 @@ impl Editor {
             last_spin: None,
             sun_azimuth: slider(0.0, 360.0, 300.0, cx),
             sun_elevation: slider(2.0, 80.0, 25.0, cx),
-            exaggeration: slider(0.5, 4.0, 1.5, cx),
-            sample: 0,
+            exaggeration: slider(0.5, 4.0, 1.1, cx),
             res,
             use_gpu,
             shadows: true,
-            loaded: Some(loaded),
+            avg_interval: 0.0,
+            registry,
+            cache: Arc::new(EvalCache::new(CACHE_BYTES)),
+            project: Project::default(),
+            project_index: 0,
+            history: History::new(terrain_core::history::DEFAULT_LIMIT),
+            clock: Instant::now(),
+            graph_view,
+            selected: None,
+            viewed: None,
+            controls: Vec::new(),
+            loaded: None,
             job: None,
+            drag_pending: false,
             _poll: None,
             shown_percent: None,
-            avg_interval: 0.0,
             error: None,
+        };
+        editor.open_project(0, true, cx);
+        editor
+    }
+
+    fn engine(&self) -> Engine {
+        Engine {
+            registry: self.registry.clone(),
+            cache: self.cache.clone(),
+            gpu: self.use_gpu.then(|| self.renderer.borrow().gpu.clone()),
         }
     }
 
@@ -319,21 +358,316 @@ impl Editor {
         }
     }
 
-    /// Start evaluating a sample in the background. The current terrain stays
-    /// up until the preview (then the full result) is ready.
-    fn reload(&mut self, sample: usize, res: u32, use_gpu: bool, cx: &mut Context<Self>) {
-        if let Some(old) = self.job.take() {
-            old.cancel.store(true, Ordering::Relaxed);
-        }
-        let gpu = use_gpu.then(|| self.renderer.borrow().gpu.clone());
-        let mut job = Job::start(sample, res, gpu);
-        // Keep the camera when only the resolution or device changes.
-        job.shown = sample == self.sample;
-        self.job = Some(job);
-        self.sample = sample;
-        self.res = res;
-        self.use_gpu = use_gpu;
+    // ---- project --------------------------------------------------------
+
+    /// Open one of [`PROJECTS`]. `first` evaluates a small preview right away,
+    /// so the viewport has a terrain before the first frame.
+    fn open_project(&mut self, index: usize, first: bool, cx: &mut Context<Self>) {
+        let (_, file) = PROJECTS[index];
+        let project = match terrain_core::Project::load(&repo_root().join(file), &self.registry) {
+            Ok((p, _)) => p,
+            Err(e) => {
+                self.error = Some(format!("could not open {file}: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        self.job = None;
+        self.project = project;
+        self.project_index = index;
+        layout_if_overlapping(&mut self.project, &self.registry);
+        self.history.reset();
         self.error = None;
+        let viewed = self.project.ui.get("viewed_node").and_then(|v| v.as_str()).map(String::from);
+        let viewed = viewed.filter(|id| shown_port(&self.registry, &self.project, id).is_some()).or_else(|| {
+            let ids: Vec<_> = self.project.graph.nodes().map(|n| n.id.clone()).collect();
+            ids.into_iter().rev().find(|id| shown_port(&self.registry, &self.project, id).is_some())
+        });
+        self.viewed = viewed.clone();
+        self.selected = viewed.clone();
+
+        let mut state = GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &self.registry))
+            .unwrap_or_default();
+        state.viewport = fit_graph(&self.project, (1000.0, 300.0));
+        if let Some(id) = &viewed {
+            state.selected_nodes.insert(id.clone());
+        }
+        self.graph_view.update(cx, |v, cx| {
+            if let Err(e) = v.set_graph(state, cx) {
+                eprintln!("graph view rejected the project: {e}");
+            }
+        });
+        self.rebuild_controls(cx);
+
+        if first && let Some(target) = self.target() {
+            let engine = self.engine();
+            let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None)
+                .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
+            match shown {
+                Ok(l) => self.loaded = Some(l),
+                Err(e) => self.error = Some(format!("{e:#}")),
+            }
+        }
+        self.camera = self.renderer.borrow().viewport.default_camera();
+        if first {
+            // At start-up this runs inside AppKit's launch handler. Start the
+            // background evaluation once launch has finished, so its GPU work
+            // never overlaps the window and surface being set up (a launch
+            // crash in an Objective-C exception pointed there).
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let _ = this.update(cx, |this, cx| this.evaluate(JobKind::Full, cx));
+            })
+            .detach();
+        } else {
+            self.evaluate(JobKind::Full, cx);
+        }
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (_, file) = PROJECTS[self.project_index];
+        if let Some(v) = &self.viewed {
+            if !self.project.ui.is_object() {
+                self.project.ui = serde_json::json!({});
+            }
+            self.project.ui["viewed_node"] = serde_json::Value::String(v.clone());
+        }
+        match self.project.save(&repo_root().join(file)) {
+            Ok(()) => {
+                self.history.mark_saved();
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("save failed: {e}")),
+        }
+        cx.notify();
+    }
+
+    /// Record an edit made since `before` for undo.
+    fn record(&mut self, label: &str, merge: Option<&str>, before: EditState) {
+        let now = self.clock.elapsed().as_secs_f64();
+        self.history.record(label, merge, now, before);
+    }
+
+    /// Show the engine graph's current state in the graph pane.
+    fn sync_graph(&mut self, cx: &mut Context<Self>) {
+        let snap = graph_view::snapshot(&self.project.graph, &self.registry);
+        self.graph_view.update(cx, |v, cx| {
+            if let Err(e) = v.reconcile(snap, cx) {
+                eprintln!("graph view rejected an update: {e}");
+            }
+        });
+    }
+
+    fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let current = EditState::of(&self.project);
+        let step = if redo { self.history.redo(current) } else { self.history.undo(current) };
+        let Some((state, _label)) = step else { return };
+        state.apply_to(&mut self.project);
+        for id in [&mut self.selected, &mut self.viewed] {
+            if id.as_ref().is_some_and(|n| self.project.graph.node(n).is_none()) {
+                *id = None;
+            }
+        }
+        self.sync_graph(cx);
+        self.rebuild_controls(cx);
+        self.evaluate(JobKind::Full, cx);
+    }
+
+    // ---- graph pane ------------------------------------------------------
+
+    fn on_graph_event(&mut self, event: &GraphEvent<String, String, String, Kind>, cx: &mut Context<Self>) {
+        if std::env::var_os("OT_DEBUG").is_some()
+            && !matches!(event, GraphEvent::PointerMoved { .. } | GraphEvent::NodeHoverChanged { .. })
+        {
+            eprintln!("graph event: {event:?}");
+        }
+        match event {
+            GraphEvent::SelectionChanged { nodes, .. } if nodes.len() == 1 => {
+                let id = nodes.iter().next().cloned();
+                self.select(id, cx);
+            }
+            GraphEvent::NodesMoved { nodes } => {
+                let before = EditState::of(&self.project);
+                for (id, p) in nodes {
+                    let _ = self.project.graph.set_position(id, [p.x, p.y]);
+                }
+                self.record("Move nodes", Some("move"), before);
+            }
+            GraphEvent::ConnectionRequested { source, target } => {
+                let (Some(a), Some(b)) = (graph_view::parse_port(source), graph_view::parse_port(target)) else {
+                    return;
+                };
+                let (from, to) = if a.1 == PortDirection::Output { (a, b) } else { (b, a) };
+                let before = EditState::of(&self.project);
+                match self.project.graph.connect(&self.registry, &from.0, &from.2, &to.0, &to.2) {
+                    Ok(()) => {
+                        self.record("Connect", None, before);
+                        self.error = None;
+                        if self.selected.as_ref() == Some(&to.0)
+                            && shown_port(&self.registry, &self.project, &to.0).is_some()
+                        {
+                            self.viewed = Some(to.0.clone());
+                        }
+                        self.evaluate(JobKind::Full, cx);
+                    }
+                    Err(e) => self.error = Some(format!("can't connect: {e}")),
+                }
+                self.sync_graph(cx);
+            }
+            GraphEvent::ConnectionRemoved { id } => {
+                if let Some((node, key)) = graph_view::parse_connection_target(id) {
+                    let before = EditState::of(&self.project);
+                    self.project.graph.disconnect(&node, &key);
+                    self.record("Disconnect", None, before);
+                    self.sync_graph(cx);
+                    self.evaluate(JobKind::Full, cx);
+                }
+            }
+            GraphEvent::NodesDeleted { ids } => {
+                let before = EditState::of(&self.project);
+                for id in ids {
+                    let _ = self.project.remove_node(id);
+                }
+                self.record("Delete nodes", None, before);
+                self.error = None;
+                for id in [&mut self.selected, &mut self.viewed] {
+                    if id.as_ref().is_some_and(|n| ids.contains(n)) {
+                        *id = None;
+                    }
+                }
+                self.sync_graph(cx);
+                self.rebuild_controls(cx);
+                self.evaluate(JobKind::Full, cx);
+            }
+            GraphEvent::CreateNode { item_id, position, connect_from, connect_to, connect_direction, .. } => {
+                let before = EditState::of(&self.project);
+                let id = match self.project.graph.add_node(&self.registry, item_id, [position.x, position.y]) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        self.error = Some(format!("can't add {item_id}: {e}"));
+                        cx.notify();
+                        return;
+                    }
+                };
+                if let (Some(existing), Some(key), Some(direction)) = (connect_from, connect_to, connect_direction)
+                    && let Some((other, _, other_key)) = graph_view::parse_port(existing)
+                {
+                    let result = if *direction == PortDirection::Output {
+                        self.project.graph.connect(&self.registry, &other, &other_key, &id, key)
+                    } else {
+                        self.project.graph.connect(&self.registry, &id, key, &other, &other_key)
+                    };
+                    if let Err(e) = result {
+                        self.error = Some(format!("can't connect: {e}"));
+                    }
+                }
+                self.record("Add node", None, before);
+                self.sync_graph(cx);
+                self.graph_view.update(cx, |v, cx| {
+                    v.graph.selected_nodes = [id.clone()].into_iter().collect();
+                    cx.notify();
+                });
+                self.select(Some(id), cx);
+            }
+            GraphEvent::Undo => self.undo(false, cx),
+            GraphEvent::Redo => self.undo(true, cx),
+            _ => {}
+        }
+    }
+
+    /// Show a node's settings, and view it if it has a heightfield output.
+    fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if id == self.selected {
+            return;
+        }
+        self.selected = id.clone();
+        self.rebuild_controls(cx);
+        if let Some(id) = id
+            && shown_port(&self.registry, &self.project, &id).is_some()
+            && self.viewed.as_ref() != Some(&id)
+        {
+            self.viewed = Some(id);
+            self.evaluate(JobKind::Full, cx);
+        }
+        cx.notify();
+    }
+
+    // ---- settings panel --------------------------------------------------
+
+    fn rebuild_controls(&mut self, cx: &mut Context<Self>) {
+        self.controls.clear();
+        let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)) else { return };
+        let Some(schema) = self.registry.schema(&node.type_id) else { return };
+        let params = node.params.clone();
+        for def in schema.params.clone() {
+            let value = params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
+            let slider = Scale::of(&def).map(|scale| {
+                let v = value.as_f64().unwrap_or(scale.min);
+                let state = cx.new(|_| scale.slider(v, settings::step_of(&def)));
+                let key = def.key.clone();
+                cx.subscribe(&state, move |this: &mut Self, _, event: &SliderEvent, cx| {
+                    this.on_slider(&key, scale, event, cx)
+                })
+                .detach();
+                state
+            });
+            self.controls.push(Control { def, slider });
+        }
+    }
+
+    fn on_slider(&mut self, key: &str, scale: Scale, event: &SliderEvent, cx: &mut Context<Self>) {
+        let (raw, released) = match event {
+            SliderEvent::Change(v) => (v.start(), false),
+            SliderEvent::Release(v) => (v.start(), true),
+        };
+        let value = scale.value(scale.from_slider(raw));
+        self.set_param(key, value, if released { JobKind::Full } else { JobKind::Drag }, cx);
+    }
+
+    fn set_param(&mut self, key: &str, value: ParamValue, kind: JobKind, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else { return };
+        let current = self.project.graph.node(&id).and_then(|n| n.params.get(key)).cloned();
+        if current.as_ref() == Some(&value) && kind == JobKind::Drag {
+            return;
+        }
+        let before = EditState::of(&self.project);
+        if let Err(e) = self.project.graph.set_param(&self.registry, &id, key, value) {
+            self.error = Some(format!("{e}"));
+            cx.notify();
+            return;
+        }
+        self.record("Change setting", Some(&format!("param:{id}:{key}")), before);
+        self.evaluate(kind, cx);
+        cx.notify();
+    }
+
+    // ---- evaluation ------------------------------------------------------
+
+    fn target(&self) -> Option<Target> {
+        let node = self.viewed.clone()?;
+        let port = shown_port(&self.registry, &self.project, &node)?;
+        Some(Target { graph: self.project.graph.clone(), world: self.project.world.clone(), node, port })
+    }
+
+    /// Start evaluating the viewed node in the background.
+    fn evaluate(&mut self, kind: JobKind, cx: &mut Context<Self>) {
+        if kind == JobKind::Drag && matches!(&self.job, Some((j, JobKind::Drag)) if !j.is_finished()) {
+            // Let the running preview finish; run the latest value after it.
+            self.drag_pending = true;
+            return;
+        }
+        self.drag_pending = false;
+        let Some(target) = self.target() else {
+            self.job = None;
+            return;
+        };
+        let resolutions = match kind {
+            JobKind::Drag => vec![DRAG_RES],
+            JobKind::Full if self.res > PREVIEW_RES => vec![PREVIEW_RES, self.res],
+            JobKind::Full => vec![self.res],
+        };
+        self.job = Some((Job::start(target, resolutions, self.engine()), kind));
         self.shown_percent = None;
         self._poll = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -347,27 +681,26 @@ impl Editor {
         cx.notify();
     }
 
-    /// Show any finished evaluations; false once the job is done.
+    /// Show finished evaluations; false once nothing is running.
     fn poll_job(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(job) = &mut self.job else { return false };
-        let finished = job.finished.load(Ordering::Acquire);
-        let ready: Vec<_> = job.results.lock().unwrap().drain(..).collect();
+        let Some((job, kind)) = &self.job else { return false };
+        let kind = *kind;
+        let finished = job.is_finished();
+        let ready = job.take_results();
+        let node = job.node.clone();
         let mut changed = !ready.is_empty();
         for result in ready {
             let mut r = self.renderer.borrow_mut();
-            match result.and_then(|e| catching(|| upload(&mut r, &e))) {
+            match result.and_then(|e| job::catching(|| upload(&mut r, &node, &e))) {
                 Ok(loaded) => {
-                    if !job.shown {
-                        self.camera = r.viewport.default_camera();
-                        job.shown = true;
-                    }
                     self.loaded = Some(loaded);
+                    self.error = None;
                 }
-                Err(e) if job.cancel.load(Ordering::Relaxed) => drop(e),
+                Err(e) if e.to_string().to_lowercase().contains("cancel") => {}
                 Err(e) => self.error = Some(format!("{e:#}")),
             }
         }
-        let percent = (job.progress() * 100.0) as u32;
+        let percent = (self.job.as_ref().map_or(0.0, |(j, _)| j.progress()) * 100.0) as u32;
         if self.shown_percent != Some(percent) {
             self.shown_percent = Some(percent);
             changed = true;
@@ -375,6 +708,10 @@ impl Editor {
         if finished {
             self.job = None;
             changed = true;
+            if kind == JobKind::Drag && self.drag_pending {
+                self.evaluate(JobKind::Drag, cx);
+                return true;
+            }
         }
         if changed {
             cx.notify();
@@ -403,6 +740,91 @@ fn section(title: &str) -> Div {
     div().text_sm().text_color(rgb(0x8a8f98)).child(title.to_string())
 }
 
+impl Editor {
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel = div()
+            .id("settings")
+            .w(px(300.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .overflow_y_scroll()
+            .bg(rgb(0x1d1f23))
+            .text_color(rgb(0xe6e6e6));
+        let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).cloned() else {
+            return panel.child(section("Select a node to edit its settings."));
+        };
+        let schema = self.registry.schema(&node.type_id);
+        panel = panel
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_lg().child(schema.map_or(node.type_id.clone(), |s| s.label.clone())))
+                    .child(div().text_xs().text_color(rgb(0x8a8f98)).child(format!("{} · {}", node.id, node.type_id))),
+            )
+            .children(
+                schema
+                    .filter(|s| !s.description.is_empty())
+                    .map(|s| div().text_xs().text_color(rgb(0xb0b4bb)).child(s.description.clone())),
+            );
+        for (i, c) in self.controls.iter().enumerate() {
+            let value = node.params.get(&c.def.key).cloned().unwrap_or_else(|| c.def.default.clone());
+            let label = c.def.label.clone();
+            let element: AnyElement = match (&c.def.kind, &c.slider) {
+                (_, Some(slider)) => {
+                    labelled(&label, settings::format_value(&c.def, &value), slider).into_any_element()
+                }
+                (ParamKind::Bool, _) => {
+                    let on = matches!(value, ParamValue::Bool(true));
+                    let key = c.def.key.clone();
+                    let mut b = Button::new(("bool", i))
+                        .label(format!("{label}: {}", if on { "On" } else { "Off" }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_param(&key, ParamValue::Bool(!on), JobKind::Full, cx)
+                        }));
+                    if on {
+                        b = b.primary();
+                    }
+                    b.into_any_element()
+                }
+                (ParamKind::Enum { options }, _) => {
+                    let current = match &value {
+                        ParamValue::Text(t) => t.clone(),
+                        _ => String::new(),
+                    };
+                    let mut row = div().flex().flex_wrap().gap_1();
+                    for (j, (k, l)) in options.iter().enumerate() {
+                        let (key, choice) = (c.def.key.clone(), k.clone());
+                        let mut b = Button::new(("choice", i * 100 + j)).label(l.clone()).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.set_param(&key, ParamValue::Text(choice.clone()), JobKind::Full, cx)
+                            },
+                        ));
+                        if *k == current {
+                            b = b.primary();
+                        }
+                        row = row.child(b);
+                    }
+                    div().flex().flex_col().gap_1().child(div().text_sm().child(label)).child(row).into_any_element()
+                }
+                _ => div()
+                    .flex()
+                    .justify_between()
+                    .text_sm()
+                    .child(label)
+                    .child(div().text_xs().text_color(rgb(0x8a8f98)).child("not editable yet"))
+                    .into_any_element(),
+            };
+            panel = panel.child(element);
+        }
+        panel
+    }
+}
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.spinning {
@@ -427,11 +849,8 @@ impl Render for Editor {
         let stats = self.renderer.borrow().stats;
         let interval_ms = stats.interval.as_secs_f32() * 1000.0;
         if interval_ms > 0.0 && interval_ms < 200.0 {
-            self.avg_interval = if self.avg_interval == 0.0 {
-                interval_ms
-            } else {
-                self.avg_interval * 0.9 + interval_ms * 0.1
-            };
+            self.avg_interval =
+                if self.avg_interval == 0.0 { interval_ms } else { self.avg_interval * 0.9 + interval_ms * 0.1 };
         }
         if let Some(bench) = &mut self.bench {
             let now = Instant::now();
@@ -448,39 +867,48 @@ impl Render for Editor {
             }
         }
         let fps = if self.spinning && self.avg_interval > 0.0 { 1000.0 / self.avg_interval } else { 0.0 };
+        let title = |id: &str| {
+            self.project
+                .graph
+                .node(id)
+                .and_then(|n| self.registry.schema(&n.type_id))
+                .map_or(id.to_string(), |s| format!("{} ({id})", s.label))
+        };
         let shown = match &self.loaded {
             Some(l) => format!(
-                "{}² evaluated in {} ms on the {}{}",
+                "{} at {}² in {} ms on the {}{}",
+                title(&l.node),
                 l.res,
                 l.took.as_millis(),
                 if l.on_gpu { "GPU" } else { "CPU" },
                 if l.zero_copy { ", heights stayed on the GPU" } else { "" },
             ),
-            None => "nothing loaded".into(),
+            None => "nothing shown".into(),
         };
         let status = match &self.job {
-            Some(job) => format!(
-                "{}: evaluating {}²… {:.0}%  ({:.1} s)  ·  showing {}",
-                SAMPLES[job.sample].0,
-                job.res,
+            Some((job, kind)) => format!(
+                "{} {}… {:.0}% ({:.1} s)  ·  showing {}",
+                if *kind == JobKind::Drag { "previewing" } else { "evaluating" },
+                job.resolutions.iter().map(|r| format!("{r}²")).collect::<Vec<_>>().join(" → "),
                 job.progress() * 100.0,
                 job.started.elapsed().as_secs_f32(),
-                if job.shown { shown } else { "the previous terrain".into() },
+                shown,
             ),
-            None => format!("{}: {}", SAMPLES[self.sample].0, shown),
+            None if self.viewed.is_none() => "Select a node with a heightfield output to view it.".into(),
+            None => shown,
         };
         let overlay_text = format!(
-            "{}  ·  {}×{} px  ·  {} levels, {:.2} M tris\nencode+present {:.2} ms  ·  {}\n{}",
+            "{}  ·  {}×{} px  ·  {} levels, {:.2} M tris  ·  encode+present {:.2} ms  ·  {}\n{}",
             self.renderer.borrow().adapter_name,
             stats.size.0,
             stats.size.1,
             stats.render.levels,
             stats.render.triangles as f64 / 1e6,
             stats.cpu.as_secs_f32() * 1000.0,
-            if self.spinning { format!("{fps:.0} fps ({:.2} ms/frame)", self.avg_interval) } else { "idle (renders on change)".into() },
+            if self.spinning { format!("{fps:.0} fps") } else { "idle".into() },
             status,
         );
-        let progress_bar = self.job.as_ref().map(|job| {
+        let progress_bar = self.job.as_ref().filter(|(_, k)| *k == JobKind::Full).map(|(job, _)| {
             div()
                 .mt_1()
                 .h(px(4.0))
@@ -494,7 +922,7 @@ impl Render for Editor {
         let viewport = div()
             .relative()
             .flex_1()
-            .h_full()
+            .w_full()
             .child(self.native.clone())
             .child(
                 div()
@@ -555,6 +983,7 @@ impl Render for Editor {
                             .absolute()
                             .top_3()
                             .left_3()
+                            .right_3()
                             .px_3()
                             .py_2()
                             .rounded_md()
@@ -568,23 +997,23 @@ impl Render for Editor {
                     ),
             );
 
-        let mut samples = div().flex().flex_col().gap_1();
-        for (i, (label, ..)) in SAMPLES.iter().enumerate() {
-            let (res, gpu) = (self.res, self.use_gpu);
-            let mut button = Button::new(("sample", i))
+        let mut projects = div().flex().flex_col().gap_1();
+        for (i, (label, _)) in PROJECTS.iter().enumerate() {
+            let mut button = Button::new(("project", i))
                 .label(*label)
-                .on_click(cx.listener(move |this, _, _, cx| this.reload(i, res, gpu, cx)));
-            if i == self.sample {
+                .on_click(cx.listener(move |this, _, _, cx| this.open_project(i, false, cx)));
+            if i == self.project_index {
                 button = button.primary();
             }
-            samples = samples.child(button);
+            projects = projects.child(button);
         }
         let mut resolutions = div().flex().gap_1();
         for (i, &res) in RESOLUTIONS.iter().enumerate() {
-            let (sample, gpu) = (self.sample, self.use_gpu);
-            let mut button = Button::new(("res", i))
-                .label(format!("{res}²"))
-                .on_click(cx.listener(move |this, _, _, cx| this.reload(sample, res, gpu, cx)));
+            let mut button =
+                Button::new(("res", i)).label(format!("{res}²")).on_click(cx.listener(move |this, _, _, cx| {
+                    this.res = res;
+                    this.evaluate(JobKind::Full, cx);
+                }));
             if res == self.res {
                 button = button.primary();
             }
@@ -592,28 +1021,49 @@ impl Render for Editor {
         }
         let mut devices = div().flex().gap_1();
         for (i, gpu) in [false, true].into_iter().enumerate() {
-            let (sample, res) = (self.sample, self.res);
-            let mut button = Button::new(("device", i))
-                .label(if gpu { "GPU" } else { "CPU" })
-                .on_click(cx.listener(move |this, _, _, cx| this.reload(sample, res, gpu, cx)));
+            let mut button = Button::new(("device", i)).label(if gpu { "GPU" } else { "CPU" }).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.use_gpu = gpu;
+                    this.evaluate(JobKind::Full, cx);
+                }),
+            );
             if gpu == self.use_gpu {
                 button = button.primary();
             }
             devices = devices.child(button);
         }
+        let modified = self.history.is_modified();
 
-        let panel = div()
-            .w(px(280.0))
+        let sidebar = div()
+            .id("sidebar")
+            .w(px(220.0))
             .h_full()
             .flex()
             .flex_col()
             .gap_3()
             .p_4()
+            .overflow_y_scroll()
             .bg(rgb(0x1d1f23))
             .text_color(rgb(0xe6e6e6))
-            .child(div().text_lg().child("OpenTerrain · M2"))
+            .child(div().text_lg().child("OpenTerrain"))
             .child(section("Project"))
-            .child(samples)
+            .child(projects)
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        Button::new("save")
+                            .label(if modified { "Save •" } else { "Save" })
+                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                    )
+                    .child(
+                        Button::new("undo").label("Undo").on_click(cx.listener(|this, _, _, cx| this.undo(false, cx))),
+                    )
+                    .child(
+                        Button::new("redo").label("Redo").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))),
+                    ),
+            )
             .child(section("Resolution"))
             .child(resolutions)
             .child(section("Evaluate on"))
@@ -630,48 +1080,55 @@ impl Render for Editor {
                     .flex()
                     .gap_1()
                     .child(
-                        Button::new("shadows")
-                            .label(if self.shadows { "Shadows on" } else { "Shadows off" })
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        Button::new("shadows").label(if self.shadows { "Shadows on" } else { "Shadows off" }).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.shadows = !this.shadows;
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     )
-                    .child(
-                        Button::new("spin")
-                            .label(if self.spinning { "Stop" } else { "Spin" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.spinning = !this.spinning;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Button::new("spin").label(if self.spinning { "Stop" } else { "Spin" }).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.spinning = !this.spinning;
+                            cx.notify();
+                        }),
+                    )),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x8a8f98))
-                    .child("Drag to orbit, right-drag (or shift-drag) to pan, scroll to zoom."),
-            )
+            .child(div().text_xs().text_color(rgb(0x8a8f98)).child(
+                "Viewport: drag to orbit, right-drag to pan, scroll to zoom. Graph: Tab or double-click to add a \
+                 node, drag between ports to connect, Delete to remove, F to fit.",
+            ))
             .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(0xff6b6b)).child(e)));
 
-        div().flex().size_full().child(panel).child(viewport)
+        let centre = div().flex_1().h_full().flex().flex_col().child(viewport).child(
+            div()
+                .h(relative(0.38))
+                .w_full()
+                .border_t_1()
+                .border_color(rgb(0x30333a))
+                .bg(rgb(0x15171a))
+                .child(self.graph_view.clone()),
+        );
+
+        div().flex().size_full().child(sidebar).child(centre).child(self.render_settings(cx))
     }
 }
 
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1400.0), px(900.0)), cx);
+        gpui_node_graph::init(cx);
+        // gpui-kit binds Tab to focus navigation; inside the graph it opens the
+        // add-node menu (the deeper context wins).
+        cx.bind_keys([KeyBinding::new("tab", gpui_node_graph::actions::OpenCatalog, Some("NodeGraph && !text_entry"))]);
+        gpui_node_graph::set_node_graph_theme(cx, NodeGraphTheme::dark());
+        let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("OpenTerrain".into()),
-                ..Default::default()
-            }),
+            titlebar: Some(TitlebarOptions { title: Some("OpenTerrain".into()), ..Default::default() }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Editor::new(window, cx)))
-            .expect("open window");
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Editor::new(window, cx))).expect("open window");
         cx.activate(true);
     });
 }

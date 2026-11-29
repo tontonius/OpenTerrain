@@ -2445,6 +2445,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-node-graph"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "node-graph-core",
+]
+
+[[package]]
 name = "gpui-pre"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2949,11 +2957,13 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "gpui-node-graph",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "pollster",
  "raw-window-handle",
+ "serde_json",
  "terrain-core",
  "terrain-nodes",
  "terrain-wgpu",
@@ -4176,6 +4186,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "node-graph-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

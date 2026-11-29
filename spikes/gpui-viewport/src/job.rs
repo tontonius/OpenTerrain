@@ -1,0 +1,156 @@
+//! Background evaluation: the editor never evaluates on the UI thread.
+//!
+//! A [`Job`] evaluates one node's heightfield on its own thread, optionally a
+//! quick low-resolution preview first, and hands finished results to the UI
+//! thread, which polls it. Starting a new job cancels the previous one.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use terrain_core::{EvalCache, Gpu, Graph, GridSpec, NodeRegistry, Value, World};
+use viewport::TerrainInfo;
+
+/// What to evaluate.
+#[derive(Clone)]
+pub struct Target {
+    pub graph: Graph,
+    pub world: World,
+    pub node: String,
+    pub port: String,
+}
+
+/// One evaluated heightfield, ready for the viewport.
+pub struct Evaluated {
+    pub value: Value,
+    pub info: TerrainInfo,
+    pub took: Duration,
+}
+
+/// Evaluate `target` at `res` (any thread).
+pub fn evaluate(
+    target: &Target,
+    res: u32,
+    registry: &NodeRegistry,
+    gpu: Option<&Gpu>,
+    cache: Option<&EvalCache>,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&(dyn Fn(f32) + Sync)>,
+) -> anyhow::Result<Evaluated> {
+    let spec = GridSpec::full_world(&target.world, res)?;
+    let start = Instant::now();
+    let mut outputs = terrain_core::evaluate_node(
+        &target.graph,
+        registry,
+        &target.world,
+        spec,
+        &target.node,
+        &terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() },
+    )?;
+    let value = outputs
+        .remove(&target.port)
+        .ok_or_else(|| anyhow::anyhow!("{} has no output {}", target.node, target.port))?;
+    // Submit the queued GPU work here, off the UI thread.
+    if let Some(gpu) = gpu {
+        gpu.flush()?;
+    }
+    let info = TerrainInfo {
+        res,
+        size_m: target.world.size_m[0] as f32,
+        height_range_m: target.world.height_range_m,
+    };
+    Ok(Evaluated { value, info, took: start.elapsed() })
+}
+
+/// Run `f`, turning a panic (wgpu panics on validation errors) into an error.
+pub fn catching<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|panic| {
+        let text = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("unknown panic");
+        Err(anyhow::anyhow!("evaluation panicked: {text}"))
+    })
+}
+
+/// Shared pieces every job needs.
+#[derive(Clone)]
+pub struct Engine {
+    pub registry: Arc<NodeRegistry>,
+    pub cache: Arc<EvalCache>,
+    pub gpu: Option<Gpu>,
+}
+
+/// An evaluation running on a background thread.
+pub struct Job {
+    pub node: String,
+    /// Resolutions evaluated in order (a preview first, then the full one).
+    pub resolutions: Vec<u32>,
+    pub started: Instant,
+    pub cancel: Arc<AtomicBool>,
+    /// Progress of the last pass, 0..1, as `f32` bits.
+    progress: Arc<AtomicU32>,
+    /// Finished evaluations, in order, waiting for the UI thread.
+    pub results: Arc<Mutex<Vec<anyhow::Result<Evaluated>>>>,
+    /// The thread has nothing more to send.
+    pub finished: Arc<AtomicBool>,
+}
+
+impl Job {
+    pub fn start(target: Target, resolutions: Vec<u32>, engine: Engine) -> Self {
+        let job = Self {
+            node: target.node.clone(),
+            resolutions: resolutions.clone(),
+            started: Instant::now(),
+            cancel: Arc::default(),
+            progress: Arc::default(),
+            results: Arc::default(),
+            finished: Arc::default(),
+        };
+        let (cancel, progress, results, finished) =
+            (job.cancel.clone(), job.progress.clone(), job.results.clone(), job.finished.clone());
+        std::thread::spawn(move || {
+            let last = resolutions.len().saturating_sub(1);
+            for (i, res) in resolutions.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let report = |p: f32| progress.store(p.to_bits(), Ordering::Relaxed);
+                let report: Option<&(dyn Fn(f32) + Sync)> = (i == last).then_some(&report);
+                let result = catching(|| {
+                    evaluate(
+                        &target,
+                        res,
+                        &engine.registry,
+                        engine.gpu.as_ref(),
+                        Some(&engine.cache),
+                        Some(&cancel),
+                        report,
+                    )
+                });
+                results.lock().unwrap().push(result);
+            }
+            finished.store(true, Ordering::Release);
+        });
+        job
+    }
+
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
+
+    pub fn take_results(&self) -> Vec<anyhow::Result<Evaluated>> {
+        self.results.lock().unwrap().drain(..).collect()
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}

@@ -1,0 +1,9 @@
+# Vendored gpui-node-graph (see UPSTREAM.md). Its own workspace, like the
+# editor in spikes/gpui-viewport: it needs GPUI (gpui-pre 0.3.14) and a newer
+# toolchain than the engine workspace.
+[workspace]
+members = ["node-graph-core", "gpui-node-graph", "demo"]
+resolver = "3"
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,17 @@
+[package]
+name = "gpui-node-graph-demo"
+publish = false
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-node-graph = { path = "../gpui-node-graph" }
+node-graph-core = { path = "../node-graph-core" }
+
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"

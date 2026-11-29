@@ -1,0 +1,29 @@
+# Upstream: gpui-node-graph
+
+Vendored from [ignition-is-go/gpui-node-graph](https://github.com/ignition-is-go/gpui-node-graph)
+(© gpui-node-graph contributors, Apache-2.0, see `LICENSE`) at commit
+`906c6cca092906dd271dbb47362f21ae9d48d8ef` (2026-09-16).
+
+| Here | Upstream |
+|---|---|
+| `node-graph-core/` | `crates/node-graph-core/` |
+| `gpui-node-graph/` | `crates/gpui-node-graph/` |
+| `demo/` | `examples/demo/` |
+
+Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
+
+## Changes
+
+- Built on gpui-pre 0.3.14 (the GPUI line gpui-kit uses) instead of
+  `gpui-unofficial` 1.16.1, with runtime Metal shaders.
+- Removed the manual `IntoElement` impls for `NodeScaleElement` and
+  `MeasuredElement`: gpui-pre already provides them through a blanket impl.
+- `ScrollWheelEvent` / `on_scroll_wheel` renamed to `ScrollEvent` / `on_scroll`
+  (deprecated names in gpui-pre).
+- Single-key shortcuts (Backspace, R, F) are inactive while the catalog
+  search or an in-node text field has focus (key context `text_entry`), so
+  they no longer swallow typed characters.
+- Manifests no longer inherit from the upstream workspace.
+
+To pull upstream changes, diff upstream against the commit above and apply
+them here by hand.

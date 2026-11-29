@@ -15,8 +15,9 @@ speed, and how the editor feels.
 | M0: wgpu viewport inside GPUI | ✅ Passed |
 | M1: engine GPU nodes on wgpu (Metal) | ✅ Done |
 | M2: real-time viewport | ✅ Target met |
-| M3: editor MVP | ⏳ Not started |
-| M4: erosion | 🚧 In progress: three GPU erosion nodes; multiscale is the most promising so far |
+| M3: editor MVP | 🚧 Node graph, settings panel, undo and background evaluation working |
+| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea; strata, ponds and cell-size scaling still open |
+| M4b: colour and textures | ⏳ Not started (basic colour nodes came with the fork) |
 | M5: release 0.1 | ⏳ Not started |
 
 ## Architecture as built
@@ -66,11 +67,31 @@ A 4096² terrain renders at 120 fps with shadows (p99 9.7 ms). Still basic:
 
 Details: [crates/viewport](crates/viewport/README.md).
 
-### M3: Editor MVP. ⏳ Next after M4's current push
-- Node graph canvas, a panel for editing node settings, save/load, and export.
-- Evaluation on a background thread (it currently blocks the UI for
-  0.05–0.7 s), with low-resolution previews while a slider is dragged.
-- A new edit cancels work still in flight; undo works (`history.rs` upstream).
+### M3: Editor MVP. 🚧 In progress
+The editor lives in `spikes/gpui-viewport` (rename pending). Layout like
+Gaea: viewport on top, node graph below, settings of the selected node on
+the right, projects and render controls on the left.
+- **Node graph:** vendored [gpui-node-graph](vendor/gpui-node-graph/UPSTREAM.md)
+  (Apache-2.0), ported to gpui-pre with small changes. The engine's `Graph`
+  stays the source of truth: the view reports moves, deletions, connection
+  requests and new nodes; the editor applies them, records undo
+  (`terrain_core::History`) and re-syncs the view.
+- **Done:** open sample projects (auto-layout when nodes overlap); select
+  a node to view it; settings panel with sliders (log scale for wide
+  ranges), toggles and choices; connect, disconnect, add (Tab, search),
+  delete; undo/redo; save. Evaluation runs on a background thread with a
+  shared result cache (upstream nodes aren't re-run), a 512² preview
+  before the full resolution, and 256² previews while a slider is dragged.
+- **To do:**
+  - editors for curves, gradients, files and text parameters;
+  - open/save dialogs and new projects (only the samples now), export;
+  - drag previews are misleading for erosion (256² erodes much harder
+    than 2048²; see cell-size scaling in M4);
+  - add-node search ranks description matches above name matches;
+  - double-clicking empty graph space can create the first menu entry
+    straight away (seen with synthetic clicks);
+  - node thumbnails, mask outputs in the viewport, keyboard shortcuts for
+    save/undo outside the graph.
 - **Done when:** alpine_range can be rebuilt from scratch in the UI, and
   dragging a slider takes under 50 ms at preview resolution.
 
@@ -232,6 +253,29 @@ by masks. Two erosion nodes exist so far.
 - `cargo run --release -p openterrain-cli --example transport_trace`: transport
   field statistics per step on a 128² cone (knobs K, KD, FD, STEPS…).
 - `cargo test -p terrain-wgpu`: GPU-vs-CPU parity, determinism.
+
+### M4b: Colour and textures. ⏳ After M3
+Gaea's look depends as much on colour as on erosion: gradients sampled
+from satellite imagery ("SatMaps"), applied through masks from erosion,
+slope, height and curvature, then mixed in layers.
+- **Already here (from the fork):** `colour.colourise` (height or mask
+  through a gradient, with presets), `colour.blend`, `colour.layers` (four
+  masked layers over a base), `colour.image` (import imagery),
+  `output.normal_map`, `data.occlusion` (cavity), `output.splat`. The viewport
+  can show an albedo texture (`set_albedo`); the editor doesn't use it yet.
+- **To build:**
+  - viewport shows a graph's colour output, not only mask-driven
+    placeholder colours;
+  - our own SatMap library: gradients sampled from open imagery (Landsat is
+    public domain, Copernicus Sentinel-2 is free and open), with a browser
+    in the editor. Gaea's own SatMaps are not ours to reuse;
+  - a texture-mask node that combines flow, wear, deposition, slope and
+    cavity into one texture mask, like Gaea's Texture node;
+  - a mixer with more than four layers and blend modes;
+  - colour export alongside heightmaps (PNG/EXR), plus splat maps for
+    engines.
+- **Done when:** the mesa and cone samples, coloured in the editor, read as
+  convincingly as the Gaea reference shots.
 
 ### M5: Release 0.1
 - Final name and icon; a signed, notarized macOS build.

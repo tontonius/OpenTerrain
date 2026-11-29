@@ -1,0 +1,15 @@
+[package]
+name = "gpui-node-graph"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Native and WebAssembly node-graph editor for GPUI"
+repository = "https://github.com/ignition-is-go/gpui-node-graph"
+
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+node-graph-core = { path = "../node-graph-core" }
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
