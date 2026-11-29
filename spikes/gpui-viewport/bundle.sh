@@ -5,6 +5,10 @@ cd "$(dirname "$0")"
 cargo build --release
 APP=target/OpenTerrainM0.app
 mkdir -p "$APP/Contents/MacOS"
+# Copy to a new file rather than over the old one: macOS caches a binary's
+# code signature per file, so overwriting it in place gets the new build
+# killed at launch with "Code Signature Invalid".
+rm -f "$APP/Contents/MacOS/gpui-viewport-spike"
 cp target/release/gpui-viewport-spike "$APP/Contents/MacOS/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -17,4 +21,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# Sign the bundle ad hoc so the signature covers Info.plist too.
+codesign --force --sign - "$APP"
 echo "$APP"
