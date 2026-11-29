@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use gpui_node_graph::core::{
     Connection, GraphSnapshot, GraphState, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
 };
-use gpui_node_graph::{CatalogPort, NodeCatalogItem, NodeGraph, RoutingMode};
+use gpui_node_graph::style::{Color, DotShape, NodeGraphTheme};
+use gpui_node_graph::{CatalogPort, NodeCatalogItem, NodeGraph, PortTypeStyle, RoutingMode};
 use terrain_core::node::PortDef;
 use terrain_core::node::PortType;
 use terrain_core::{FieldUnit, Graph, NodeRegistry};
@@ -40,6 +41,7 @@ impl From<RoutingMode> for WireStyle {
 
 pub fn configure(view: &mut NodeGraph<Kind>, preferences: GraphPreferences) {
     view.config.routing = preferences.wire_style.routing();
+    view.config.tint_port_types = preferences.tint_port_types;
     view.config.catalog_width = Some(preferences.picker_width.pixels());
     view.config.catalog_descriptions = preferences.picker_descriptions;
     view.config.catalog_on_port_drop = preferences.picker_on_port_drop;
@@ -49,6 +51,18 @@ pub fn configure(view: &mut NodeGraph<Kind>, preferences: GraphPreferences) {
 /// An engine port type, as the view sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kind(PortType, Option<FieldUnit>);
+
+pub fn port_style(kind: &Kind, theme: &NodeGraphTheme) -> PortTypeStyle {
+    let (shape, dark, light) = match kind.0 {
+        PortType::Heightfield => (DotShape::Circle, 0x5ac8fa, 0x036590),
+        PortType::Mask => (DotShape::Diamond, 0xfbbf60, 0x955000),
+        PortType::ScalarField => (DotShape::Square, 0xbea5fa, 0x6741a5),
+        PortType::ColorMap => (DotShape::Hexagon, 0xf69ac2, 0xa32863),
+        PortType::PointSet => (DotShape::Triangle, 0x91d978, 0x3e6e1c),
+    };
+    let light_surface = theme.node.background.rgb >= 0x808080;
+    PortTypeStyle { shape, color: Color::rgb(if light_surface { light } else { dark }) }
+}
 
 impl From<&PortDef> for Kind {
     fn from(port: &PortDef) -> Self {
@@ -66,9 +80,14 @@ impl ViewPortType for Kind {
         match self.0 {
             PortType::Heightfield => "Heightfield",
             PortType::Mask => "Mask",
-            PortType::ScalarField => "Scalar field",
+            PortType::ScalarField => {
+                return self.1.map_or_else(
+                    || "Scalar field".into(),
+                    |unit| format!("Scalar field ({})", unit.label()),
+                );
+            }
             PortType::ColorMap => "Colour map",
-            PortType::PointSet => "Points",
+            PortType::PointSet => "Point set",
         }
         .into()
     }
@@ -324,6 +343,16 @@ fn clear_drop_position(graph: &ViewGraph, node: &str, drop: Point) -> Option<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_port_labels_expose_the_units_used_for_compatibility() {
+        let temperature = Kind(PortType::ScalarField, Some(FieldUnit::Celsius));
+        let rainfall = Kind(PortType::ScalarField, Some(FieldUnit::MillimetresPerYear));
+        assert_eq!(temperature.type_label(), "Scalar field (°C)");
+        assert_eq!(rainfall.type_label(), "Scalar field (mm/yr)");
+        assert!(Kind::compatible(&temperature, &temperature));
+        assert!(!Kind::compatible(&temperature, &rainfall));
+    }
 
     #[test]
     fn ids_round_trip() {

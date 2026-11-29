@@ -128,6 +128,8 @@ pub fn apply_appearance(appearance: ThemePreference, window: &Window, cx: &mut A
     graph.node.header_border_bottom.color = Color::rgb(p.border);
     graph.node.header_color = Color::rgb(p.text);
     graph.anchor.label_color = Color::rgb(p.muted);
+    graph.anchor.dot_size = 10.0;
+    graph.anchor.label_compatible_color = Color::rgb(p.text);
     graph.node.outline_selected.color = Color::rgb(p.accent);
     for shadow in &mut graph.node.shadow_selected {
         shadow.color.rgb = p.accent;

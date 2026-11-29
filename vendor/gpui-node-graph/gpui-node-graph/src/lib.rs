@@ -988,6 +988,13 @@ pub struct AnchorPresentation {
     pub multi: bool,
 }
 
+/// The shape and theme-aware colour for a family of port types.
+#[derive(Clone, Copy)]
+pub struct PortTypeStyle {
+    pub shape: style::DotShape,
+    pub color: style::Color,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorldPortVisualState {
     pub connected: bool,
@@ -1162,6 +1169,8 @@ pub struct EditorConfig {
     pub catalog_descriptions: bool,
     pub catalog_on_port_drop: bool,
     pub wire_drop_insertion: bool,
+    /// Tint default sockets and outgoing wires using the optional port type style.
+    pub tint_port_types: bool,
     pub mutation_mode: MutationMode,
 }
 impl Default for EditorConfig {
@@ -1189,6 +1198,7 @@ impl Default for EditorConfig {
             catalog_descriptions: true,
             catalog_on_port_drop: false,
             wire_drop_insertion: false,
+            tint_port_types: false,
             mutation_mode: MutationMode::Uncontrolled,
         }
     }
@@ -2080,6 +2090,7 @@ pub struct NodeGraph<
     hovered_node: Option<N>,
     hovered_port: Option<P>,
     port_presentations: HashMap<P, AnchorPresentation>,
+    port_type_style: Option<fn(&T, &NodeGraphTheme) -> PortTypeStyle>,
     port_match_key: Option<PortMatchKey<T, N, P>>,
     draft: Option<DraftConnection<P, C>>,
     catalog: Vec<NodeCatalogItem<T>>,
@@ -2184,6 +2195,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             hovered_node: None,
             hovered_port: None,
             port_presentations: HashMap::new(),
+            port_type_style: None,
             port_match_key: None,
             draft: None,
             catalog: Vec::new(),
@@ -2680,6 +2692,20 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         self.catalog = catalog;
         self.catalog_menu = None;
         cx.notify();
+    }
+
+    /// Style typed sockets and optionally tint their outgoing wires.
+    pub fn with_port_type_style(mut self, style: fn(&T, &NodeGraphTheme) -> PortTypeStyle) -> Self {
+        self.port_type_style = Some(style);
+        self
+    }
+
+    fn port_type_color(&self, id: &P, theme: &NodeGraphTheme) -> Option<style::Color> {
+        if !self.config.tint_port_types {
+            return None;
+        }
+        let port = self.graph.ports.get(id)?;
+        Some((self.port_type_style?)(&port.kind, theme).color)
     }
 
     pub fn with_anchor_presentations(
@@ -6394,6 +6420,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     route?.clone(),
                     self.graph.selected_connections.contains(&connection.id) || drop_target,
                     false,
+                    self.port_type_color(&connection.source, &theme),
                 ))
             })
             .collect();
@@ -6426,7 +6453,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
         wires.extend(
             dangling_stubs
                 .iter()
-                .map(|(route, _)| (route.clone(), false, true)),
+                .map(|(route, _)| (route.clone(), false, true, None)),
         );
 
         let automap_mapping = self.multi_connection_preview();
@@ -6497,9 +6524,12 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
         let selected_wire_color: gpui::Hsla = rgb(theme.connection.stroke_selected.rgb)
             .opacity(theme.connection.stroke_selected.alpha)
             .into();
-        let draft_color: gpui::Hsla = rgb(theme.connection.stroke_draft.rgb)
-            .opacity(theme.connection.stroke_draft.alpha)
-            .into();
+        let draft_color = self
+            .draft
+            .as_ref()
+            .and_then(|draft| self.port_type_color(&draft.origin, &theme))
+            .unwrap_or(theme.connection.stroke_draft);
+        let draft_color: gpui::Hsla = rgb(draft_color.rgb).opacity(draft_color.alpha).into();
         let wire_width = viewport.scale_length(theme.connection.stroke_width);
         let selected_wire_width = viewport.scale_length(theme.connection.stroke_width_selected);
         let dangling_color: gpui::Hsla = rgb(0xef4444).into();
@@ -6553,7 +6583,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         }
                     });
                 });
-                for (route, selected, dangling) in &wires {
+                for (route, selected, dangling, type_color) in &wires {
                     let projected = route
                         .iter()
                         .map(|point| viewport.world_to_screen(*point))
@@ -6562,6 +6592,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         dangling_color
                     } else if *selected {
                         selected_wire_color
+                    } else if let Some(color) = type_color {
+                        rgb(color.rgb).opacity(color.alpha * 0.74).into()
                     } else {
                         wire_color
                     };
@@ -7815,6 +7847,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .is_some()
             });
             let presentation = self.port_presentation(&port.id);
+            let type_style = self.port_type_style.map(|style| style(&port.kind, &theme));
             let mut port_paint = resolved_port_paint(
                 &theme.anchor,
                 connected,
@@ -7832,8 +7865,15 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 port_paint.stroke = color;
                 port_paint.fill = color;
             }
+            if let Some(style) = type_style.filter(|_| self.config.tint_port_types) {
+                port_paint.stroke = style.color;
+                if port_paint.fill != style::Color::TRANSPARENT {
+                    port_paint.fill = style.color;
+                }
+            }
             let shape = presentation
                 .dot_shape
+                .or(type_style.map(|style| style.shape))
                 .unwrap_or(theme.anchor.default_dot_shape);
             let world_dot_radius = theme.anchor.dot_size * 0.5;
             if presentation.multi {
@@ -7886,7 +7926,6 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             }
             let dot_size = viewport.scale_length(theme.anchor.dot_size);
             let dot_radius = dot_size * 0.5;
-            let label_gap = dot_radius + viewport.scale_length(theme.anchor.row_gap);
             let compatible_glow = if port_paint.glow {
                 theme
                     .anchor
@@ -7907,13 +7946,18 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             };
             let row_padding_x = viewport.scale_length(theme.anchor.row_padding_x);
             let row_padding_y = viewport.scale_length(theme.anchor.row_padding_y);
-            let label_x = if port.direction == PortDirection::Input {
-                position.x + dot_radius - row_padding_x
+            let node = &self.graph.nodes[&port.node];
+            let node_width = self.resolved_node_size(&node.id).unwrap_or(node.size).width;
+            let center =
+                viewport.world_to_screen(node.position).x + viewport.scale_length(node_width * 0.5);
+            let half_gap = viewport.scale_length(4.0);
+            let (label_x, label_width) = if port.direction == PortDirection::Input {
+                let left = position.x + dot_radius - row_padding_x;
+                (left, center - half_gap - left)
             } else {
-                position.x - 80.0 - label_gap - row_padding_x
+                let left = center + half_gap;
+                (left, position.x - dot_radius + row_padding_x - left)
             };
-            let label_width =
-                80.0 + viewport.scale_length(theme.anchor.row_gap) + row_padding_x * 2.0;
             let row_height = viewport.scale_length(theme.anchor.row_height) + row_padding_y * 2.0;
             let draft_active = self.draft.is_some();
             let label_right_id = id.clone();
@@ -7924,7 +7968,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 .absolute()
                 .left(px(label_x))
                 .top(px(position.y - row_height * 0.5))
-                .w(px(label_width))
+                .w(px(label_width.max(0.0)))
                 .h(px(row_height))
                 .flex()
                 .items_center()
@@ -7980,7 +8024,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             }),
                         )
                 })
-                .child(port.label.clone());
+                .child(
+                    div().min_w_0().max_w_full().overflow_hidden().text_ellipsis().child(port.label.clone()),
+                );
             let dot_up_theme = Arc::clone(&theme);
             root = root.child(label_element).child(
                 div()
@@ -8862,7 +8908,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             .children(only_port.map(|index| {
                                 div().text_size(px(10.0))
                                     .text_color(rgb(menu_style.port_color.rgb).opacity(menu_style.port_color.alpha))
-                                    .child(item.ports[index].label.clone())
+                                    .child(catalog_port_label(&item.ports[index], self.port_type_style.is_some()))
                             })),
                     )
                     .children((self.config.catalog_descriptions && !item.description.is_empty()).then(|| {
@@ -8903,12 +8949,15 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             PortDirection::Input => "› ",
                             PortDirection::Output => "‹ ",
                         };
-                        let label = format!("{direction}{}", port.label);
+                        let label = format!(
+                            "{direction}{}",
+                            catalog_port_label(port, self.port_type_style.is_some())
+                        );
                         list_element = list_element.child(
                             div()
                                 .id(format!("catalog-port-{item_id}-{port_index}"))
                                 .role(gpui::Role::MenuItem)
-                                .aria_label(port.label.clone())
+                                .aria_label(label.clone())
                                 .ml(px(20.0))
                                 .mr(px(4.0))
                                 .pl(px(12.0))
@@ -8959,20 +9008,30 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .unwrap_or(port.position),
             );
             let type_label = port.kind.type_label();
-            let label = if port.direction == PortDirection::Output
+            let label = if self.port_type_style.is_some() {
+                let direction = if port.direction == PortDirection::Input {
+                    "Input"
+                } else {
+                    "Output"
+                };
+                format!("{} · {direction} · {type_label}", port.label)
+            } else if port.direction == PortDirection::Output
                 && !port.label.eq_ignore_ascii_case(&type_label)
             {
                 format!("{} ({type_label})", port.label)
             } else {
                 type_label
             };
-            let width = label.chars().count() as f32 * 6.0 + 12.0;
+            let canvas_width = f32::from(self.canvas_bounds.get().size.width);
+            let width =
+                (label.chars().count() as f32 * 6.0 + 12.0).min((canvas_width - 8.0).max(0.0));
             let dot_radius = viewport.scale_length(theme.anchor.dot_size * 0.5);
             let left = if port.direction == PortDirection::Output {
                 position.x - dot_radius - 12.0 - width
             } else {
                 position.x + dot_radius + 12.0
-            };
+            }
+            .clamp(4.0, (canvas_width - width - 4.0).max(4.0));
             let border = theme.anchor.tooltip_border;
             let background = theme.anchor.tooltip_background;
             let color = theme.anchor.tooltip_color;
@@ -9299,6 +9358,14 @@ fn resolved_port_paint(
             1.0
         },
         glow: source || compatible,
+    }
+}
+
+fn catalog_port_label<T: PortType>(port: &CatalogPort<T>, show_type: bool) -> String {
+    if show_type {
+        format!("{} · {}", port.label, port.kind.type_label())
+    } else {
+        port.label.clone()
     }
 }
 

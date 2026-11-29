@@ -53,7 +53,7 @@ use viewport::{Camera, Lighting};
 use graph_view::Kind;
 use job::{Engine, Evaluated, Job, Target};
 use preferences::{EvaluationDevice, PreferenceStore};
-use preferences_view::OpenPreferences;
+use preferences_view::{OpenPreferences, PreferencesView};
 use number_field::{NumberEdit, NumberField, NumberRange};
 use renderer::Renderer;
 use workspace::{Pane, WorkspaceLayout};
@@ -216,6 +216,7 @@ enum JobKind {
 
 struct Editor {
     preferences: Entity<PreferenceStore>,
+    preferences_view: Entity<PreferencesView>,
     workspace: WorkspaceLayout,
     workspace_resize: Option<PaneResize>,
     renderer: Rc<RefCell<Renderer>>,
@@ -318,6 +319,7 @@ impl Editor {
         let use_gpu = store.device() == EvaluationDevice::Gpu;
         ui::apply_appearance(defaults.appearance.theme, window, cx);
         let preferences = cx.new(|_| store);
+        let preferences_view = cx.new(|cx| PreferencesView::new(preferences.clone(), cx));
         let mut previous_theme = defaults.appearance.theme;
         let mut previous_graph = defaults.graph;
         let mut previous_follow = defaults.viewport.follow_selection;
@@ -376,6 +378,7 @@ impl Editor {
         let graph_view = cx.new(|cx| {
             let mut view = NodeGraph::new(GraphState::default(), cx)
                 .with_catalog(catalog)
+                .with_port_type_style(graph_view::port_style)
                 .with_wire_drop_filter(graph_view::can_insert_on_wire);
             graph_view::configure(&mut view, defaults.graph);
             view
@@ -403,6 +406,7 @@ impl Editor {
         let camera = renderer.viewport.default_camera();
         let mut editor = Self {
             preferences,
+            preferences_view,
             workspace: defaults.workspace,
             workspace_resize: None,
             spinning: bench.is_some(),
@@ -1294,7 +1298,7 @@ impl Render for Editor {
                 .accessibility_label("Settings")
                 .tooltip("Settings (⌘,)")
                 .on_click(cx.listener(|this, _, window, cx| {
-                    preferences_view::open(this.preferences.clone(), window, cx);
+                    preferences_view::open(this.preferences_view.clone(), window, cx);
                 }))
         };
 
@@ -1534,8 +1538,8 @@ fn main() {
             let editor = editor.clone();
             cx.defer(move |cx| {
                 let Some(editor) = editor.upgrade() else { return };
-                let store = editor.read(cx).preferences.clone();
-                let _ = window.update(cx, |_, window, cx| preferences_view::open(store, window, cx));
+                let view = editor.read(cx).preferences_view.clone();
+                let _ = window.update(cx, |_, window, cx| preferences_view::open(view, window, cx));
             });
         });
         cx.activate(true);

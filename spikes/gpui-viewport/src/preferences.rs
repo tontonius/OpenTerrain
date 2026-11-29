@@ -121,6 +121,7 @@ impl PickerWidth {
 #[serde(default)]
 pub struct GraphPreferences {
     pub wire_style: WireStyle,
+    pub tint_port_types: bool,
     pub insert_on_wire: bool,
     pub picker_on_port_drop: bool,
     pub picker_descriptions: bool,
@@ -131,6 +132,7 @@ impl Default for GraphPreferences {
     fn default() -> Self {
         Self {
             wire_style: WireStyle::default(),
+            tint_port_types: true,
             insert_on_wire: true,
             picker_on_port_drop: true,
             picker_descriptions: false,
@@ -161,6 +163,18 @@ impl Default for AppearancePreferences {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsPage {
+    Viewport,
+    #[serde(rename = "node_graph")]
+    Graph,
+    Evaluation,
+    #[default]
+    #[serde(other)]
+    Appearance,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -169,6 +183,7 @@ pub struct Preferences {
     pub graph: GraphPreferences,
     pub evaluation: EvaluationPreferences,
     pub workspace: WorkspaceLayout,
+    pub settings_page: SettingsPage,
 }
 
 pub struct PreferenceStore {
@@ -279,6 +294,7 @@ mod tests {
         assert_eq!(values.graph, GraphPreferences::default());
         assert_eq!(values.graph.wire_style, WireStyle::Curved);
         assert_eq!(values.evaluation, EvaluationPreferences::default());
+        assert_eq!(values.settings_page, SettingsPage::Appearance);
     }
 
     #[test]
@@ -296,6 +312,7 @@ mod tests {
 
         store.change(|values| values.appearance.theme = ThemePreference::System);
         store.change(|values| values.graph.wire_style = WireStyle::AutoRoute);
+        store.change(|values| values.settings_page = SettingsPage::Graph);
         assert_eq!(store.resolution(), 1536);
         assert_eq!(store.device(), EvaluationDevice::Cpu);
 

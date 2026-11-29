@@ -1,28 +1,21 @@
 //! Native settings dialog and its category navigation.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, WindowExt as _};
 use gpui_kit::*;
 
 use crate::preferences::{
-    EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, TerrainLook, ThemePreference,
-    WireStyle,
+    EvaluationDevice, PickerWidth, PreferenceStore, Preferences, Resolution, SettingsPage, TerrainLook,
+    ThemePreference, WireStyle,
 };
 use crate::ui::{self, Palette};
 
 actions!(openterrain, [OpenPreferences]);
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Category {
-    #[default]
-    Appearance,
-    Viewport,
-    Graph,
-    Evaluation,
-}
-
-impl Category {
+impl SettingsPage {
     const ALL: [Self; 4] = [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation];
 
     fn label(self) -> &'static str {
@@ -44,20 +37,16 @@ impl Category {
     }
 }
 
-pub fn open(store: Entity<PreferenceStore>, window: &mut Window, cx: &mut App) {
+pub fn open(view: Entity<PreferencesView>, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
-    let view = cx.new(|cx| {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        PreferencesView { store, category: Category::default() }
-    });
     ui::open_modal(window, cx, move |dialog, _, _| {
         dialog
-            .w(px(760.0))
+            .w(px(1040.0))
             .p_0()
             .overflow_hidden()
-            .overlay_closable(false)
+            .overlay_closable(true)
             .title(div().px_5().h(px(46.0)).flex().items_center().child("Settings"))
             .content({
                 let view = view.clone();
@@ -66,12 +55,19 @@ pub fn open(store: Entity<PreferenceStore>, window: &mut Window, cx: &mut App) {
     });
 }
 
-struct PreferencesView {
+pub struct PreferencesView {
     store: Entity<PreferenceStore>,
-    category: Category,
+    page: SettingsPage,
+    scroll: HashMap<SettingsPage, ScrollHandle>,
 }
 
 impl PreferencesView {
+    pub fn new(store: Entity<PreferenceStore>, cx: &mut Context<Self>) -> Self {
+        let page = store.read(cx).values.settings_page;
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self { store, page, scroll: HashMap::new() }
+    }
+
     fn toggle(
         &self,
         id: &'static str,
@@ -253,6 +249,19 @@ impl PreferencesView {
             ))
             .child(row("Add Node width", "Choose the width of the node picker.", width, p))
             .child(row(
+                "Colour ports and wires by type",
+                "Match each wire to its source port. Hover a socket to see its type and units.",
+                self.toggle(
+                    "tint-port-types",
+                    "Colour ports and wires by type",
+                    values.graph.tint_port_types,
+                    |preferences, checked| preferences.graph.tint_port_types = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
                 "Node descriptions",
                 "Show descriptions under node names in the picker.",
                 self.toggle(
@@ -329,45 +338,47 @@ impl Render for PreferencesView {
         let values = store.values;
         let error = store.error.clone();
         let size = window.viewport_size();
-        let compact = size.width < px(620.0);
+        let compact = size.width < px(740.0);
         let mut nav =
             div().flex().flex_shrink_0().gap_1().p_3().bg(rgb(p.canvas)).border_color(rgb(p.border));
-        nav = if compact { nav.flex_wrap().border_b_1() } else { nav.flex_col().w(px(178.0)).border_r_1() };
-        for (i, category) in Category::ALL.into_iter().enumerate() {
-            let label = category.label();
-            let mut item = ui::button(("settings-category", i)).ghost().h(px(34.0)).icon(category.icon());
+        nav = if compact { nav.flex_wrap().border_b_1() } else { nav.flex_col().w(px(200.0)).border_r_1() };
+        for (i, page) in SettingsPage::ALL.into_iter().enumerate() {
+            let label = page.label();
+            let mut item = ui::button(("settings-category", i)).ghost().h(px(34.0)).icon(page.icon());
             if compact {
                 item = item.label(label);
             } else {
                 item = item.w_full().accessibility_label(label).child(div().flex_1().child(label));
             }
-            nav = nav.child(ui::choice(item, self.category == category).on_click(cx.listener(
+            nav = nav.child(ui::choice(item, self.page == page).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.category = category;
+                    this.page = page;
+                    this.change(|values| values.settings_page = page, cx);
                     cx.notify();
                 },
             )));
         }
-        let controls = match self.category {
-            Category::Appearance => self.appearance(values, p, cx),
-            Category::Viewport => self.viewport(values, p, cx),
-            Category::Graph => self.graph(values, p, cx),
-            Category::Evaluation => self.evaluation(store, p, cx),
+        let controls = match self.page {
+            SettingsPage::Appearance => self.appearance(values, p, cx),
+            SettingsPage::Viewport => self.viewport(values, p, cx),
+            SettingsPage::Graph => self.graph(values, p, cx),
+            SettingsPage::Evaluation => self.evaluation(store, p, cx),
         };
         let body = div()
-            .id(self.category.label())
+            .id(self.page.label())
             .flex_1()
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(self.scroll.entry(self.page).or_default())
             .px_5()
             .py_4()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).pb_2().child(self.category.label()))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).pb_2().child(self.page.label()))
             .child(controls)
             .children(error.map(|message| div().pt_4().text_sm().text_color(rgb(p.error)).child(message)));
         let content = div()
             .flex()
-            .h(px(390.0).min((size.height - px(110.0)).max(px(0.0))))
+            .h(px(620.0).min((size.height - px(112.0)).max(px(0.0))))
             .border_t_1()
             .border_color(rgb(p.border))
             .text_color(rgb(p.text))
