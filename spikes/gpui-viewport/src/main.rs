@@ -416,7 +416,8 @@ impl Editor {
             let mut view = NodeGraph::new(GraphState::default(), cx)
                 .with_catalog(catalog)
                 .with_port_type_style(graph_view::port_style)
-                .with_wire_drop_filter(graph_view::can_insert_on_wire);
+                .with_wire_drop_filter(graph_view::can_insert_on_wire)
+                .with_catalog_matcher(graph_view::catalog_score);
             graph_view::configure(&mut view, defaults.graph);
             view
         });

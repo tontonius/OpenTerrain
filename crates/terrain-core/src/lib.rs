@@ -24,6 +24,7 @@ pub mod params;
 pub mod plant_export;
 pub mod preset;
 pub mod project;
+pub mod search;
 pub mod session;
 pub mod species;
 pub mod tiled;

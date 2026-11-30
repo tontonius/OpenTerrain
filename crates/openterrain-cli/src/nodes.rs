@@ -45,12 +45,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let words: Vec<String> = search.iter().flat_map(|s| s.split_whitespace().map(String::from)).collect();
-    schemas.retain(|s| {
-        let hay = format!("{} {} {} {}", s.type_id, s.label, s.category, s.description).to_lowercase();
-        category.as_ref().is_none_or(|c| s.category.to_lowercase() == *c)
-            && words.iter().all(|w| hay.contains(w.as_str()))
-    });
+    // Ranked as in the editor's add-node menu: best category first, best
+    // match first within it.
+    let query = search.join(" ");
+    schemas.retain(|s| category.as_ref().is_none_or(|c| s.category.to_lowercase() == *c));
+    let scored: Vec<(&str, Option<u32>)> = schemas
+        .iter()
+        .map(|s| {
+            let fields = terrain_core::search::Fields {
+                label: &s.label,
+                id: &s.type_id,
+                category: &s.category,
+                keywords: &[],
+                description: &s.description,
+            };
+            (s.category.as_str(), terrain_core::search::score(&query, &fields))
+        })
+        .collect();
+    let schemas: Vec<&NodeSchema> = terrain_core::search::order_grouped(&scored)
+        .into_iter()
+        .map(|i| schemas[i])
+        .collect();
 
     if json {
         println!("{}", serde_json::to_string_pretty(&schemas).map_err(|e| e.to_string())?);
@@ -60,7 +75,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("no node matches".into());
     }
     let mut last = "";
-    for s in &schemas {
+    for s in schemas.iter() {
         if s.category != last {
             println!("{}:", if s.category.is_empty() { "Other" } else { &s.category });
             last = &s.category;

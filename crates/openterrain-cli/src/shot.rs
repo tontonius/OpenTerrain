@@ -23,6 +23,59 @@ pub struct ShotOptions {
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub zoom: f32,
+    /// The heightfield a colour map is draped over, as `NODE[.PORT]`.
+    pub height: Option<String>,
+}
+
+/// The heightfield to drape colour map `node` over, and why it was chosen:
+/// - `--height`, when given;
+/// - otherwise the most downstream exported heightfield the colour map is built
+///   from: normally the finished terrain, where the nearest heightfield
+///   upstream may be an intermediate (a Combine of two masks, a Lakes node
+///   before the Snow node);
+/// - otherwise the nearest heightfield upstream.
+fn drape_height(
+    project: &Project,
+    registry: &terrain_core::NodeRegistry,
+    node: &str,
+    explicit: Option<&str>,
+) -> Result<(String, String, &'static str), String> {
+    use terrain_core::PortType;
+    let heightfield_port = |n: &str, port: Option<&str>| -> Option<String> {
+        let schema = registry.schema(&project.graph.node(n)?.type_id)?;
+        match port {
+            Some(k) => schema.output(k).filter(|o| o.ty == PortType::Heightfield).map(|o| o.key.clone()),
+            None => schema.outputs.iter().find(|o| o.ty == PortType::Heightfield).map(|o| o.key.clone()),
+        }
+    };
+    if let Some(h) = explicit {
+        let (n, p) = crate::split_port(h);
+        if project.graph.node(&n).is_none() {
+            return Err(format!("--height: no node {n}"));
+        }
+        let port = heightfield_port(&n, p.as_deref())
+            .ok_or_else(|| format!("--height: {h} is not a heightfield output"))?;
+        return Ok((n, port, "--height"));
+    }
+    let upstream = project.graph.upstream(node);
+    let candidates: Vec<(String, String)> = project
+        .exports
+        .iter()
+        .filter(|e| upstream.contains(&e.node))
+        .filter(|e| heightfield_port(&e.node, Some(&e.port)).is_some())
+        .map(|e| (e.node.clone(), e.port.clone()))
+        .collect();
+    let downstream_most = candidates
+        .iter()
+        .find(|(c, _)| !candidates.iter().any(|(o, _)| o != c && project.graph.upstream(o).contains(c)));
+    if let Some((n, p)) = downstream_most {
+        return Ok((n.clone(), p.clone(), "the exported terrain it is built from"));
+    }
+    let (n, p) = project
+        .graph
+        .base_heightfield(registry, node)
+        .ok_or_else(|| format!("{node} is not built on a heightfield; pass --height NODE.PORT"))?;
+    Ok((n, p, "the nearest heightfield upstream"))
 }
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -76,18 +129,19 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     // A colour map is draped over the heightfield it is built on.
     let colour = picked.color().cloned();
     if colour.is_some() {
-        let (base, base_port) = project
-            .graph
-            .base_heightfield(&registry, &node)
-            .ok_or_else(|| format!("{node} is not built on a heightfield"))?;
+        let (base, base_port, why) = drape_height(project, &registry, &node, o.height.as_deref())?;
+        eprintln!("draping {node}'s colours over {base}.{base_port} ({why}; choose another with --height NODE.PORT)");
         outputs = eval(&base)?;
         port = Some(base_port);
+    } else if o.height.is_some() {
+        return Err("--height only applies when the shot shows a colour map".into());
     }
     let value = match &port {
         Some(k) => outputs.get(k).ok_or_else(|| format!("no output {k:?}"))?,
         None => outputs.values().next().ok_or("node produced no outputs")?,
     };
-    eprintln!("evaluated {node} at {}² in {:.2?}", o.res, started.elapsed());
+    let on = if o.gpu { "GPU" } else { "CPU" };
+    eprintln!("evaluated {node} at {}² on the {on} in {:.2?}", o.res, started.elapsed());
     {
         let g = value.grid();
         let (lo, hi) = g.min_max();
@@ -166,7 +220,8 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     if let Some(p) = o.pitch {
         camera.pitch = p.to_radians();
     }
-    camera.zoom(o.zoom);
+    // --zoom is a magnification: 2 = twice as close, 0.5 = twice as far.
+    camera.zoom(1.0 / o.zoom.max(0.01));
 
     let (w, h) = o.size;
     let target = device.create_texture(&wgpu::TextureDescriptor {

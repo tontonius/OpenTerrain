@@ -119,7 +119,6 @@ the right, projects and render controls on the left.
   - drag previews of multiscale now match full resolution (see "Scale
     and previews" in M4); fluvial and transport previews still erode
     differently from 2048²;
-  - add-node search ranks description matches above name matches;
   - double-clicking empty graph space can create the first menu entry
     straight away (seen with synthetic clicks);
   - node thumbnails, a 2D map view, a value readout under the cursor,
@@ -341,7 +340,7 @@ layer, so Layers into SatMap paints strata colour bands.
    `reference/gaea/`.
 
 **Tools for this work**
-- `openterrain shot <project> <out.png> --res N --gpu [--node ID] [--set NODE.PARAM=VALUE ...] [--snow 1] [--pitch DEG] [--zoom F]`.
+- `openterrain shot <project> <out.png> --res N [--node ID] [--set NODE.PARAM=VALUE ...] [--snow none] [--pitch DEG] [--zoom F]` (GPU by default; `--zoom` magnifies).
   Pointed at a colour node, it drapes the colour over the heightfield the
   node is built on.
 - `cargo run --release -p openterrain-cli --example fluvial_health`: drainage

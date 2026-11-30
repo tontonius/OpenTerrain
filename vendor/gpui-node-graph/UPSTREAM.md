@@ -34,6 +34,9 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
   `with_wire_drop_filter` let the host approve wires. An approved drop emits
   `NodeDroppedOnConnection`, and the host commits the move and rewiring
   together.
+- `with_catalog_matcher`: the host can score catalog search results; they are
+  then ranked (categories by their best match, items by score) instead of
+  substring-filtered in catalog order. OpenTerrain plugs in its node search.
 - `RoutingChanged` is emitted when the user cycles the connection style (R),
   so the host can persist it.
 

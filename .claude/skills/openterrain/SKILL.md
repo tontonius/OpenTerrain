@@ -22,7 +22,8 @@ cargo build --release -p openterrain-cli
 OT=target/release/openterrain
 ```
 
-`$OT help` prints every command and flag.
+`$OT help` prints every command and flag, including what each `shot` option
+means.
 
 ## The loop
 
@@ -38,7 +39,8 @@ OT=target/release/openterrain
 4. **Measure**: `$OT stats <project>`. It gives height, slope and change
    numbers.
 5. **Look**: `$OT render <project> out.png`, then open the PNG with the Read
-   tool. Use `shot` for a 3D view.
+   tool. Point `render` at any output: it writes the image that suits its type
+   (see "Seeing outputs"). Use `shot` for a 3D view.
 6. Adjust and repeat. To try a value without saving it, pass
    `--set NODE.PARAM=VALUE` to `render` or `stats`.
 
@@ -52,8 +54,9 @@ each of those.
 | Command | What it does |
 |---|---|
 | `nodes [WORD\|TYPE] [--category C] [--json]` | Searches the catalogue, or shows one type in full |
-| `info P` | Shows the world, nodes, parameters that differ from defaults, links and exports |
+| `info P` | Shows the world, nodes, parameters that differ from defaults, links in and out, and exports |
 | `new P [--size M] [--height MAX\|MIN,MAX] [--seed N] [--force]` | Creates an empty project |
+| `world P [--size M] [--height MAX\|MIN,MAX] [--seed N]` | Shows the world, or changes its size, height range or seed |
 | `add P TYPE [--from N[.PORT]] [--into N[.PORT]] [--set K=V ...] [--at X,Y]` | Adds a node and **prints its id** on stdout |
 | `connect P FROM[.PORT] TO[.PORT]` | Connects two nodes, replacing whatever fed that input |
 | `disconnect P NODE.PORT` | Frees an input |
@@ -62,8 +65,8 @@ each of those.
 | `export P NODE[.PORT] [--format png16\|exr32] [--off]` | Marks an output; `render` and `stats` default to the first one |
 | `validate P [--json]` | Lists errors, warnings and notes; exits 1 on errors |
 | `stats P [--node N] [--port K] [--res N] [--diff N[.PORT]] [--json]` | Measures an output |
-| `render P OUT.png [--res N] [--node N] [--port K] [--png16]` | Writes a hillshade, or a 16-bit heightmap |
-| `shot P OUT.png [--res N] [--yaw D] [--pitch D] [--sun AZ,EL] ...` | Writes a 3D view (add `--gpu` for speed) |
+| `render P OUT.png [--res N] [--node N] [--port K] [--png16] [--hillshade]` | Writes an image of one output, chosen by its type |
+| `shot P OUT.png [--res N] [--node N] [--height N.PORT] [--yaw D] [--pitch D] [--zoom F] ...` | Writes a 3D view |
 
 Ports are chosen for you when you leave them out:
 - `--from` and `connect` take the source's first output that fits.
@@ -94,6 +97,44 @@ $OT render $P output/peak.png   # then Read output/peak.png
 To put a node into an existing chain, use `--from` and `--into` together:
 `$OT add P adjust.terrace --from n_0003 --into n_0004.in`.
 
+## Seeing outputs
+
+`render` picks the image by output type:
+
+| Output | Image |
+|---|---|
+| heightfield | Hillshade. `--png16` gives heights over the world's range, black to white. |
+| mask (snow, lakes, rivers, flow, ...) | Its 0..1 values as grey: white is 1. |
+| scalar field | Grey from its minimum to its maximum (the range is logged). |
+| colour map | The colours themselves. |
+
+`--hillshade` shades a mask or scalar field as relief instead.
+
+`shot` draws the terrain in 3D (on the GPU; `--cpu` to avoid it):
+- **Colour.** By default the terrain is neutral grey clay, for judging shape.
+  - `--material natural` colours grass, rock and snow by height and slope.
+    `--snow` sets its snow line: `2200m`, a 0..1 share of the height range,
+    or `none`.
+  - Snow, water, lake and river *nodes* only show up through a colour map.
+    Colour their masks with `colour.colourise`, stack them with
+    `colour.layers`, then `shot --node <the layers node>`.
+- **Which terrain a colour map is draped over.** The most downstream exported
+  heightfield it is built from. The log says which one;
+  `--height NODE.PORT` picks another. Export the finished terrain so this
+  default finds it.
+- **Camera.** `--zoom` magnifies: 2 is twice as close and 0.5 twice as far.
+  `--yaw` and `--pitch` are in degrees (defaults 46 and 29). `--sun` takes
+  `AZIMUTH,ELEVATION`.
+- **Speed.** The default `--res` is 2048, which can take a minute with
+  erosion. Iterate at `--res 1024`, and run long renders in the background.
+
+## Noise heights
+
+Noise nodes (`noise.*`) map their noise onto `base_m` to `base_m + height_m`,
+but noise seldom reaches its extremes. Expect most of the terrain to span
+about half of `height_m`, centred on `base_m + height_m / 2`. Check the real
+range with `stats`.
+
 ## Masks
 
 - Mask nodes (`data.slope`, `data.height_mask`, `data.flow`, ...) output 0..1.
@@ -110,9 +151,11 @@ To put a node into an existing chain, use `--from` and `--into` together:
 
 - `range uses X%`: how much of the world's height range the terrain spans.
   - A few percent means the terrain is nearly flat at this scale.
-  - `clipped low` or `clipped high` above 0 means heights fall outside the
-    range and are flattened on export. Raise `new --height`, or lower the
-    terrain.
+  - `at the floor` is ground sitting exactly at the range's minimum, such as
+    flat land around a mountain at 0 m. That is fine.
+  - An `OUTSIDE the range` line means heights fall below or above the range
+    and are flattened on export. Widen it with `world P --height MIN,MAX`, or
+    lower the terrain.
 - `slope`:
   - `flat(<2°)` is plains and valley floors.
   - `steep(>35°)` and `cliff(>55°)` are rock faces. Natural mountains have a

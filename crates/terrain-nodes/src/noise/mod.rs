@@ -22,10 +22,14 @@ fn common_params() -> Vec<ParamDef> {
         ParamDef::metres("feature_size_m", "Feature size", 3000.0, 10.0, 100_000.0)
             .describe("Size of the largest features, in metres."),
         ParamDef::metres("height_m", "Height", 1000.0, 0.0, 20_000.0)
-            .describe("Difference between the lowest and highest points, in metres.")
+            .describe(
+                "Vertical scale, in metres: heights can range from Base to Base + Height, but \
+                 noise seldom reaches its extremes, so most terrain spans about half of it, \
+                 centred on Base + Height / 2.",
+            )
             .drivable(),
         ParamDef::metres("base_m", "Base", 0.0, -10_000.0, 10_000.0)
-            .describe("Height of the lowest points, in metres."),
+            .describe("Lowest possible height, in metres; most points lie well above it."),
         ParamDef::metres("offset_x_m", "Offset X", 0.0, -1_000_000.0, 1_000_000.0)
             .describe("Slide the noise east/west."),
         ParamDef::metres("offset_y_m", "Offset Y", 0.0, -1_000_000.0, 1_000_000.0)

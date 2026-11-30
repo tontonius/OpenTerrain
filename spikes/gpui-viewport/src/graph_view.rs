@@ -218,6 +218,21 @@ pub fn catalog(registry: &NodeRegistry) -> Vec<NodeCatalogItem<Kind>> {
         .collect()
 }
 
+/// Ranks the add-node search with the engine's node search, the same as
+/// `openterrain nodes`: names before descriptions, typos and stems tolerated.
+pub fn catalog_score(query: &str, item: &NodeCatalogItem<Kind>) -> Option<u32> {
+    terrain_core::search::score(
+        query,
+        &terrain_core::search::Fields {
+            label: &item.label,
+            id: &item.id,
+            category: &item.category,
+            keywords: &item.keywords,
+            description: &item.description,
+        },
+    )
+}
+
 type ViewGraph = GraphState<String, String, String, Kind>;
 
 pub fn can_insert_on_wire(graph: &ViewGraph, node: &String, wire: &String) -> bool {

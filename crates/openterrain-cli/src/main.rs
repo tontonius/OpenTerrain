@@ -24,7 +24,7 @@ mod stats;
 mod validate;
 
 use terrain_core::{
-    EvalCache, EvalOptions, Grid, GridSpec, NodeRegistry, ParamDef, ParamKind, ParamValue, Project, Value,
+    EvalCache, EvalOptions, Grid, GridSpec, NodeRegistry, ParamDef, ParamKind, ParamValue, PortType, Project, Value,
     evaluate_node, export,
 };
 
@@ -34,6 +34,7 @@ const USAGE: &str = "usage:
     openterrain info     <project>
   edit (in place)
     openterrain new      <project> [--size M] [--height MAX | MIN,MAX] [--seed N] [--force]
+    openterrain world    <project> [--size M | X,Y] [--height MAX | MIN,MAX] [--seed N]
     openterrain add      <project> <type> [--from NODE[.PORT]] [--into NODE[.PORT]] [--set PARAM=VALUE ...] [--at X,Y]
     openterrain connect  <project> <FROM[.PORT]> <TO[.PORT]>
     openterrain disconnect <project> <NODE.PORT>
@@ -44,18 +45,41 @@ const USAGE: &str = "usage:
     openterrain validate <project> [--json]
     openterrain stats    <project> [--node ID] [--port KEY] [--res N] [--diff NODE[.PORT]] [--cpu] [--set NODE.PARAM=VALUE ...] [--json]
   images
-    openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--cpu] [--set NODE.PARAM=VALUE ...]
-    openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
+    openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
+    openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
                          [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-                         [--snow LINE] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
+                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--no-shadows]
+                         [--set NODE.PARAM=VALUE ...]
+
+render picks the image by output type: heightfield = hillshade (--png16: heights over the
+world's range), mask = grey 0..1, scalar = grey min..max, colour map = colours.
+--hillshade shades any single-channel output as relief.
+
+shot renders a 3D view (GPU by default, --cpu to evaluate on the CPU; 2048² by default):
+  --node/--port   what to show. A colour map is draped over a heightfield: the most
+                  downstream exported heightfield it is built from, or --height NODE.PORT.
+                  Other outputs show as terrain, coloured by --material.
+  --material      clay (default: neutral grey, to judge shape) or natural (grass, rock and
+                  snow by height and slope). Snow, water and other masks only appear through
+                  a colour map (e.g. colour.colourise + colour.layers).
+  --snow          snow line for --material natural: none, metres (2200m) or a share of the
+                  world's height range (0.78 default; 1 = none).
+  --yaw/--pitch   camera direction in degrees (default yaw 46, pitch 29); --zoom magnifies
+                  (2 = twice as close, 0.5 = twice as far); --sun AZIMUTH,ELEVATION in degrees
+                  (default 300,25); --exaggeration scales heights; --size WxH of the image.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let result = match args.first().map(String::as_str) {
         Some("nodes") => nodes::run(rest),
         Some("info") if args.len() == 2 => info(&args[1]),
         Some("new") if args.len() >= 2 => edit::new(&args[1], &args[2..]),
+        Some("world") if args.len() >= 2 => edit::world(&args[1], &args[2..]),
         Some("add") if args.len() >= 3 => edit::add(&args[1], &args[2], &args[3..]),
         Some("connect") if args.len() == 4 => edit::connect(&args[1], &args[2], &args[3]),
         Some("disconnect") if args.len() == 3 => edit::disconnect(&args[1], &args[2]),
@@ -87,13 +111,15 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
         size: (1600, 1000),
         node: None,
         port: None,
-        gpu: false,
+        gpu: true,
         lighting: viewport::Lighting::default(),
         yaw: None,
         pitch: None,
         zoom: 1.0,
+        height: None,
     };
     let mut sets: Vec<String> = Vec::new();
+    let mut snow: Option<String> = None;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
@@ -102,7 +128,9 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--res" => o.res = value()?.parse().map_err(|_| "--res must be a number".to_string())?,
             "--node" => o.node = Some(value()?),
             "--port" => o.port = Some(value()?),
+            // The GPU is the default; --gpu is kept for old scripts.
             "--gpu" => o.gpu = true,
+            "--cpu" => o.gpu = false,
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once('x').ok_or("--size is WxH")?;
@@ -119,7 +147,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--pitch" => o.pitch = Some(num(value()?)?),
             "--zoom" => o.zoom = num(value()?)?,
             "--no-shadows" => o.lighting.shadows = false,
-            "--snow" => o.lighting.snow_line = num(value()?)?,
+            "--snow" => snow = Some(value()?),
             "--cavity" => o.lighting.cavity = num(value()?)?,
             "--material" => {
                 o.lighting.material = match value()?.as_str() {
@@ -128,6 +156,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
                     _ => return Err("--material is clay or natural".into()),
                 }
             }
+            "--height" => o.height = Some(value()?),
             "--set" => sets.push(value()?),
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
@@ -136,7 +165,25 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
     for set in &sets {
         apply_set(&mut project, set)?;
     }
+    if let Some(v) = snow {
+        o.lighting.snow_line = snow_line(&v, &project.world)?;
+    }
     shot::shot(path, out, &o, &project)
+}
+
+/// `--snow`: `none`, a height in metres (`2200m`), or a share of the world's
+/// height range (`0.7`; 1 or more = none).
+fn snow_line(v: &str, world: &terrain_core::World) -> Result<f32, String> {
+    let bad = || format!("--snow is none, METRESm (e.g. 2200m) or a share of the height range 0..1; got {v:?}");
+    if v == "none" {
+        return Ok(1.0);
+    }
+    if let Some(m) = v.strip_suffix('m') {
+        let m: f32 = m.trim().parse().map_err(|_| bad())?;
+        let [lo, _] = world.height_range_m;
+        return Ok((m - lo) / world.height_span());
+    }
+    v.trim().parse().map_err(|_| bad())
 }
 
 // ---- shared helpers ---------------------------------------------------------
@@ -257,11 +304,7 @@ impl Evaluator {
     ) -> Result<(String, String, Value), String> {
         let base = terrain_nodes::registry();
         let registry = registry_for(&base, p);
-        let first_export = p.exports.first();
-        let node = node
-            .or_else(|| first_export.map(|e| e.node.clone()))
-            .ok_or("project has no exports; pass --node (or mark one with `openterrain export`)")?;
-        let port = port.or_else(|| first_export.filter(|e| e.node == node).map(|e| e.port.clone()));
+        let (node, port, _) = resolve_output(p, node, port)?;
 
         let spec = GridSpec::full_world(&p.world, res).map_err(|e| e.to_string())?;
         let opts = EvalOptions {
@@ -276,14 +319,7 @@ impl Evaluator {
         let on = if self.gpu.is_some() { "GPU" } else { "CPU" };
         eprintln!("evaluated {node} at {res}x{res} on the {on} in {:.2?}", t.elapsed());
 
-        // Without a port, the node's first declared output (e.g. erosion's
-        // `height`, not the alphabetically first `deposition`).
-        let declared = p
-            .graph
-            .node(&node)
-            .and_then(|n| registry.schema(&n.type_id))
-            .and_then(|s| s.outputs.iter().map(|o| o.key.clone()).find(|k| outputs.contains_key(k)));
-        let port = match port.or(declared) {
+        let port = match port {
             Some(k) => k,
             None => outputs.keys().next().cloned().ok_or("node produced no outputs")?,
         };
@@ -292,6 +328,38 @@ impl Evaluator {
         })?;
         Ok((node, port, value))
     }
+}
+
+/// Which output a command means, before anything is evaluated, so commands
+/// can refuse an unsuitable type at once. Without `node`, the first export;
+/// without `port`, the export's port or the node's first declared output (e.g.
+/// erosion's `height`, not the alphabetically first `deposition`). The type is
+/// `None` (and the port may be) only for a node of unknown type.
+pub(crate) fn resolve_output(
+    p: &Project,
+    node: Option<String>,
+    port: Option<String>,
+) -> Result<(String, Option<String>, Option<PortType>), String> {
+    let base = terrain_nodes::registry();
+    let registry = registry_for(&base, p);
+    let first_export = p.exports.first();
+    let node = node
+        .or_else(|| first_export.map(|e| e.node.clone()))
+        .ok_or("project has no exports; pass --node (or mark one with `openterrain export`)")?;
+    let n = p.graph.node(&node).ok_or_else(|| format!("no node {node}"))?;
+    let port = port.or_else(|| first_export.filter(|e| e.node == node).map(|e| e.port.clone()));
+    let Some(schema) = registry.schema(&n.type_id) else {
+        return Ok((node, port, None));
+    };
+    let port = match port {
+        Some(k) => k,
+        None => schema.outputs.first().map(|o| o.key.clone()).ok_or_else(|| format!("{node} has no outputs"))?,
+    };
+    let ty = schema.output(&port).map(|o| o.ty).ok_or_else(|| {
+        let outs: Vec<String> = schema.outputs.iter().map(|o| format!("{} ({})", o.key, o.ty.key())).collect();
+        format!("{node} has no output {port:?}; outputs: {}", outs.join(", "))
+    })?;
+    Ok((node, Some(port), Some(ty)))
 }
 
 fn open_gpu() -> Result<terrain_core::Gpu, String> {
@@ -326,6 +394,9 @@ fn info(path: &str) -> Result<(), String> {
         for l in p.graph.links().iter().filter(|l| l.to.0 == n.id) {
             println!("             <- {}.{} into {}", l.from.0, l.from.1, l.to.1);
         }
+        for l in p.graph.links().iter().filter(|l| l.from.0 == n.id) {
+            println!("             {} -> {}.{}", l.from.1, l.to.0, l.to.1);
+        }
     }
     println!("exports:");
     for e in &p.exports {
@@ -334,11 +405,20 @@ fn info(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Write an output as an image, in the form that suits its type:
+/// - heightfield: a hillshade, or with `--png16` the heights normalised to the
+///   world's height range;
+/// - mask: its 0..1 values as grey (16-bit with `--png16`);
+/// - scalar field: grey from its minimum to its maximum;
+/// - colour map: the colours (16 bits per channel with `--png16`).
+///
+/// `--hillshade` shades any single-channel output as relief instead.
 fn render(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
     let mut res = 1024u32;
     let mut node = None;
     let mut port = None;
     let mut png16 = false;
+    let mut shade = false;
     let mut cpu = false;
     let mut sets = Vec::new();
     let mut it = flags.iter();
@@ -349,6 +429,7 @@ fn render(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--node" => node = Some(value()?),
             "--port" => port = Some(value()?),
             "--png16" => png16 = true,
+            "--hillshade" => shade = true,
             "--cpu" => cpu = true,
             "--set" => sets.push(value()?),
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
@@ -359,21 +440,56 @@ fn render(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
     for set in &sets {
         apply_set(&mut p, set)?;
     }
-    let (node, port, value) = Evaluator::new(!cpu).output(path, &p, node, port, res)?;
-    let grid = value.grid();
+    let (node, port, ty) = resolve_output(&p, node, port)?;
+    if ty == Some(PortType::PointSet) {
+        return Err(format!("{node}.{} is a point set, which has no image; try `stats`", port.unwrap_or_default()));
+    }
+    let (node, port, value) = Evaluator::new(!cpu).output(path, &p, Some(node), port, res)?;
 
     if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    if png16 {
-        let [lo, hi] = p.world.height_range_m;
-        let span = (hi - lo).max(f32::EPSILON);
-        let normalised = grid.map(|v| ((v - lo) / span).clamp(0.0, 1.0));
-        export::write_png16(&normalised, Path::new(out)).map_err(|e| e.to_string())?;
-    } else {
-        export::write_png8(&hillshade(grid), Path::new(out)).map_err(|e| e.to_string())?;
-    }
-    eprintln!("wrote {node}.{port} to {out}");
+    let out_path = Path::new(out);
+    let ty = value.port_type();
+    let what = match ty {
+        PortType::ColorMap => {
+            let c = value.color().ok_or("colour map missing")?;
+            export::write_png_rgba(c, png16, out_path).map_err(|e| e.to_string())?;
+            "colours".to_string()
+        }
+        PortType::PointSet => unreachable!("refused above"),
+        _ if shade => {
+            export::write_png8(&hillshade(value.grid()), out_path).map_err(|e| e.to_string())?;
+            "hillshade".into()
+        }
+        PortType::Heightfield if !png16 => {
+            export::write_png8(&hillshade(value.grid()), out_path).map_err(|e| e.to_string())?;
+            "hillshade".into()
+        }
+        _ => {
+            let grid = value.grid();
+            let (lo, hi, label) = match ty {
+                PortType::Heightfield => {
+                    let [lo, hi] = p.world.height_range_m;
+                    (lo, hi, format!("heights {lo}..{hi} m as black..white"))
+                }
+                PortType::Mask => (0.0, 1.0, "mask 0..1 as black..white".into()),
+                _ => {
+                    let (lo, hi) = grid.min_max();
+                    (lo, hi, format!("values {lo:.3}..{hi:.3} as black..white"))
+                }
+            };
+            let span = (hi - lo).max(f32::EPSILON);
+            let normalised = grid.map(|v| ((v - lo) / span).clamp(0.0, 1.0));
+            if png16 {
+                export::write_png16(&normalised, out_path).map_err(|e| e.to_string())?;
+            } else {
+                export::write_png8(&normalised, out_path).map_err(|e| e.to_string())?;
+            }
+            label
+        }
+    };
+    eprintln!("wrote {node}.{port} ({}, {what}) to {out}", ty.key());
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 //! render.
 //!
 //! - Heightfields: height distribution, how much of the world's height range
-//!   is used, cells clipped at its ends, and slope distribution.
+//!   is used, cells at or outside its ends, and slope distribution.
 //! - Masks: mean and coverage.
 //! - `--diff NODE[.PORT]`: what changed against another output, e.g. an
 //!   erosion node against its input: mean and largest cut and fill, the share
@@ -11,7 +11,7 @@
 use serde_json::{Value as Json, json};
 use terrain_core::{Grid, PortType};
 
-use crate::{Evaluator, apply_set, load, split_port};
+use crate::{Evaluator, apply_set, load, resolve_output, split_port};
 
 /// Fewer cells than this many metres of change count as unchanged.
 const CHANGED_M: f32 = 0.5;
@@ -42,8 +42,13 @@ pub fn run(path: &str, flags: &[String]) -> Result<(), String> {
     for s in &sets {
         apply_set(&mut p, s)?;
     }
+    let (node, port, ty) = resolve_output(&p, node, port)?;
+    if ty == Some(PortType::ColorMap) {
+        let port = port.unwrap_or_default();
+        return Err(format!("{node}.{port} is a colour map; stats measure heights and masks (`render` shows colours)"));
+    }
     let eval = Evaluator::new(!cpu);
-    let (node, port, value) = eval.output(path, &p, node, port, res)?;
+    let (node, port, value) = eval.output(path, &p, Some(node), port, res)?;
     let ty = value.port_type();
     let grid = match ty {
         PortType::Heightfield | PortType::Mask | PortType::ScalarField => value.grid().clone(),
@@ -68,13 +73,21 @@ pub fn run(path: &str, flags: &[String]) -> Result<(), String> {
         PortType::Heightfield => {
             let span = p.world.height_span();
             let n = grid.data.len() as f64;
-            let below = grid.data.iter().filter(|&&v| v <= lo).count() as f64 / n;
-            let above = grid.data.iter().filter(|&&v| v >= hi).count() as f64 / n;
+            // Heights outside the world's range are flattened on export;
+            // heights exactly at its ends (flat ground at 0 m) are not.
+            let eps = span * 1e-4;
+            let frac = |f: &dyn Fn(f32) -> bool| grid.data.iter().filter(|&&v| f(v)).count() as f64 / n;
+            let below = frac(&|v| v < lo - eps);
+            let above = frac(&|v| v > hi + eps);
+            let at_floor = frac(&|v| (v - lo).abs() <= eps);
+            let at_ceiling = frac(&|v| (v - hi).abs() <= eps);
             out["height_m"] = s.to_json();
             out["world_height_range_m"] = json!([lo, hi]);
             out["range_used"] = json!(round((s.max - s.min) as f64 / span as f64, 3));
-            out["clipped_low"] = json!(round(below, 4));
-            out["clipped_high"] = json!(round(above, 4));
+            out["below_range"] = json!(round(below, 4));
+            out["above_range"] = json!(round(above, 4));
+            out["at_floor"] = json!(round(at_floor, 4));
+            out["at_ceiling"] = json!(round(at_ceiling, 4));
             out["histogram"] = json!(histogram(&grid.data, lo, hi, 10));
             out["slope_deg"] = slopes(&grid);
         }
@@ -153,13 +166,21 @@ fn print_text(o: &Json) {
         summary("height", &o["height_m"], " m");
         let r = &o["world_height_range_m"];
         println!(
-            "range    uses {} of the world's {}..{} m; clipped low {}, high {}",
+            "range    uses {} of the world's {}..{} m; at the floor {}, at the ceiling {}",
             pct(&o["range_used"]),
             r[0],
             r[1],
-            pct(&o["clipped_low"]),
-            pct(&o["clipped_high"])
+            pct(&o["at_floor"]),
+            pct(&o["at_ceiling"])
         );
+        let (below, above) = (f(&o["below_range"]), f(&o["above_range"]));
+        if below > 0.0 || above > 0.0 {
+            println!(
+                "         OUTSIDE the range (flattened on export): below {}, above {}; widen it with `openterrain world --height`",
+                pct(&o["below_range"]),
+                pct(&o["above_range"])
+            );
+        }
         let s = &o["slope_deg"];
         println!(
             "slope    mean {:.1}°  median {:.1}°  p90 {:.1}°  max {:.1}°  flat(<2°) {}  steep(>35°) {}  cliff(>55°) {}",

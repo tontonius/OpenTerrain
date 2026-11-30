@@ -63,6 +63,16 @@ fn build_validate_and_measure() {
     let v = json(&["validate", p, "--json"]);
     assert_eq!(v["ok"], true, "{v:#}");
 
+    // Shrinking the height range below the terrain shows up as out of range;
+    // flat ground at the floor does not.
+    ok(&["world", p, "--height", "300"]);
+    let st = json(&["stats", p, "--res", "32", "--cpu", "--json"]);
+    assert!(st["above_range"].as_f64().unwrap() > 0.0, "{st:#}");
+    assert_eq!(st["below_range"], 0.0);
+    ok(&["world", p, "--height", "2000"]);
+    let info = ok(&["info", p]);
+    assert!(info.contains(&format!("out -> {c}.a")), "{info}");
+
     let st = json(&["stats", p, "--res", "64", "--cpu", "--diff", &m, "--json"]);
     assert_eq!(st["node"], c.as_str());
     assert_eq!(st["type"], "heightfield");
@@ -116,6 +126,57 @@ fn nodes_lists_and_describes() {
 
     let found = ok(&["nodes", "erosion"]);
     assert!(found.contains("simulate.multiscale"), "{found}");
+    // Names rank above descriptions: Snow comes first, not the Disturbance
+    // nodes that mention snow.
+    let snow = ok(&["nodes", "snow"]);
+    let first = snow.lines().nth(1).unwrap_or("");
+    assert!(first.contains("simulate.snow"), "{snow}");
     let miss = ot(&["nodes", "terrain.mountian"]);
     assert!(String::from_utf8_lossy(&miss.stderr).contains("did you mean: terrain.mountain"));
+}
+
+/// Width, height, channels and pixels of an 8-bit PNG.
+fn read_png(path: &std::path::Path) -> (u32, u32, usize, Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, info.color_type.samples(), buf)
+}
+
+#[test]
+fn render_shows_each_output_type_as_itself() {
+    let path = scratch("types.jlterrain");
+    let p = path.to_str().unwrap();
+    ok(&["new", p, "--size", "4096", "--height", "2000"]);
+    let m = ok(&["add", p, "terrain.mountain", "--set", "height_m=1500", "--set", "radius_m=1500"]);
+    let s = ok(&["add", p, "data.slope", "--from", &m, "--set", "min_deg=10"]);
+    let c = ok(&["add", p, "colour.colourise", "--from", &s]);
+
+    // A mask is written as its values: white on slopes, black on the flat
+    // ground around the mountain. (It used to come out as a flat hillshade.)
+    let mask = scratch("mask.png");
+    ok(&["render", p, mask.to_str().unwrap(), "--node", &s, "--res", "64", "--cpu"]);
+    let (w, h, ch, px) = read_png(&mask);
+    assert_eq!((w, h, ch), (64, 64, 1));
+    assert_eq!(px[0], 0, "corner should be flat ground");
+    assert!(px.iter().any(|&v| v > 200), "no white slopes");
+
+    // A colour map is written as colours, not a crash.
+    let colour = scratch("colour.png");
+    ok(&["render", p, colour.to_str().unwrap(), "--node", &c, "--res", "64", "--cpu"]);
+    let (_, _, ch, _) = read_png(&colour);
+    assert_eq!(ch, 4);
+
+    // stats refuses a colour map before evaluating, and names the outputs on a bad port.
+    let out = ot(&["stats", p, "--node", &c, "--cpu"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("is a colour map") && !err.contains("evaluated"), "{err}");
+    let out = ot(&["stats", p, "--node", &m, "--port", "nope", "--cpu"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("outputs: out (heightfield)"));
+
+    // --help anywhere prints the usage, including what shot's options mean.
+    let help = ok(&["shot", "--help"]);
+    assert!(help.contains("--zoom magnifies"), "{help}");
 }

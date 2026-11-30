@@ -2070,6 +2070,9 @@ impl WorldTextInputState {
 }
 
 type WireDropFilter<T, N, P, C> = Box<dyn Fn(&GraphState<N, P, C, T>, &N, &C) -> bool>;
+/// Scores a catalog item against the search query: higher is better, `None`
+/// hides it. See [`NodeGraph::with_catalog_matcher`].
+type CatalogMatcher<T> = Box<dyn Fn(&str, &NodeCatalogItem<T>) -> Option<u32>>;
 
 pub struct NodeGraph<
     T: PortType,
@@ -2081,6 +2084,7 @@ pub struct NodeGraph<
     pub config: EditorConfig,
     drag: Option<NodeDrag<N>>,
     wire_drop_filter: Option<WireDropFilter<T, N, P, C>>,
+    catalog_matcher: Option<CatalogMatcher<T>>,
     wire_drop_target: Option<C>,
     wire_drop_routes: Option<HashMap<C, Vec<core::Point>>>,
     resize: Option<ResizeDrag<N, P>>,
@@ -2186,6 +2190,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             config: EditorConfig::default(),
             drag: None,
             wire_drop_filter: None,
+            catalog_matcher: None,
             wire_drop_target: None,
             wire_drop_routes: None,
             resize: None,
@@ -2685,6 +2690,18 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         filter: impl Fn(&GraphState<N, P, C, T>, &N, &C) -> bool + 'static,
     ) -> Self {
         self.wire_drop_filter = Some(Box::new(filter));
+        self
+    }
+
+    /// Rank catalog search results with `matcher` (query, item) -> score,
+    /// higher first; `None` hides the item. Categories are ordered by their
+    /// best match and items within one by score. Without a matcher the search
+    /// is a substring filter in catalog order.
+    pub fn with_catalog_matcher(
+        mut self,
+        matcher: impl Fn(&str, &NodeCatalogItem<T>) -> Option<u32> + 'static,
+    ) -> Self {
+        self.catalog_matcher = Some(Box::new(matcher));
         self
     }
 
@@ -3712,25 +3729,57 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         let Some(menu) = self.catalog_menu.as_ref() else {
             return Vec::new();
         };
-        let query = menu.query.text.to_lowercase();
-        self.catalog
+        let raw = menu.query.text.trim();
+        let query = raw.to_lowercase();
+        let scores: Vec<Option<u32>> = self
+            .catalog
             .iter()
             .enumerate()
-            .filter(|(index, item)| {
-                menu.connect_from
+            .map(|(index, item)| {
+                let compatible = menu
+                    .connect_from
                     .as_ref()
-                    .is_none_or(|origin| self.compatible_catalog_port(*index, origin).is_some())
-                    && (query.is_empty()
-                        || item.label.to_lowercase().contains(&query)
+                    .is_none_or(|origin| self.compatible_catalog_port(index, origin).is_some());
+                if !compatible {
+                    return None;
+                }
+                if query.is_empty() {
+                    return Some(0);
+                }
+                match &self.catalog_matcher {
+                    Some(matcher) => matcher(raw, item),
+                    None => (item.label.to_lowercase().contains(&query)
                         || item.category.to_lowercase().contains(&query)
                         || item.description.to_lowercase().contains(&query)
                         || item
                             .keywords
                             .iter()
                             .any(|keyword| keyword.to_lowercase().contains(&query)))
+                    .then_some(0),
+                }
             })
-            .map(|(index, _)| index)
-            .collect()
+            .collect();
+        if query.is_empty() || self.catalog_matcher.is_none() {
+            return (0..scores.len()).filter(|&i| scores[i].is_some()).collect();
+        }
+        // Categories by their best match, then items by score; ties keep
+        // catalog order. Categories stay contiguous for the menu headers.
+        let mut best: Vec<(&str, u32)> = Vec::new();
+        for (item, score) in self.catalog.iter().zip(&scores) {
+            let Some(score) = *score else { continue };
+            match best.iter_mut().find(|(c, _)| *c == item.category) {
+                Some((_, b)) => *b = (*b).max(score),
+                None => best.push((&item.category, score)),
+            }
+        }
+        let rank = |category: &str| {
+            let position = best.iter().position(|(c, _)| *c == category).unwrap_or(usize::MAX);
+            let b = best.get(position).map_or(0, |(_, b)| *b);
+            (std::cmp::Reverse(b), position)
+        };
+        let mut indices: Vec<usize> = (0..scores.len()).filter(|&i| scores[i].is_some()).collect();
+        indices.sort_by_key(|&i| (rank(&self.catalog[i].category), std::cmp::Reverse(scores[i]), i));
+        indices
     }
 
     fn scroll_selected_catalog_item_into_view(&self) {
@@ -11136,6 +11185,39 @@ mod tests {
         assert_eq!(editor.filtered_catalog_entries(), vec![(0, Some(0))]);
         editor.catalog_menu.as_mut().unwrap().query = WorldTextInputState::at_end("source");
         assert!(editor.filtered_catalog_indices().is_empty());
+    }
+
+    #[test]
+    fn catalog_matcher_ranks_categories_and_items() {
+        let item = |id: &str, category: &str| NodeCatalogItem {
+            id: id.into(),
+            label: id.into(),
+            category: category.into(),
+            category_color: None,
+            description: String::new(),
+            keywords: Vec::new(),
+            ports: Vec::new(),
+        };
+        let mut editor = NodeGraph::new_for_test(interactive_graph())
+            .with_catalog(vec![item("fire", "Sim"), item("none", "Noise"), item("rain", "Data"), item("snow", "Sim")])
+            // A host score: "snow" 10, "fire" 1, "rain" 5, others hidden.
+            .with_catalog_matcher(|_, item| match item.id.as_str() {
+                "snow" => Some(10),
+                "fire" => Some(1),
+                "rain" => Some(5),
+                _ => None,
+            });
+        editor.catalog_menu = Some(CatalogMenu {
+            anchor_world: core::Point::default(),
+            query: WorldTextInputState::at_end("s"),
+            selected: 0,
+            connect_from: None,
+        });
+        // Sim (best 10) before Data (5); within Sim, snow before fire.
+        assert_eq!(editor.filtered_catalog_indices(), vec![3, 0, 2]);
+        // An empty query lists everything in catalog order.
+        editor.catalog_menu.as_mut().unwrap().query = WorldTextInputState::at_end("");
+        assert_eq!(editor.filtered_catalog_indices(), vec![0, 1, 2, 3]);
     }
 
     #[test]

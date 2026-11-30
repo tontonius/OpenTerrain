@@ -64,5 +64,5 @@ at 120 fps, but a slower Mac would drop frames there.
 
 ```bash
 cargo run --release -p openterrain-cli -- shot tests/format/v1/asterfall_crown.lterrain output/shot.png \
-  --res 4096 --node n_0016 --port height --gpu --exaggeration 2 --pitch 22 --zoom 0.7
+  --res 4096 --node n_0016 --port height --gpu --exaggeration 2 --pitch 22 --zoom 1.4
 ```

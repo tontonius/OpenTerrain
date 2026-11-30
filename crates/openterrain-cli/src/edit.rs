@@ -19,9 +19,10 @@ fn save(project: &Project, path: &str) -> Result<(), String> {
     project.save(Path::new(path)).map_err(|e| format!("{path}: {e}"))
 }
 
-pub fn new(path: &str, flags: &[String]) -> Result<(), String> {
-    let mut world = World::default();
-    let mut force = false;
+/// Apply `--size`, `--height` and `--seed` to `world`; other flags are
+/// returned for the caller.
+fn world_flags(world: &mut World, flags: &[String]) -> Result<Vec<String>, String> {
+    let mut rest = Vec::new();
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
@@ -42,23 +43,55 @@ pub fn new(path: &str, flags: &[String]) -> Result<(), String> {
                 };
             }
             "--seed" => world.seed = value()?.parse().map_err(|_| "--seed must be a whole number")?,
-            "--force" => force = true,
-            _ => return Err(format!("unknown flag {flag}")),
+            _ => rest.push(flag.clone()),
         }
     }
+    world.validate()?;
+    Ok(rest)
+}
+
+fn describe_world(w: &World) -> String {
+    format!(
+        "{:.0} x {:.0} m, heights {:?} m, seed {}",
+        w.size_m[0], w.size_m[1], w.height_range_m, w.seed
+    )
+}
+
+pub fn new(path: &str, flags: &[String]) -> Result<(), String> {
+    let mut world = World::default();
+    let rest = world_flags(&mut world, flags)?;
+    let force = match rest.as_slice() {
+        [] => false,
+        [f] if f == "--force" => true,
+        [f, ..] => return Err(format!("unknown flag {f}")),
+    };
     if Path::new(path).exists() && !force {
         return Err(format!("{path} exists; pass --force to replace it"));
     }
-    world.validate()?;
     let project = Project {
         world: world.clone(),
         ..Default::default()
     };
     save(&project, path)?;
-    println!(
-        "created {path}: {:.0} x {:.0} m, heights {:?} m, seed {}",
-        world.size_m[0], world.size_m[1], world.height_range_m, world.seed
-    );
+    println!("created {path}: {}", describe_world(&world));
+    Ok(())
+}
+
+/// Show the world, or change its size, height range or seed. Node
+/// parameters in metres are not scaled with it.
+pub fn world(path: &str, flags: &[String]) -> Result<(), String> {
+    let mut p = load(path)?;
+    let before = p.world.clone();
+    let rest = world_flags(&mut p.world, flags)?;
+    if let Some(f) = rest.first() {
+        return Err(format!("unknown flag {f}"));
+    }
+    if p.world == before {
+        println!("{}", describe_world(&p.world));
+        return Ok(());
+    }
+    save(&p, path)?;
+    println!("world {} (was {})", describe_world(&p.world), describe_world(&before));
     Ok(())
 }
 
