@@ -18,6 +18,7 @@
 pub mod adjust;
 pub mod basic;
 pub mod biome;
+pub mod bomber;
 pub mod climate;
 pub mod colour;
 pub mod common;
@@ -99,6 +100,7 @@ pub fn registry() -> NodeRegistry {
     // Surface
     r.register(rocks::RockNoise::default());
     r.register(rocky::Rocky::default());
+    r.register(bomber::Bomber::default());
     r.register(adjust::Blur::default());
     r.register(adjust::Sharpen::default());
     r.register(adjust::Transform::default());

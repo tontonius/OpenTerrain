@@ -4867,6 +4867,140 @@
     },
     "type_version": 1
   },
+  "surface.bomber": {
+    "inputs": {
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      },
+      "shape": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "ids": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "bury": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.5,
+        "min": 0.0
+      },
+      "count": {
+        "default": 150,
+        "drivable": false,
+        "kind": "int",
+        "max": 20000,
+        "min": 1
+      },
+      "distribution": {
+        "default": "random",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "random",
+          "grid"
+        ]
+      },
+      "fade": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_max": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "height_min": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "jitter": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "overlap": {
+        "default": "max",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "max",
+          "add"
+        ]
+      },
+      "proportional": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "rotation_max_deg": {
+        "default": 360.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "rotation_min_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "size_max_m": {
+        "default": 400.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "size_min_m": {
+        "default": 150.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "stamp": {
+        "default": "shrink",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "shrink",
+          "cutout"
+        ]
+      }
+    },
+    "type_version": 1
+  },
   "surface.rock_noise": {
     "inputs": {},
     "outputs": {

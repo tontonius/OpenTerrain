@@ -143,10 +143,22 @@ Two rock generators make rocks on flat ground:
   `plates` outputs are for colouring, and `plates` also works as Insert's
   `ids`.
 
-To set rocks (`surface.rock_noise`) or other sparse shapes onto a terrain,
-use `combine.insert`, not Combine Add or Max:
+`surface.bomber` scatters copies of any shape across the world. There are
+two ways to stamp:
+- `stamp=shrink` fits the whole shape into each copy: a mountain, a crater.
+- `stamp=cutout` takes patches at real scale: Rocky or other textures.
+
+For rock outcrops on a terrain: `surface.rocky` → `surface.bomber`
+(`stamp=cutout`, `bury=1`, `fade` around 0.5) → `combine.combine` mode Add
+onto the terrain. Bomber's `mask` limits where copies land.
+
+To set separate rocks (`surface.rock_noise`) or other sparse shapes onto a
+terrain, use `combine.insert`, not Combine Add or Max:
 - Add bends every rock to the slope under it, so rocks look draped.
 - Insert stands each rock on one level, so it sits in the slope.
+
+Large patches of ground texture, such as Bomber's Rocky patches, should
+follow the terrain, so use Add for those.
 
 Wire it like this:
 - Connect the rocks' `height` to `shape` and their `rocks` output to `ids`.
