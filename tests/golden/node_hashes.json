@@ -24,6 +24,7 @@
   "data.distance": "v1:97749eb3dc44ffe0",
   "data.flow": "v1:10f2b62e99e02eec",
   "data.height_mask": "v1:35607d0144103c26",
+  "data.mask_combine": "v1:2d5f748613e42022",
   "data.occlusion": "v1:fd767fb555dae0f7",
   "data.rock_hardness": "v1:8805ed41a3e87725",
   "data.select_range": "v1:de1edbc5ea537824",

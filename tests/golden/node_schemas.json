@@ -1532,6 +1532,63 @@
     },
     "type_version": 1
   },
+  "data.mask_combine": {
+    "inputs": {
+      "a": {
+        "optional": false,
+        "type": "mask"
+      },
+      "b": {
+        "optional": false,
+        "type": "mask"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "clamp": {
+        "default": true,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "invert": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "mode": {
+        "default": "multiply",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "multiply",
+          "screen",
+          "add",
+          "subtract",
+          "difference",
+          "min",
+          "max",
+          "blend"
+        ]
+      },
+      "ratio": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "data.occlusion": {
     "inputs": {
       "in": {

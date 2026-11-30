@@ -178,12 +178,17 @@ range with `stats`.
 ## Masks
 
 - Mask nodes (`data.slope`, `data.height_mask`, `data.flow`, ...) output 0..1.
+- **Combine masks with `data.mask_combine`**, not `combine.combine`. It
+  offers multiply, screen, add, subtract, difference, min, max and blend on
+  0..1 values, plus clamp and invert. `combine.combine` works in metres and
+  outputs a terrain.
 - Heightfields and masks convert into each other automatically, through the
   world's height range: a mask of 0..1 becomes heights from the range's
-  minimum to its maximum, and back. So `combine.combine` on two masks gives a
-  heightfield in metres; thresholds on it (in `data.select_range` or
-  `colour.colourise`) are fractions of the height range. Colour maps only
-  feed colour inputs, and point sets only feed point-set inputs.
+  minimum to its maximum, and back. So a noise in metres used as a mask only
+  covers part of 0..1 (an fBm of 1000 m in a 0..2500 m world reaches about
+  0.4). Check a mask's real range with `stats` before thresholding it.
+- Colour maps only feed colour inputs, and point sets only feed point-set
+  inputs.
 - To limit where something applies, connect a mask into a node's optional
   `mask` input, for example `$OT connect P SLOPE COMBINE.mask`.
 - Parameters marked *(drivable)* in `nodes TYPE` can take a mask:

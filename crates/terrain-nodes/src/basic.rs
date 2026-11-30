@@ -69,7 +69,8 @@ impl Default for Combine {
                 label: "Combine".into(),
                 category: "Combine".into(),
                 description: "Combine two terrains: add, subtract, multiply, max, min or blend. \
-                              Ratio fades the effect; the optional mask limits where it applies."
+                              Ratio fades the effect; the optional mask limits where it applies. Works in \
+                              metres and outputs a terrain: to combine masks, use Mask Combine."
                     .into(),
                 inputs: vec![
                     PortDef::new("a", "A", PortType::Heightfield),

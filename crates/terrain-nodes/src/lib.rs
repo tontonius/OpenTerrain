@@ -115,6 +115,7 @@ pub fn registry() -> NodeRegistry {
     r.register(data::Aspect::default());
     r.register(sun::SunAspect::default());
     r.register(data::SelectRange::default());
+    r.register(data::MaskCombine::default());
     r.register(data::Distance::default());
     r.register(climate::Climate::default());
     r.register(soil::Soil::default());

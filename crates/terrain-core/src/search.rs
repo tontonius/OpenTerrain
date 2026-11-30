@@ -18,6 +18,22 @@ pub struct Fields<'a> {
     pub description: &'a str,
 }
 
+/// Extra words a node is found by: the option names of its choice parameters
+/// (Combine's "multiply", Noise's "voronoi"), without repeats.
+pub fn keywords(schema: &crate::node::NodeSchema) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for p in &schema.params {
+        if let crate::params::ParamKind::Enum { options } = &p.kind {
+            for (key, _) in options {
+                if !words.contains(key) {
+                    words.push(key.clone());
+                }
+            }
+        }
+    }
+    words
+}
+
 /// How well `query` matches, higher is better, or `None` if some word of the
 /// query matches nothing. An empty query matches everything with score 0.
 pub fn score(query: &str, f: &Fields) -> Option<u32> {

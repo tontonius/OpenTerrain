@@ -52,11 +52,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let scored: Vec<(&str, Option<u32>)> = schemas
         .iter()
         .map(|s| {
+            let keywords = terrain_core::search::keywords(s);
             let fields = terrain_core::search::Fields {
                 label: &s.label,
                 id: &s.type_id,
                 category: &s.category,
-                keywords: &[],
+                keywords: &keywords,
                 description: &s.description,
             };
             (s.category.as_str(), terrain_core::search::score(&query, &fields))

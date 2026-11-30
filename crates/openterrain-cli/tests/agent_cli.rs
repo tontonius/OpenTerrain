@@ -131,6 +131,11 @@ fn nodes_lists_and_describes() {
     let snow = ok(&["nodes", "snow"]);
     let first = snow.lines().nth(1).unwrap_or("");
     assert!(first.contains("simulate.snow"), "{snow}");
+    // Choice option names are searchable: every node with a multiply mode
+    // comes before a near-miss name like Multiscale.
+    let multiply = ok(&["nodes", "multiply"]);
+    let pos = |id: &str| multiply.find(id).unwrap_or(usize::MAX);
+    assert!(pos("data.mask_combine") < pos("simulate.multiscale"), "{multiply}");
     let miss = ot(&["nodes", "terrain.mountian"]);
     assert!(String::from_utf8_lossy(&miss.stderr).contains("did you mean: terrain.mountain"));
 }

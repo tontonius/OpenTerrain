@@ -439,3 +439,112 @@ impl NodeKind for Distance {
         )
     }
 }
+
+// ---- Mask combine -----------------------------------------------------------
+
+/// Combine two masks in 0..1, the way Combine combines terrains in metres.
+pub struct MaskCombine {
+    schema: NodeSchema,
+}
+
+impl Default for MaskCombine {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "data.mask_combine".into(),
+                type_version: 1,
+                label: "Mask Combine".into(),
+                category: "Data".into(),
+                description: "Combine two masks as values 0..1: multiply, screen, add, subtract, difference, \
+                              min, max or blend. Use it instead of Combine for masks: Combine works in metres \
+                              and outputs a terrain. Ratio fades the effect; the optional mask limits where it \
+                              applies."
+                    .into(),
+                inputs: vec![
+                    PortDef::new("a", "A", PortType::Mask),
+                    PortDef::new("b", "B", PortType::Mask),
+                    PortDef::new("mask", "Mask", PortType::Mask).optional(),
+                ],
+                outputs: vec![PortDef::new("out", "Out", PortType::Mask)],
+                params: vec![
+                    ParamDef::choice(
+                        "mode",
+                        "Mode",
+                        "multiply",
+                        &[
+                            ("multiply", "Multiply (A × B: white only where both are)"),
+                            ("screen", "Screen (white where either is, without overflowing)"),
+                            ("add", "Add"),
+                            ("subtract", "Subtract (A − B: cut B out of A)"),
+                            ("difference", "Difference (|A − B|)"),
+                            ("min", "Min"),
+                            ("max", "Max"),
+                            ("blend", "Blend (towards B by Ratio)"),
+                        ],
+                    ),
+                    ParamDef::float("ratio", "Ratio", 1.0, 0.0, 1.0)
+                        .describe("0 = only A, 1 = full effect. For Blend, 0.5 is an even mix."),
+                    ParamDef::bool("clamp", "Clamp", true).describe("Keep the result within 0..1."),
+                    ParamDef::bool("invert", "Invert", false).describe("Swap black and white (after the rest)."),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+/// One mask-combine step: A and B in 0..1, the mode's result before Ratio.
+pub fn mask_op(mode: &str, a: f32, b: f32) -> f32 {
+    match mode {
+        "screen" => 1.0 - (1.0 - a) * (1.0 - b),
+        "add" => a + b,
+        "subtract" => a - b,
+        "difference" => (a - b).abs(),
+        "min" => a.min(b),
+        "max" => a.max(b),
+        "blend" => b,
+        _ => a * b,
+    }
+}
+
+impl NodeKind for MaskCombine {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn reach(&self, _ctx: &EvalContext) -> terrain_core::Reach {
+        crate::common::point_wise()
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let a = ctx.input_grid("a")?;
+        let b = ctx.input_grid("b")?;
+        let mask = ctx.input("mask").map(|m| m.grid().clone());
+        let (ratio, clamp, mode) = (ctx.f32("ratio"), ctx.bool("clamp"), ctx.choice("mode"));
+        let mut out = (**a).clone();
+        for (i, v) in out.data.iter_mut().enumerate() {
+            let av = a.data[i];
+            let w = ratio * mask.as_ref().map_or(1.0, |m| m.data[i].clamp(0.0, 1.0));
+            let mut r = av + (mask_op(&mode, av, b.data[i]) - av) * w;
+            if clamp {
+                r = r.clamp(0.0, 1.0);
+            }
+            *v = r;
+        }
+        finish(ctx, out)
+    }
+}
+
+#[cfg(test)]
+mod mask_combine_tests {
+    use super::mask_op;
+
+    #[test]
+    fn modes_work_on_0_to_1_values() {
+        assert_eq!(mask_op("multiply", 0.5, 0.5), 0.25);
+        assert_eq!(mask_op("screen", 0.5, 0.5), 0.75);
+        assert_eq!(mask_op("subtract", 0.75, 0.25), 0.5);
+        assert_eq!(mask_op("difference", 0.25, 0.75), 0.5);
+        assert_eq!(mask_op("min", 0.2, 0.7), 0.2);
+        assert_eq!(mask_op("max", 0.2, 0.7), 0.7);
+        assert_eq!(mask_op("blend", 0.2, 0.7), 0.7);
+    }
+}

@@ -211,7 +211,9 @@ pub fn catalog(registry: &NodeRegistry) -> Vec<NodeCatalogItem<Kind>> {
                 category: s.category.clone(),
                 category_color: Some(gpui_node_graph::style::Color::rgb(category_color(&s.category))),
                 description: s.description.clone(),
-                keywords: vec![s.type_id.clone()],
+                keywords: std::iter::once(s.type_id.clone())
+                    .chain(terrain_core::search::keywords(s))
+                    .collect(),
                 ports,
             }
         })
