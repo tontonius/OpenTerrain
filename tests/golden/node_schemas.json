@@ -4609,6 +4609,11 @@
         "drivable": false,
         "kind": "bool"
       },
+      "legacy_beaches": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
       "sea_level_m": {
         "default": 200.0,
         "drivable": false,
@@ -4631,7 +4636,7 @@
         "min": 0.0
       }
     },
-    "type_version": 1
+    "type_version": 2
   },
   "simulate.snow": {
     "inputs": {

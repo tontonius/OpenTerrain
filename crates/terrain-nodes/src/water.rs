@@ -300,12 +300,13 @@ impl Default for Sea {
         Self {
             schema: NodeSchema {
                 type_id: "simulate.sea".into(),
-                type_version: 1,
+                type_version: 2,
                 label: "Sea".into(),
                 category: "Simulate".into(),
-                description: "Floods the terrain below Sea level from the world's edges and wears the land \
-                              just above it into beaches. Outputs the coast-worn Height, the Water surface, \
-                              the Sea mask, a Shallows mask (fading with depth) and a Shoreline mask."
+                description: "Floods the terrain below Sea level from the world's edges and wears the coast \
+                              into a beach Shore width wide, rising to Beach height, with land behind it cut \
+                              back into sea cliffs. Outputs the coast-worn Height, the Water surface, the Sea \
+                              mask, a Shallows mask (fading with depth) and a Shoreline mask."
                     .into(),
                 inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
                 outputs: vec![
@@ -325,13 +326,20 @@ impl Default for Sea {
                     ParamDef::metres("shallow_depth_m", "Shallows depth", 30.0, 0.1, 10_000.0)
                         .describe("Depth at which the Shallows mask fades to black."),
                     ParamDef::metres("shore_width_m", "Shore width", 60.0, 0.0, 10_000.0).describe(
-                        "Width of the Shoreline mask on each side of the waterline, and how far inland \
-                         the coast is worn.",
+                        "Width of the beach, inland from the waterline, and of the Shoreline mask on each \
+                         side of it.",
                     ),
-                    ParamDef::metres("beach_height_m", "Beach height", 10.0, 0.0, 1000.0)
-                        .describe("Land up to this far above sea level near the coast is worn into beaches."),
+                    ParamDef::metres("beach_height_m", "Beach height", 10.0, 0.0, 1000.0).describe(
+                        "Height of the beach's inner edge above sea level. Land higher than that behind \
+                         the beach is cut back into a sea cliff.",
+                    ),
                     ParamDef::float("coastal_erosion", "Coastal erosion", 0.6, 0.0, 1.0).describe(
-                        "How much the coast is flattened towards sea level. 0 leaves it unchanged.",
+                        "How much the coast is worn to the beach and cliff: 0 leaves it unchanged, 1 cuts \
+                         it fully.",
+                    ),
+                    ParamDef::bool("legacy_beaches", "Version 1 beaches", false).describe(
+                        "Sea version 1's beaches, which only lowered land just above the sea slightly. Set \
+                         on projects saved with that version so they keep their results.",
                     ),
                 ],
                 gpu: false,
@@ -344,6 +352,20 @@ impl NodeKind for Sea {
     fn schema(&self) -> &NodeSchema {
         &self.schema
     }
+    /// Version 1 projects keep their beaches.
+    fn migrate(
+        &self,
+        from_version: u32,
+        params: &mut std::collections::BTreeMap<String, terrain_core::ParamValue>,
+    ) -> Result<()> {
+        if from_version < 2 {
+            params.insert("legacy_beaches".into(), terrain_core::ParamValue::Bool(true));
+        }
+        Ok(())
+    }
+    fn report_migration(&self, _: u32) -> bool {
+        false
+    }
     fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
         let t = terrain(ctx)?;
         let s = sea::Settings {
@@ -353,6 +375,7 @@ impl NodeKind for Sea {
             shore_width_m: ctx.f64("shore_width_m"),
             beach_height_m: ctx.f32("beach_height_m"),
             coastal_erosion: ctx.f32("coastal_erosion"),
+            legacy_beaches: ctx.bool("legacy_beaches"),
         };
         let out = solved(ctx, sea::solve(t, &s, &Progress(ctx)))?;
         Ok(Outputs::from([
