@@ -72,7 +72,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if schemas.is_empty() {
-        return Err("no node matches".into());
+        return Err(format!(
+            "no node matches {query:?}; try another word for what it should do, fewer words, or \
+             `openterrain nodes` for the full list (OpenTerrain may not have such a node)"
+        ));
     }
     let mut last = "";
     for s in schemas.iter() {

@@ -33,7 +33,9 @@ pub struct ShotOptions {
 ///   from: normally the finished terrain, where the nearest heightfield
 ///   upstream may be an intermediate (a Combine of two masks, a Lakes node
 ///   before the Snow node);
-/// - otherwise the nearest heightfield upstream.
+/// - otherwise the most downstream exported heightfield of any kind (a colour
+///   map built from masks of an earlier stage still belongs on the final terrain);
+/// - otherwise, with a warning, the nearest heightfield upstream.
 fn drape_height(
     project: &Project,
     registry: &terrain_core::NodeRegistry,
@@ -57,24 +59,35 @@ fn drape_height(
             .ok_or_else(|| format!("--height: {h} is not a heightfield output"))?;
         return Ok((n, port, "--height"));
     }
-    let upstream = project.graph.upstream(node);
-    let candidates: Vec<(String, String)> = project
+    // Exported heightfields, most downstream first: normally the finished
+    // terrain. One the colour map is built from wins; otherwise any.
+    let exported: Vec<(String, String)> = project
         .exports
         .iter()
-        .filter(|e| upstream.contains(&e.node))
         .filter(|e| heightfield_port(&e.node, Some(&e.port)).is_some())
         .map(|e| (e.node.clone(), e.port.clone()))
         .collect();
-    let downstream_most = candidates
-        .iter()
-        .find(|(c, _)| !candidates.iter().any(|(o, _)| o != c && project.graph.upstream(o).contains(c)));
-    if let Some((n, p)) = downstream_most {
-        return Ok((n.clone(), p.clone(), "the exported terrain it is built from"));
+    let downstream_most = |set: &[(String, String)]| {
+        set.iter()
+            .find(|(c, _)| !set.iter().any(|(o, _)| o != c && project.graph.upstream(o).contains(c)))
+            .cloned()
+    };
+    let upstream = project.graph.upstream(node);
+    let built_from: Vec<(String, String)> = exported.iter().filter(|(n, _)| upstream.contains(n)).cloned().collect();
+    if let Some((n, p)) = downstream_most(&built_from) {
+        return Ok((n, p, "the exported terrain it is built from"));
+    }
+    if let Some((n, p)) = downstream_most(&exported) {
+        return Ok((n, p, "the exported terrain"));
     }
     let (n, p) = project
         .graph
         .base_heightfield(registry, node)
         .ok_or_else(|| format!("{node} is not built on a heightfield; pass --height NODE.PORT"))?;
+    eprintln!(
+        "warning: no heightfield is exported, so the nearest one upstream of {node} is used; \
+         export the finished terrain (`openterrain export P NODE`) or pass --height"
+    );
     Ok((n, p, "the nearest heightfield upstream"))
 }
 

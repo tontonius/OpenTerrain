@@ -169,6 +169,16 @@ fn render_shows_each_output_type_as_itself() {
     let (_, _, ch, _) = read_png(&colour);
     assert_eq!(ch, 4);
 
+    // Exporting picks the format by type, and with a colour map exported
+    // first, render and stats still default to the exported heightfield.
+    let exported = ok(&["export", p, &c]);
+    assert!(exported.contains("(png8)"), "{exported}");
+    ok(&["export", p, &m]);
+    let st = json(&["stats", p, "--res", "16", "--cpu", "--json"]);
+    assert_eq!(st["node"], m.as_str(), "{st:#}");
+    let off = ok(&["export", p, &c, "--off"]);
+    assert!(off.contains("no longer exporting"), "{off}");
+
     // stats refuses a colour map before evaluating, and names the outputs on a bad port.
     let out = ot(&["stats", p, "--node", &c, "--cpu"]);
     let err = String::from_utf8_lossy(&out.stderr);

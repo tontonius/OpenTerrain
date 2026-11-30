@@ -49,6 +49,10 @@ is forgiving and silently clamps values, drops unknown parameters and bad
 links, and turns unknown node types into empty placeholders. `validate` reports
 each of those.
 
+If `nodes` finds nothing for a concept, OpenTerrain probably lacks that node.
+Say so and build the closest substitute from what exists; don't invent type
+names.
+
 ## Commands
 
 | Command | What it does |
@@ -62,7 +66,7 @@ each of those.
 | `disconnect P NODE.PORT` | Frees an input |
 | `set P NODE.PARAM=VALUE ...` | Sets parameters and reports values that were clamped |
 | `remove P NODE ...` | Removes nodes, their links and their exports |
-| `export P NODE[.PORT] [--format png16\|exr32] [--off]` | Marks an output; `render` and `stats` default to the first one |
+| `export P NODE[.PORT] [--format F] [--off]` | Marks an output (format by type: png16 for heights and masks, png8 for colour maps). `--off` alone unmarks every format. `render` and `stats` default to the first exported heightfield. |
 | `validate P [--json]` | Lists errors, warnings and notes; exits 1 on errors |
 | `stats P [--node N] [--port K] [--res N] [--diff N[.PORT]] [--json]` | Measures an output |
 | `render P OUT.png [--res N] [--node N] [--port K] [--png16] [--hillshade]` | Writes an image of one output, chosen by its type |
@@ -119,12 +123,15 @@ To put a node into an existing chain, use `--from` and `--into` together:
     Colour their masks with `colour.colourise`, stack them with
     `colour.layers`, then `shot --node <the layers node>`.
 - **Which terrain a colour map is draped over.** The most downstream exported
-  heightfield it is built from. The log says which one;
-  `--height NODE.PORT` picks another. Export the finished terrain so this
-  default finds it.
+  heightfield it is built from, or failing that the most downstream exported
+  heightfield. The log says which one; `--height NODE.PORT` picks another.
+  **Always export the finished terrain**, even when the colour map is what
+  you are looking at.
 - **Camera.** `--zoom` magnifies: 2 is twice as close and 0.5 twice as far.
   `--yaw` and `--pitch` are in degrees (defaults 46 and 29). `--sun` takes
   `AZIMUTH,ELEVATION`.
+- **Image size.** `--res` is the terrain's resolution. The picture is
+  1600×1000 unless you pass `--size WxH`.
 - **Speed.** The default `--res` is 2048, which can take a minute with
   erosion. Iterate at `--res 1024`, and run long renders in the background.
 
@@ -138,8 +145,12 @@ range with `stats`.
 ## Masks
 
 - Mask nodes (`data.slope`, `data.height_mask`, `data.flow`, ...) output 0..1.
-- Heightfields and masks convert into each other automatically. Colour maps
-  only feed colour inputs, and point sets only feed point-set inputs.
+- Heightfields and masks convert into each other automatically, through the
+  world's height range: a mask of 0..1 becomes heights from the range's
+  minimum to its maximum, and back. So `combine.combine` on two masks gives a
+  heightfield in metres; thresholds on it (in `data.select_range` or
+  `colour.colourise`) are fractions of the height range. Colour maps only
+  feed colour inputs, and point sets only feed point-set inputs.
 - To limit where something applies, connect a mask into a node's optional
   `mask` input, for example `$OT connect P SLOPE COMBINE.mask`.
 - Parameters marked *(drivable)* in `nodes TYPE` can take a mask:

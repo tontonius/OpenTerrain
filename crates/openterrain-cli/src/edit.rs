@@ -329,12 +329,12 @@ pub fn remove(path: &str, ids: &[String]) -> Result<(), String> {
 }
 
 pub fn export(path: &str, target: &str, flags: &[String]) -> Result<(), String> {
-    let mut format = "png16".to_string();
+    let mut format: Option<String> = None;
     let mut on = true;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
-            "--format" => format = it.next().cloned().ok_or("--format needs a value")?,
+            "--format" => format = Some(it.next().cloned().ok_or("--format needs a value")?),
             "--off" => on = false,
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -352,8 +352,37 @@ pub fn export(path: &str, target: &str, flags: &[String]) -> Result<(), String> 
             .map(|o| o.key.clone())
             .ok_or_else(|| format!("{node} has no outputs"))?,
     };
-    if schema.output(&port).is_none() {
-        return Err(format!("{node} has no output {port:?}; outputs: {}", keys(&schema.outputs)));
+    let ty = schema
+        .output(&port)
+        .map(|o| o.ty)
+        .ok_or_else(|| format!("{node} has no output {port:?}; outputs: {}", keys(&schema.outputs)))?;
+    // `--off` without a format stops every export of this output.
+    if !on && format.is_none() {
+        let formats = p.export_formats(&node, &port);
+        if formats.is_empty() {
+            return Err(format!("{node}.{port} is not exported"));
+        }
+        for f in &formats {
+            p.set_export(&node, &port, f, false).map_err(|e| e.to_string())?;
+        }
+        save(&p, path)?;
+        println!("no longer exporting {node}.{port} ({})", formats.join(", "));
+        return Ok(());
+    }
+    // By type: 16-bit grey for heights and masks, 8-bit colour for colour
+    // maps, CSV for point sets.
+    let format = format.unwrap_or_else(|| {
+        match ty {
+            PortType::ColorMap => "png8",
+            PortType::PointSet => "csv",
+            _ => "png16",
+        }
+        .to_string()
+    });
+    use terrain_core::export::ExportFormat;
+    let parsed = ExportFormat::parse(&format).ok_or_else(|| format!("unknown export format {format:?}"))?;
+    if !parsed.supports(ty) {
+        return Err(format!("{format} can't hold a {} output", ty.key()));
     }
     p.set_export(&node, &port, &format, on).map_err(|e| e.to_string())?;
     save(&p, path)?;

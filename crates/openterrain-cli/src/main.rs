@@ -331,7 +331,8 @@ impl Evaluator {
 }
 
 /// Which output a command means, before anything is evaluated, so commands
-/// can refuse an unsuitable type at once. Without `node`, the first export;
+/// can refuse an unsuitable type at once. Without `node`, the first exported
+/// heightfield, else the first export;
 /// without `port`, the export's port or the node's first declared output (e.g.
 /// erosion's `height`, not the alphabetically first `deposition`). The type is
 /// `None` (and the port may be) only for a node of unknown type.
@@ -342,7 +343,20 @@ pub(crate) fn resolve_output(
 ) -> Result<(String, Option<String>, Option<PortType>), String> {
     let base = terrain_nodes::registry();
     let registry = registry_for(&base, p);
-    let first_export = p.exports.first();
+    // The default is the first exported heightfield (the terrain), else the
+    // first export of any type.
+    let export_type = |e: &&terrain_core::project::ExportSpec| {
+        p.graph
+            .node(&e.node)
+            .and_then(|n| registry.schema(&n.type_id))
+            .and_then(|s| s.output(&e.port))
+            .map(|o| o.ty)
+    };
+    let first_export = p
+        .exports
+        .iter()
+        .find(|e| export_type(e) == Some(PortType::Heightfield))
+        .or(p.exports.first());
     let node = node
         .or_else(|| first_export.map(|e| e.node.clone()))
         .ok_or("project has no exports; pass --node (or mark one with `openterrain export`)")?;
