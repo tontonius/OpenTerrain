@@ -23,7 +23,7 @@ use terrain_core::{EvalContext, Grid, NodeKind, NodeSchema, Outputs, ParamDef, P
 
 /// SplitMix64: a well-mixed 64-bit hash.
 #[inline]
-fn mix(mut z: u64) -> u64 {
+pub(crate) fn mix(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -31,14 +31,14 @@ fn mix(mut z: u64) -> u64 {
 }
 
 /// A stream of random numbers 0..1 for one cell.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn cell(cx: i64, cy: i64, seed: u64) -> Self {
+    pub(crate) fn cell(cx: i64, cy: i64, seed: u64) -> Self {
         Rng(mix(mix(seed ^ (cx as u64).wrapping_mul(0x632b_e59b_d9b4_e019)) ^ (cy as u64).wrapping_mul(0x8cb9_2ba7_2f3d_8dd7)))
     }
     #[inline]
-    fn next(&mut self) -> f64 {
+    pub(crate) fn next(&mut self) -> f64 {
         self.0 = mix(self.0);
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
@@ -46,7 +46,7 @@ impl Rng {
 
 /// The look of the rocks (Gaea's Style A, B, C).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Style {
+pub(crate) enum Style {
     /// Blocky rocks with flat faces and sharp edges.
     Angular,
     /// Smooth, rounded boulders.
@@ -66,18 +66,18 @@ impl Style {
 }
 
 /// How the rocks are laid out.
-struct RockField {
+pub(crate) struct RockField {
     /// Cell size of the first octave, in metres (about the largest rock's width).
-    size: f64,
-    octaves: u32,
+    pub(crate) size: f64,
+    pub(crate) octaves: u32,
     /// 0 = every rock fills its cell, 1 = sizes from a quarter to all of it.
-    variety: f64,
+    pub(crate) variety: f64,
     /// Share of cells holding a rock.
-    coverage: f64,
+    pub(crate) coverage: f64,
     /// Rock height as a share of its width.
-    height_ratio: f64,
-    style: Style,
-    seed: u64,
+    pub(crate) height_ratio: f64,
+    pub(crate) style: Style,
+    pub(crate) seed: u64,
 }
 
 /// Furthest a rock reaches from its centre, as a multiple of its radius
@@ -87,7 +87,7 @@ const REACH: f64 = 1.35;
 impl RockField {
     /// Height in metres at world (x, y), and a random value 0.1..1 naming the
     /// rock there (0 on bare ground).
-    fn sample(&self, x: f64, y: f64) -> (f64, f32) {
+    pub(crate) fn sample(&self, x: f64, y: f64) -> (f64, f32) {
         let (mut best, mut id) = (0.0f64, 0.0f32);
         for o in 0..self.octaves {
             let cell = self.size / 2f64.powi(o as i32);

@@ -137,6 +137,12 @@ To put a node into an existing chain, use `--from` and `--into` together:
 
 ## Placing rocks and other shapes
 
+Two rock generators make rocks on flat ground:
+- `surface.rock_noise` makes separate rocks with ground between them.
+- `surface.rocky` makes a continuous shattered rock floor. Its `cracks` and
+  `plates` outputs are for colouring, and `plates` also works as Insert's
+  `ids`.
+
 To set rocks (`surface.rock_noise`) or other sparse shapes onto a terrain,
 use `combine.insert`, not Combine Add or Max:
 - Add bends every rock to the slope under it, so rocks look draped.

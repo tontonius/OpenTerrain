@@ -33,6 +33,7 @@ pub mod kernels;
 pub mod noise;
 pub mod primitives;
 pub mod rocks;
+pub mod rocky;
 pub mod satmap;
 pub mod soil;
 pub mod stratify;
@@ -97,6 +98,7 @@ pub fn registry() -> NodeRegistry {
     r.register(stratify::Stratify::default());
     // Surface
     r.register(rocks::RockNoise::default());
+    r.register(rocky::Rocky::default());
     r.register(adjust::Blur::default());
     r.register(adjust::Sharpen::default());
     r.register(adjust::Transform::default());

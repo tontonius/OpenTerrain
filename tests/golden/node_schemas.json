@@ -4935,6 +4935,95 @@
     },
     "type_version": 1
   },
+  "surface.rocky": {
+    "inputs": {},
+    "outputs": {
+      "cracks": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "plates": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "breakage": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "clusters": {
+        "default": "off",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "off",
+          "large",
+          "small",
+          "shattered"
+        ]
+      },
+      "height_ratio": {
+        "default": 0.35,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.01
+      },
+      "jitter": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "roughness": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "size_m": {
+        "default": 40.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "small_rocks": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "style": {
+        "default": "aa",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "aa",
+          "ba"
+        ]
+      }
+    },
+    "type_version": 1
+  },
   "terrain.canyon": {
     "inputs": {
       "in": {
