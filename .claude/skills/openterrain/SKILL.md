@@ -173,6 +173,16 @@ Wire it like this:
 `sink` buries the rocks deeper, and `flatten` with `falloff` cuts a seat for
 each one.
 
+## Islands and coasts
+
+`terrain.island` gives a landmass silhouette as a flat plateau. Chaos makes
+it ragged, and Shape (any mask) supplies your own outline. Build on it:
+- Add noise or a mountain with its `mask` as the Combine mask, so relief
+  stays on land.
+- Erode it, then `simulate.sea` a little above Island's Base.
+- Edge 0 gives sheer walls, which is fine under erosion. Edge in metres
+  slopes the coast.
+
 ## Water
 
 - `simulate.lakes` fills hollows to their spill level. `simulate.rivers`

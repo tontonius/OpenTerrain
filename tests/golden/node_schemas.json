@@ -5502,6 +5502,83 @@
     },
     "type_version": 1
   },
+  "terrain.island": {
+    "inputs": {
+      "shape": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "chaos": {
+        "default": 0.35,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "edge_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "pos_x_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "pos_y_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": -1000000.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "size_m": {
+        "default": 3000.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000000.0,
+        "min": 10.0
+      }
+    },
+    "type_version": 1
+  },
   "terrain.mountain": {
     "inputs": {},
     "outputs": {

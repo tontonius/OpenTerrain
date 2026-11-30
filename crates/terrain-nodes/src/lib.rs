@@ -30,6 +30,7 @@ pub mod gpu_check;
 pub mod ground;
 pub mod insert;
 pub mod instances;
+pub mod island;
 pub mod kernels;
 pub mod noise;
 pub mod primitives;
@@ -100,6 +101,7 @@ pub fn registry() -> NodeRegistry {
     // Surface
     r.register(rocks::RockNoise::default());
     r.register(rocky::Rocky::default());
+    r.register(island::Island::default());
     r.register(bomber::Bomber::default());
     r.register(adjust::Blur::default());
     r.register(adjust::Sharpen::default());
