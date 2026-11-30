@@ -1,4 +1,4 @@
-//! Rock layers cut into the terrain, as two nodes modelled on Gaea's:
+//! Rock layers cut into the terrain, as two nodes:
 //!
 //! - **Fractal Terraces** (`adjust.fractal_terraces`): stepped layers in
 //!   octaves, like noise. The main layers vary in thickness (Thickness
@@ -8,7 +8,7 @@
 //! - **Stratify** (`adjust.stratify`): broken strata. The ground is divided
 //!   into plates (warped cellular noise), each shifting its layers by its own
 //!   amount, so ledges jump at ragged plate edges, wander and pinch out.
-//!   Octaves is the detail of that breakup noise, as in Gaea's Stratify.
+//!   Octaves is the detail of that breakup noise.
 //!
 //! Both share the layer engine ([`Strata`]). Each layer is cut into the
 //! terrain (heights only go down), as a flat bench with a steeper riser
@@ -120,7 +120,7 @@ impl Strata {
                 // (u^k - u) <= 0: the ledge cut into the slope, as deep as its
                 // layer is thick. Finer sets are cut in proportion to their
                 // own thickness, falling off gently (0.7 per level), so fine
-                // lines stay crisp as in Gaea's FractalTerraces.
+                // lines stay crisp.
                 (u.powf(self.k) - u) * thickness * self.spacing / 3f64.powi(o as i32) * 0.7f64.powi(o as i32)
             })
             .sum()

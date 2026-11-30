@@ -1,12 +1,12 @@
 # OpenTerrain roadmap
 
-**Goal:** erosion that looks as good as Gaea's, an editor that responds as fast as
-Zed, and everything open: the file format, the CLI, and running without the UI.
+**Goal:** erosion that looks as good as the best commercial tools', an editor
+that responds as fast as Zed, and everything open: the file format, the CLI, and running without the UI.
 The forked engine (see [UPSTREAM.md](UPSTREAM.md)) already covers graph
 evaluation, caching, tiling and export, so the work goes into erosion quality,
 speed, and how the editor feels.
 
-*Last updated 2026-11-29.*
+*Last updated 2026-11-30.*
 
 ## Status at a glance
 
@@ -16,7 +16,7 @@ speed, and how the editor feels.
 | M1: engine GPU nodes on wgpu (Metal) | ✅ Done |
 | M2: real-time viewport | ✅ Target met |
 | M3: editor MVP | 🚧 Node graph, settings panel, undo, background evaluation, preferences and colour draping working |
-| M4: erosion | 🚧 Good enough for now: multiscale tuned against Gaea, Fractal Terraces and Stratify for rock layers; strata in erosion and ponds still open |
+| M4: erosion | 🚧 Good enough for now: multiscale tuned against reference renders, Fractal Terraces and Stratify for rock layers; strata in erosion and ponds still open |
 | M4b: colour and textures | 🚧 Steps 1–3 done: colour draping, Texture mask node, SatMap library and node; Mixer next |
 | M5: release 0.1 | ⏳ Not started |
 
@@ -68,8 +68,8 @@ A 4096² terrain renders at 120 fps with shadows (p99 9.7 ms). Still basic:
 Details: [crates/viewport](crates/viewport/README.md).
 
 ### M3: Editor MVP. 🚧 In progress
-The editor lives in `spikes/gpui-viewport` (rename pending). Layout like
-Gaea: viewport on top, node graph below, settings of the selected node on
+The editor lives in `spikes/gpui-viewport` (rename pending). Layout: viewport
+on top, node graph below, settings of the selected node on
 the right, projects and render controls on the left.
 - **Node graph:** vendored [gpui-node-graph](vendor/gpui-node-graph/UPSTREAM.md)
   (Apache-2.0), ported to gpui-pre with small changes. The engine's `Graph`
@@ -127,7 +127,7 @@ the right, projects and render controls on the left.
   dragging a slider takes under 50 ms at preview resolution.
 
 ### M4: Erosion. 🚧 In progress
-The look of the Gaea references (`reference/gaea/`, gitignored) and of the
+The look of the reference renders (`reference/`, gitignored) and of the
 McDonald & Cordonnier mountain comes from three things: erosion detail at
 every scale, rock strata that make cliffs and terraces, and colours driven
 by masks. Two erosion nodes exist so far.
@@ -171,17 +171,15 @@ by masks. Two erosion nodes exist so far.
   - deposition.
 
   The change so far is upsampled bicubically onto the input at each finer
-  level, so the input's own detail survives. Controls are modelled on Gaea's
-  Erosion 2: Duration, Downcutting, Erosion scale, Detail size, Shape, angle
+  level, so the input's own detail survives. Controls: Duration, Downcutting, Erosion scale, Detail size, Shape, angle
   of repose and its variation, Deposition and Seed. Outputs: Flow, Wear and
   Deposition.
 - **Status:**
   - deterministic: GPU and CPU agree to about 0.1 mm over short runs;
   - steep_range and cone come out as clean, branching gully networks;
-  - defaults retuned against Gaea's Erosion 2 tutorial shots: Downcutting
+  - defaults retuned against reference shots: Downcutting
     0.8 (was 4), Erosion scale 1000 m (was 320), Shape 0.7 (was 0.3). The
-    old defaults shredded the `mesa` sample (a Gaea-like flat-topped start
-    shape) into a comb of one-cell ridges; the new ones cut wide, sharp
+    old defaults shredded the `mesa` sample (a flat-topped start shape) into a comb of one-cell ridges; the new ones cut wide, sharp
     ravines with smooth flanks between;
   - 2.2 s at 1024² and about 10 s at 2048² on Metal, roughly 11× faster than
     the 18-core CPU.
@@ -224,14 +222,14 @@ by masks. Two erosion nodes exist so far.
   - no rock strata, rivers or lakes yet.
 
 **Viewport look:** terrain without a colour map is drawn in neutral grey
-clay, like Gaea's untextured view, with cavity shading that darkens hollows
+clay, so the shape reads on its own, with cavity shading that darkens hollows
 and the foot of ledges. Settings → Viewport switches Terrain look between
 Clay and Natural (the old grass, rock and snow material) and turns Cavity
 shading on or off; `openterrain shot` has `--material` and `--cavity`. Sky
 light is brighter than before (sun to sky about 5:1), so slopes facing away
 from the sun read as blue-grey rather than near black.
 
-**Rock layers: `adjust.fractal_terraces` and `adjust.stratify`, after Gaea's nodes**
+**Rock layers: `adjust.fractal_terraces` and `adjust.stratify`**
 Both share one layer engine (`crates/terrain-nodes/src/stratify.rs`). It
 cuts layers into the terrain as benches and risers, leaves ground flatter
 than Flat below uncut, and has a Layers output with a random value per
@@ -241,36 +239,32 @@ layer, so Layers into SatMap paints strata colour bands.
     adds layers a third as thick, cut half as deep.
   - Bold benches mix with medium steps and fine lines.
   - Each octave is cut in proportion to its own thickness (0.7× per
-    octave), so fine lines stay crisp as in Gaea's picture.
+    octave), so fine lines stay crisp.
   - Warp is one smooth field moving every octave together, so fine layers
     run parallel to the bold ones. Apply tilt, Tilt amount and Direction
     dip the stack.
 - **Stratify:** broken strata.
   - Each plate (warped cellular noise) shifts its layers by its own amount,
     so ledges jump at ragged plate edges, wander and pinch out.
-  - Octaves is the detail of that breakup noise, as in Gaea.
-- **Settings follow Gaea's** (types from the docs' icons), plus Plate size,
-  Flat below and Layers. Gaea's advanced FractalTerraces settings aren't
-  built: Macro Octaves, Micro Shape, Character, Hardness Uniformity, Strata
-  Details, Protect Range and Warp Style.
-- **Not yet:** Gaea's ledges overhang and crumble at the edges. A heightfield
+  - Octaves is the detail of that breakup noise.
+- **Settings:** the usual terrace controls, plus Plate size, Flat below and
+  Layers. Not built yet: macro octaves, micro shape, character, hardness
+  uniformity, strata details, protect range and warp style.
+- **Not yet:** ledges that overhang and crumble at the edges. A heightfield
   can't overhang, and erosion afterwards would have to supply the crumbling.
 - **Source:** the docs give only the settings, so the methods are inferred
   from the pictures. The 2018 "Shattered Slope" tutorial adds screenshots of
   Stratify at two strengths.
 
-**Loose material: `simulate.sediments`, after Gaea's Sediments**
+**Loose material: `simulate.sediments`**
 Pours a layer of loose material (sand, scree, snow) over the terrain in
 rounds and lets it settle at its resting angle. Only the new layer moves, so
 it runs off steep rock into aprons at the foot of slopes and fills hollows,
 and the rock underneath stays as it was. Outputs Height and a Sediment
 thickness mask for colouring.
-- **Settings:** Gaea's page lists only names (Type Fine/Bulky/Classic,
-  Passes, Scale, Angle, Style A/B, Grainy Deposits), so what each does is
-  inferred. Ours: Grain (Fine creeps a little below the angle and rounds the
+- **Settings:** Grain (Fine creeps a little below the angle and rounds the
   aprons, Bulky is steeper and clumped, Classic settles plainly), Amount in
   metres, Passes, Resting angle, Grainy, Seed, and a "Where it falls" mask.
-  Style A/B isn't built.
 - **Method:** thermal-style settling limited to the loose layer, on the GPU
   with a CPU reference. Above 1025² it settles on a coarse grid, scales the
   layer up (Catmull-Rom) and refines at full resolution: 4096² in about 2 s.
@@ -333,9 +327,10 @@ thickness mask for colouring.
      resolution (see "Scale and previews");
    - stop deposition making dead-flat ponds (fill to a small slope, or
      route flow across flats);
-   - side-by-sides against `reference/gaea/` (the `mesa` sample is the
-     like-for-like start shape); Gaea leaves smooth sediment aprons at the
-     foot that erosion alone doesn't yet (Sediments adds them after);
+   - side-by-sides against `reference/` (the `mesa` sample is the
+     like-for-like start shape); the references have smooth sediment aprons
+     at the foot that erosion alone doesn't make yet (Sediments adds them
+     after);
    - add rock hardness and strata (from fluvial), and a runevision filter
      layer for detail finer than one cell;
    - decide what happens to fluvial and transport.
@@ -356,7 +351,7 @@ thickness mask for colouring.
 6. **Faster fluvial lakes** (multigrid or periodic full refill), or retire
    fluvial in favour of transport.
 7. **Reference scenes with golden images,** and side-by-sides against
-   `reference/gaea/`.
+   `reference/`.
 
 **Tools for this work**
 - `openterrain shot <project> <out.png> --res N [--node ID] [--set NODE.PARAM=VALUE ...] [--snow none] [--pitch DEG] [--zoom F]` (GPU by default; `--zoom` magnifies).
@@ -371,7 +366,7 @@ thickness mask for colouring.
 - `cargo test -p terrain-wgpu`: GPU-vs-CPU parity, determinism.
 
 ### M4b: Colour and textures. 🚧 In progress
-Gaea's look depends as much on colour as on erosion: gradients sampled
+A convincing terrain depends as much on colour as on erosion: gradients sampled
 from satellite imagery ("SatMaps"), applied through masks from erosion,
 slope, height and curvature, then mixed in layers.
 - **Already here (from the fork):** `colour.colourise` (height or mask
@@ -381,36 +376,34 @@ slope, height and curvature, then mixed in layers.
 - **Built:**
   - the editor and `openterrain shot` drape a colour node's output over
     the heightfield it is built on;
-  - `colour.texture`: one mask for a colour ramp, like Gaea's
-    TextureBase. Height sets the base; slope, peaks and wear lighten it;
+  - `colour.texture`: one mask for a colour ramp. Height sets the base; slope, peaks and wear lighten it;
     flows and soil darken it; Patches and Chaos add noise; Autolevel or
     Equalize over the whole world. Flow, Wear and Deposition come from an
     erosion node when connected, otherwise from the shape. The mesa feeds
     it to Colourise (Desert).
 - **Open on SatMaps:** sampled strips bring back the variety that medians
-  lost, but real ground colour still has a narrower spread than Gaea's
-  SatMaps, which look enhanced. Contrast and Saturation make up for it by
+  lost, but real ground colour still has a narrower spread than the
+  enhanced look of commercial libraries. Contrast and Saturation make up for it by
   hand; a per-map "enhanced" variant could ship that look by default.
   Elevation and slope is smooth only. More sites (forests, coasts,
   volcanic black sand) would widen the library.
 - **Open on Texture:** after Autolevel the cliff faces come out almost
   uniformly pale; a lower Slope default or rock bands would vary them.
-  Judge against `reference/gaea/` once SatMaps exist.
+  Judge against `reference/` once SatMaps exist.
 - **To build:**
   - a texture-mask node that combines flow, wear, deposition, slope and
-    cavity into one texture mask, like Gaea's Texture node;
+    cavity into one texture mask;
   - a mixer with more than four layers and blend modes;
   - colour export alongside heightmaps (PNG/EXR), plus splat maps for
     engines.
-- **How Gaea does it** (docs read 2026-11-29): a 1-D ramp (CLUTer or
-  SatMap, 1400+ ramps from satellite data) is looked up by one grayscale
-  mask; the combination lives in the mask (TextureBase mixes slope, flow,
-  soil, patches, peaks, noise). Mixer stacks up to 15 masked layers;
-  ColorErosion smears colour downhill along flow (colour map + heightfield).
+- **Approach:** a 1-D colour ramp (for example one sampled from satellite
+  data) is looked up by one grayscale mask, so the combination lives in the
+  mask (slope, flow, soil, patches, peaks, noise). A mixer stacks masked
+  layers, and colour erosion smears colour downhill along flow.
 - **Plan, in order:**
   1. ✅ Viewport: selecting a colour-map node drapes it over the heightfield
      it sits on (`Graph::base_heightfield`, `Viewport::set_albedo`);
-  2. ✅ a texture-mask node like TextureBase: `colour.texture` layers
+  2. ✅ a texture-mask node: `colour.texture` layers
      height, slope, peaks, wear, flows, soil and noise into one mask, with
      Autolevel/Equalize; the mesa feeds it to Colourise (Desert);
   3. ✅ SatMaps. [`tools/satmap/build_satmaps.py`](tools/satmap/build_satmaps.py)
@@ -420,14 +413,14 @@ slope, height and curvature, then mixed in layers.
      masks clouds, shadow and water, and removes terrain shading. It then
      stores 32-step ramps by elevation and by brightness, and a 16 × 8 table
      by (elevation, slope). Both ramps also come as 256 real, unaveraged
-     pixels ("sampled", which matches how Gaea's strips look). The
+     pixels ("sampled", so they keep the speckle of real ground). The
      `colour.satmap` node offers Colours by, Style (sampled or smooth),
      Roughness, Bias, Clip, Reverse, Contrast and HSL. The editor shows the library as
      swatch strips grouped by category. The mesa uses Canyonlands by
      brightness;
   4. Mixer with more layers, and colour erosion.
 - **Done when:** the mesa and cone samples, coloured in the editor, read as
-  convincingly as the Gaea reference shots.
+  convincingly as the reference shots.
 
 ### M5: Release 0.1
 - Final name and icon; a signed, notarized macOS build.

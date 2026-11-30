@@ -17,7 +17,7 @@ Each map summarises a 12 × 12 km site five ways:
 
 The smooth summaries (`ramp`, `brightness`, `table`) take the median colour
 per bin. The sampled strips keep single, unaveraged pixels, so they carry
-the speckle and odd colours of real ground, as Gaea's SatMaps appear to.
+the speckle and odd colours of real ground.
 The darkest 1% and lightest 0.5% of pixels are left out of the samples.
 A fixed seed keeps rebuilds identical.
 

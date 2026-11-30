@@ -1,6 +1,6 @@
 //! Texture: one grayscale mask built from terrain features, to drive a
-//! colour ramp (Colourise, later SatMaps). Like Gaea's TextureBase, the
-//! combination lives in the mask, so a single 1-D ramp colours the terrain.
+//! colour ramp (Colourise, later SatMaps). The combination lives in the
+//! mask, so a single 1-D ramp colours the terrain.
 //!
 //! The mask starts from height (Structure) and is then painted in layers:
 //! steep ground, peaks and worn rock pull it towards white; flow channels

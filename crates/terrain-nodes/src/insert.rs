@@ -1,12 +1,9 @@
 //! **Insert** (`combine.insert`): set sparse shapes, such as rocks, onto a
 //! terrain without bending them to it.
 //!
-//! After Gaea's Insert (now a mode of its Transpose node), which "lets you
-//! insert a sparse heightfield into another heightfield while preserving the
-//! target heightfield's relative heights", with rocks made on flat ground as
-//! the example, and which unlike Add or Max "does not add artifacts or shapes
-//! from the underlying heightfield". Gaea documents no method; this one is
-//! ours:
+//! A sparse heightfield (rocks made on flat ground, say) is inserted into
+//! the target while keeping the target's relative heights: unlike Add or
+//! Max, the shapes are not distorted by the ground under them. How:
 //!
 //! 1. The Shape input's flat ground (its lowest height) counts as nothing,
 //!    and the optional Mask scales what stands above it;

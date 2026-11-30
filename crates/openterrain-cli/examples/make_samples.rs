@@ -223,8 +223,8 @@ fn steep_range(reg: &NodeRegistry) -> Project {
     p
 }
 
-/// A flat-topped mesa with steep, smooth flanks, like the shape Gaea's
-/// Erosion 2 tutorial starts from: the side-by-side test for erosion.
+/// A flat-topped mesa with steep, smooth flanks, a classic start shape for
+/// erosion: the side-by-side test for erosion.
 fn mesa(reg: &NodeRegistry) -> Project {
     let mut p = Project {
         world: World {

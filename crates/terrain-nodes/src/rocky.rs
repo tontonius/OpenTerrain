@@ -1,10 +1,9 @@
-//! **Rocky** (`surface.rocky`): a shattered rock floor, after Gaea's Rocky.
+//! **Rocky** (`surface.rocky`): a shattered rock floor.
 //!
-//! Gaea's Rocky "creates shattered rock floors", always on flat ground (lay
-//! it onto a terrain with Insert). Its settings are Style (AA: strong
-//! protrusions and more chaos; BA: fewer and milder), Size (of the cracks),
-//! Small Rocks, Breakage, Roughness, Jitter, Clusters (Off, Large, Small,
-//! Shattered) and Seed. Gaea documents no method; this one is ours:
+//! Always on flat ground (lay it onto a terrain with Insert). Settings: Style
+//! (AA: strong protrusions and more chaos; BA: fewer and milder), Size (of
+//! the cracks), Small Rocks, Breakage, Roughness, Jitter, Clusters (Off,
+//! Large, Small, Shattered) and Seed. How:
 //!
 //! - The ground is cracked into plates: Voronoi cells about Size across,
 //!   their points moved off a grid by Jitter. Each plate is a slab with its
@@ -20,7 +19,7 @@
 //!   between them: in large or small groups, or in sharp-edged shattered
 //!   blocks.
 //!
-//! Gaea's Erosion option is not implemented; run an erosion node after it.
+//! It has no erosion option of its own; run an erosion node after it.
 //! Every sample is a function of world position only, so the floor is the
 //! same at any resolution and tiles without seams.
 
@@ -33,7 +32,7 @@ use terrain_field::noise::{Basis, cellular, fbm};
 
 use crate::rocks::{RockField, Rng, Style as RockStyle, mix};
 
-/// How chaotic the plates are (Gaea's Style AA and BA), in units of the
+/// How chaotic the plates are (Style AA and BA), in units of the
 /// floor's height scale.
 #[derive(Clone, Copy)]
 struct Style {

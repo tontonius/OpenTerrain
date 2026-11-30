@@ -1,5 +1,5 @@
 //! SatMaps: ground colours sampled from satellite imagery, looked up by a
-//! mask (like Gaea's SatMap node).
+//! mask.
 //!
 //! The library (`assets/satmaps/library.json`) is built offline by
 //! `tools/satmap/build_satmaps.py` from Copernicus Sentinel-2 surface
@@ -11,7 +11,7 @@
 //!
 //! The two ramps also come "sampled": 256 real pixels in the same order,
 //! unaveraged, so a smooth mask still lands on the varied colours of real
-//! ground (as Gaea's SatMaps do). Roughness scatters the lookup further.
+//! ground. Roughness scatters the lookup further.
 
 use std::sync::{Arc, OnceLock};
 

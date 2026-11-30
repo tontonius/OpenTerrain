@@ -72,7 +72,7 @@ impl Camera {
 /// How terrain without a colour map is coloured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Material {
-    /// Neutral grey clay, to judge the shape (like Gaea's untextured view).
+    /// Neutral grey clay, to judge the shape.
     #[default]
     Clay,
     /// Grass, rock and snow by height and slope, or banded rock and

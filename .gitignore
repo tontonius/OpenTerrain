@@ -4,3 +4,8 @@ target/
 .DS_Store
 /reference/
 /data/
+
+# Local settings
+.claude/settings.local.json
+.vscode/
+.idea/

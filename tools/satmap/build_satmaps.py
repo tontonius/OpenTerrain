@@ -306,7 +306,7 @@ def extract(data):
     bright = smooth_1d(np.stack([np.median(c, 0) for c in chunks]), 0.6)
 
     # Sampled strips: one real pixel per slot, not a median, so a strip keeps
-    # the speckle and odd colours of real ground (like Gaea's SatMaps).
+    # the speckle and odd colours of real ground.
     # Elevation slots are equal elevation steps (so position still means
     # height); brightness slots are quantiles. A fixed seed keeps rebuilds
     # identical.

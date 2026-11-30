@@ -1,12 +1,9 @@
 //! **Bomber** (`surface.bomber`): scatter copies of a shape across the world.
 //!
-//! After Gaea's Bomber, which "takes an input heightfield and 'stamps' or
-//! bombs it across the entire terrain surface" with random size, rotation and
-//! height. Gaea documents its settings (Iterations, Size, Rotation,
-//! Proportional, Height, Distribution Random/Grid, Jitter, Fade Edges, Blend
-//! Mode, Seed) but no method; this one is ours:
+//! The input heightfield is stamped across the whole terrain with random
+//! size, rotation and height. How:
 //!
-//! - Stamp Shrink (Gaea's way): the Shape input's whole extent is one stamp,
+//! - Stamp Shrink: the Shape input's whole extent is one stamp,
 //!   shrunk into a square Size across, scaled in height by Height and, with
 //!   Proportional, by how much it was shrunk (so a shrunken copy keeps the
 //!   shape's proportions). Stamp Cut out: each copy is a square Size across

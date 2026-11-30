@@ -1,10 +1,9 @@
 //! **Rock Noise** (`surface.rock_noise`): a field of loose rocks on flat
-//! ground, modelled on Gaea's RockNoise. Like Gaea's, it is a generator: lay
+//! ground. It is a generator: lay
 //! it onto a terrain with Combine (Add or Max), masked by e.g. erosion's
 //! Deposits, Slope or Flow.
 //!
-//! How it works (inferred from Gaea's docs and pictures; theirs names no
-//! method): the ground is divided into cells as in Worley noise, and each
+//! How it works: the ground is divided into cells as in Worley noise, and each
 //! cell may hold one rock, a little off its centre. A rock is a convex solid
 //! seen from above: the lowest of a set of planes, a gently tilted top and
 //! steep sides facing in several directions, with a bevel between them, cut
@@ -44,7 +43,7 @@ impl Rng {
     }
 }
 
-/// The look of the rocks (Gaea's Style A, B, C).
+/// The look of the rocks (Style A, B, C).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Style {
     /// Blocky rocks with flat faces and sharp edges.

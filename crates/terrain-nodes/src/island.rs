@@ -1,10 +1,8 @@
 //! **Island** (`terrain.island`): the silhouette of a landmass, as a
 //! plateau to build on.
 //!
-//! After Gaea's Island, which "draws basic shapes from which entire
-//! landmasses can be generated": a coarse outline (drawn in Gaea's editor)
-//! made irregular by Chaos, at Size, from a Seed. Gaea documents no method;
-//! this one is ours:
+//! A coarse outline, made irregular by Chaos, at Size, from a Seed: a basic
+//! shape from which a whole landmass can be built. How:
 //!
 //! - A silhouette field, positive inside: by default a stretched, turned and
 //!   gently warped ellipse from the seed; with the Shape input, that mask
@@ -14,7 +12,7 @@
 //! - Land is where the field is positive, cleaned of slivers and gaps
 //!   narrower than about 1% of Size (a morphological opening and closing),
 //!   so the coast has no thread-thin fjords or spits.
-//! - A flat plateau Height tall, with sheer walls (Edge 0, like Gaea's) or
+//! - A flat plateau Height tall, with sheer walls (Edge 0) or
 //!   walls sloping over Edge metres of true distance from the sea.
 //!
 //! The plateau is a starting point: erode it, raise it with Mountain or
