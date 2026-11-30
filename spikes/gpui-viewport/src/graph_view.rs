@@ -182,7 +182,7 @@ fn category_color(category: &str) -> u32 {
     match category {
         "Primitive" | "Terrain" => 0x22d3ee,
         "Noise" => 0xa78bfa,
-        "Combine" | "Adjust" => 0xf59e0b,
+        "Combine" | "Adjust" | "Surface" => 0xf59e0b,
         "Simulate" | "Erosion" => 0xf97316,
         "Data" => 0x34d399,
         "Colour" | "Output" => 0xf472b6,

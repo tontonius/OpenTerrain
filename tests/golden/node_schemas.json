@@ -4799,6 +4799,74 @@
     },
     "type_version": 1
   },
+  "surface.rock_noise": {
+    "inputs": {},
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "rocks": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "coverage": {
+        "default": 0.75,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "height_ratio": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.5,
+        "min": 0.05
+      },
+      "octaves": {
+        "default": 3,
+        "drivable": false,
+        "kind": "int",
+        "max": 8,
+        "min": 1
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "size_m": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "style": {
+        "default": "angular",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "angular",
+          "rounded",
+          "slabs"
+        ]
+      },
+      "variety": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "terrain.canyon": {
     "inputs": {
       "in": {

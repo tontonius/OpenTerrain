@@ -74,6 +74,7 @@
   "simulate.snow": "v1:b024363089de9504",
   "simulate.thermal": "v1:442c39275c288f38",
   "simulate.transport": "v1:58e26b19ad994aca",
+  "surface.rock_noise": "v1:b2c07fc53ee81153",
   "terrain.canyon": "v1:5e7909a15841521f",
   "terrain.crater": "v1:1b9c0a9b144673bd",
   "terrain.dunes": "v1:16cfa475e283cfc9",
