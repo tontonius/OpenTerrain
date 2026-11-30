@@ -39,6 +39,8 @@ struct Level {
 @group(0) @binding(5) var lin: sampler;
 // Erosion masks: r flow, g deposition, b strata band, a rock hardness.
 @group(0) @binding(6) var mask_tex: texture_2d<f32>;
+// Water: r depth over 4 m, g depth over 64 m, b 1 where wet (all 0: dry).
+@group(0) @binding(7) var water_tex: texture_2d<f32>;
 
 fn res() -> f32 { return frame.terrain.x; }
 
@@ -201,6 +203,26 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     if (frame.heights.z > 1.5) {
         let shade = 0.78 + 0.22 * sun + 0.05 * n.y;
         return vec4<f32>(albedo * shade * mix(1.0, cavity, 0.5), 1.0);
+    }
+
+    // Water: the heightfield is the water surface here. Shallow water shows
+    // the ground through a turquoise tint, deep water is dark blue; the sky
+    // reflects at grazing angles and the sun glints.
+    let wt = textureSampleLevel(water_tex, lin, uv, 0.0);
+    if (wt.b > 0.02) {
+        let depth = select(wt.r * 4.0, wt.g * 64.0, wt.r > 0.99);
+        let wet = smoothstep(0.02, 0.5, wt.b);
+        let to_eye = normalize(frame.cam_pos.xyz - in.world);
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        let tint = mix(vec3<f32>(0.07, 0.30, 0.33), vec3<f32>(0.015, 0.07, 0.13), 1.0 - exp(-depth / 10.0));
+        let light = sun_color * sun * 0.35 + sky_light * 0.9;
+        let body = mix(color, tint * light, 1.0 - exp(-depth / 1.5));
+        let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(to_eye, up), 0.0), 5.0);
+        let refl = sky(reflect(-to_eye, up));
+        let half_v = normalize(frame.sun_dir.xyz + to_eye);
+        let glint = sun_color * pow(max(dot(up, half_v), 0.0), 600.0) * 3.0 * sun;
+        let water = mix(body, refl, fresnel * smoothstep(0.0, 0.4, depth)) + glint;
+        color = mix(color, water, wet);
     }
 
     // Aerial perspective: haze towards the sky colour with distance.

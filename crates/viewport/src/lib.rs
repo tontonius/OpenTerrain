@@ -196,6 +196,8 @@ pub struct Viewport {
     /// is a value to read), rather than lit like a material.
     albedo_flat: bool,
     masks: Option<wgpu::TextureView>,
+    /// Water depth (see [`Viewport::set_water`]).
+    water: Option<wgpu::TextureView>,
     pack_pipeline: wgpu::ComputePipeline,
 }
 
@@ -272,6 +274,7 @@ impl Viewport {
                     count: None,
                 },
                 texture_entry(6),
+                texture_entry(7),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -374,6 +377,7 @@ impl Viewport {
             albedo: None,
             albedo_flat: false,
             masks: None,
+            water: None,
             pack_pipeline: compute("pack_cs"),
         }
     }
@@ -636,6 +640,42 @@ impl Viewport {
         self.rebuild_bind_group();
     }
 
+    /// Draw water: `depth` metres of water above the heightfield at each of
+    /// `res` × `res` samples (0 = dry), so the heightfield should be the water
+    /// surface where there is water. `None` removes the water.
+    pub fn set_water(&mut self, depth: Option<(&[f32], u32)>) {
+        self.water = depth.map(|(data, res)| {
+            assert_eq!(data.len(), (res * res) as usize, "water size");
+            // r: depth over 4 m (shores), g: over 64 m (deep water), b: wet.
+            let bytes: Vec<u8> = data
+                .iter()
+                .flat_map(|&d| {
+                    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    [q(d / 4.0), q(d / 64.0), if d > 0.02 { 255 } else { 0 }, 255]
+                })
+                .collect();
+            use wgpu::util::DeviceExt as _;
+            self.device
+                .create_texture_with_data(
+                    &self.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("water"),
+                        size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &bytes,
+                )
+                .create_view(&Default::default())
+        });
+        self.rebuild_bind_group();
+    }
+
     /// Show the albedo flat (mild shading, no tonemapping or haze), so its
     /// colours read as values; for masks. Off: lit like a material.
     pub fn set_albedo_flat(&mut self, flat: bool) {
@@ -659,6 +699,10 @@ impl Viewport {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(self.masks.as_ref().unwrap_or(&self.blank)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(self.water.as_ref().unwrap_or(&self.blank)),
                 },
             ],
         })

@@ -119,9 +119,14 @@ To put a node into an existing chain, use `--from` and `--into` together:
   - `--material natural` colours grass, rock and snow by height and slope.
     `--snow` sets its snow line: `2200m`, a 0..1 share of the height range,
     or `none`.
-  - Snow, water, lake and river *nodes* only show up through a colour map.
-    Colour their masks with `colour.colourise`, stack them with
-    `colour.layers`, then `shot --node <the layers node>`.
+  - **Water draws itself.** Lakes, Rivers and Sea nodes upstream of what
+    you shoot show their water, shaded by depth. The log says which nodes;
+    `--no-water` hides it. Don't flatten the terrain to the water surface
+    yourself (for example a Max with `water_surface`), or there's no depth
+    left to draw.
+  - Snow and other masks only show up through a colour map. Colour them
+    with `colour.colourise`, stack them with `colour.layers`, then
+    `shot --node <the layers node>`.
 - **Which terrain a colour map is draped over.** The most downstream exported
   heightfield it is built from, or failing that the most downstream exported
   heightfield. The log says which one; `--height NODE.PORT` picks another.
@@ -167,6 +172,19 @@ Wire it like this:
 
 `sink` buries the rocks deeper, and `flatten` with `falloff` cuts a seat for
 each one.
+
+## Water
+
+- `simulate.lakes` fills hollows to their spill level. `simulate.rivers`
+  carves channels where enough area drains (Source area). `simulate.sea`
+  floods from the world's edges and wears the coast into a beach and cliff.
+- Each one outputs `height` (bed), `water_surface`, its water mask, and
+  `depth`: 0 at the shore, 1 at Depth range (Lakes, Sea) or at the river's
+  Depth (Rivers). Use `depth` for colouring water from shallow to deep.
+- Rivers' `river` mask is soft. Threshold it around 0.05, not 0.5, or thin
+  streams break into pieces.
+- Rivers start only where enough area drains. On a lone peak they begin
+  partway down; lower Source area to start them higher.
 
 ## Noise heights
 

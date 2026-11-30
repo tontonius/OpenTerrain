@@ -48,7 +48,7 @@ const USAGE: &str = "usage:
     openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
     openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
                          [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--no-shadows]
+                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--no-water]
                          [--set NODE.PARAM=VALUE ...]
 
 render picks the image by output type: heightfield = hillshade (--png16: heights over the
@@ -60,8 +60,10 @@ shot renders a 3D view (GPU by default, --cpu to evaluate on the CPU; 2048² by 
                   downstream exported heightfield it is built from, or --height NODE.PORT.
                   Other outputs show as terrain, coloured by --material.
   --material      clay (default: neutral grey, to judge shape) or natural (grass, rock and
-                  snow by height and slope). Snow, water and other masks only appear through
-                  a colour map (e.g. colour.colourise + colour.layers).
+                  snow by height and slope). Snow and other masks only appear through a
+                  colour map (e.g. colour.colourise + colour.layers).
+  water           Lakes, Rivers and Sea nodes upstream draw their water, shaded by depth
+                  (--no-water hides it).
   --snow          snow line for --material natural: none, metres (2200m) or a share of the
                   world's height range (0.78 default; 1 = none).
   --yaw/--pitch   camera direction in degrees (default yaw 46, pitch 29); --zoom magnifies
@@ -117,6 +119,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
         pitch: None,
         zoom: 1.0,
         height: None,
+        water: true,
     };
     let mut sets: Vec<String> = Vec::new();
     let mut snow: Option<String> = None;
@@ -147,6 +150,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--pitch" => o.pitch = Some(num(value()?)?),
             "--zoom" => o.zoom = num(value()?)?,
             "--no-shadows" => o.lighting.shadows = false,
+            "--no-water" => o.water = false,
             "--snow" => snow = Some(value()?),
             "--cavity" => o.lighting.cavity = num(value()?)?,
             "--material" => {

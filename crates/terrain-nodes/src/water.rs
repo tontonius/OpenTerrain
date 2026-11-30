@@ -83,6 +83,20 @@ fn heightfield(grid: Grid) -> Value {
     Value::Heightfield(Arc::new(grid))
 }
 
+/// The Depth mask: water depth (`surface` − `bed`) over `range` metres, black
+/// at the shore and white at `range` or deeper; 0 on dry ground.
+fn depth_mask(surface: &Grid, bed: &Grid, range: f64) -> Value {
+    let r = range.max(1.0e-3) as f32;
+    let data = surface.data.iter().zip(&bed.data).map(|(s, b)| ((s - b) / r).clamp(0.0, 1.0)).collect();
+    Value::Mask(Arc::new(Grid { spec: surface.spec, data }))
+}
+
+/// "Depth range": the depth shown white in the Depth mask.
+fn depth_range_param(default: f64) -> ParamDef {
+    ParamDef::metres("depth_range_m", "Depth range", default, 0.1, 10_000.0)
+        .describe("Water depth shown as white in the Depth mask (shallower is darker), in metres.")
+}
+
 // ---- Lakes ------------------------------------------------------------------
 
 /// Fill the terrain's depressions with water up to where each would spill.
@@ -97,13 +111,14 @@ impl Default for Lakes {
             memo: Memo::default(),
             schema: NodeSchema {
                 type_id: "simulate.lakes".into(),
-                type_version: 1,
+                type_version: 2,
                 label: "Lakes".into(),
                 category: "Simulate".into(),
                 description:
                     "Fills hollows with water up to the level where each would overflow. Height is the \
                               lake bed (flattened by sediment), Water surface the lake level (the ground \
-                              elsewhere), Lakes is white on water and Shore along the waterline."
+                              elsewhere), Lakes is white on water, Shore along the waterline, and Depth \
+                              shades the water from the shore to Depth range."
                         .into(),
                 inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
                 outputs: vec![
@@ -111,6 +126,7 @@ impl Default for Lakes {
                     PortDef::new("water_surface", "Water surface", PortType::Heightfield),
                     PortDef::new("lakes", "Lakes", PortType::Mask),
                     PortDef::new("shore", "Shore", PortType::Mask),
+                    PortDef::new("depth", "Depth", PortType::Mask),
                 ],
                 params: vec![
                     ParamDef::metres("min_depth_m", "Min depth", 1.0, 0.0, 1000.0)
@@ -124,6 +140,7 @@ impl Default for Lakes {
                     ),
                     ParamDef::metres("shore_width_m", "Shore width", 30.0, 0.0, 10_000.0)
                         .describe("Width of the Shore mask on each side of the waterline, in metres."),
+                    depth_range_param(20.0),
                     detail_param(8.0),
                 ],
                 gpu: false,
@@ -141,8 +158,10 @@ fn lake_settings(ctx: &EvalContext) -> lakes::Settings {
     }
 }
 
-fn lake_outputs(out: lakes::Output) -> Outputs {
+fn lake_outputs(out: lakes::Output, depth_range: f64) -> Outputs {
+    let depth = depth_mask(&out.water_surface, &out.height, depth_range);
     Outputs::from([
+        ("depth".into(), depth),
         ("height".into(), heightfield(out.height)),
         ("water_surface".into(), heightfield(out.water_surface)),
         ("lakes".into(), mask(out.lakes)),
@@ -153,6 +172,10 @@ fn lake_outputs(out: lakes::Output) -> Outputs {
 impl NodeKind for Lakes {
     fn schema(&self) -> &NodeSchema {
         &self.schema
+    }
+    /// Version 2 only added the Depth output: old projects are unchanged.
+    fn report_migration(&self, _: u32) -> bool {
+        false
     }
     fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
         Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
@@ -167,7 +190,7 @@ impl NodeKind for Lakes {
         let plan = self.memo.get(coarse, || {
             solved(ctx, lakes::plan(&Drainage::whole(coarse), &s, &Progress(ctx)))
         })?;
-        Ok(lake_outputs(lakes::draw(ctx.spec, t, &plan, &s)))
+        Ok(lake_outputs(lakes::draw(ctx.spec, t, &plan, &s), ctx.f64("depth_range_m")))
     }
     fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
         let t = terrain(ctx)?;
@@ -175,7 +198,7 @@ impl NodeKind for Lakes {
         let s = lake_settings(ctx);
         let drainage = Drainage::new(t, ctx.f64("detail_m"));
         let plan = solved(ctx, lakes::plan(&drainage, &s, &Progress(ctx)))?;
-        let outputs = lake_outputs(lakes::draw(ctx.spec, t, &plan, &s));
+        let outputs = lake_outputs(lakes::draw(ctx.spec, t, &plan, &s), ctx.f64("depth_range_m"));
         ctx.report_progress(1.0);
         Ok(outputs)
     }
@@ -195,13 +218,13 @@ impl Default for Rivers {
             memo: Memo::default(),
             schema: NodeSchema {
                 type_id: "simulate.rivers".into(),
-                type_version: 1,
+                type_version: 2,
                 label: "Rivers".into(),
                 category: "Simulate".into(),
                 description: "Carves river channels where the water draining through a point exceeds Source \
                               area, widening and deepening downstream. Rivers run to the world's edges, \
                               crossing hollows at their spill level. Outputs the carved Height, the Water \
-                              surface, the River mask and a Riverbank mask."
+                              surface, the River mask, a Riverbank mask and Depth (white at Depth)."
                     .into(),
                 inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
                 outputs: vec![
@@ -209,6 +232,7 @@ impl Default for Rivers {
                     PortDef::new("water_surface", "Water surface", PortType::Heightfield),
                     PortDef::new("river", "River", PortType::Mask),
                     PortDef::new("riverbank", "Riverbank", PortType::Mask),
+                    PortDef::new("depth", "Depth", PortType::Mask),
                 ],
                 params: vec![
                     ParamDef::float("source_area_km2", "Source area", 0.5, 0.001, 10_000.0)
@@ -247,8 +271,10 @@ fn river_settings(ctx: &EvalContext) -> rivers::Settings {
     }
 }
 
-fn river_outputs(out: rivers::Output) -> Outputs {
+fn river_outputs(out: rivers::Output, depth_range: f64) -> Outputs {
+    let depth = depth_mask(&out.water_surface, &out.height, depth_range);
     Outputs::from([
+        ("depth".into(), depth),
         ("height".into(), heightfield(out.height)),
         ("water_surface".into(), heightfield(out.water_surface)),
         ("river".into(), mask(out.river)),
@@ -259,6 +285,10 @@ fn river_outputs(out: rivers::Output) -> Outputs {
 impl NodeKind for Rivers {
     fn schema(&self) -> &NodeSchema {
         &self.schema
+    }
+    /// Version 2 only added the Depth output: old projects are unchanged.
+    fn report_migration(&self, _: u32) -> bool {
+        false
     }
     fn world_spec(&self, ctx: &EvalContext) -> Option<GridSpec> {
         Some(simulation_spec(ctx.spec.whole(), ctx.f64("detail_m")))
@@ -273,7 +303,7 @@ impl NodeKind for Rivers {
                 rivers::plan(&Drainage::whole(coarse), &s, ctx.seed, &Progress(ctx)),
             )
         })?;
-        Ok(river_outputs(rivers::draw(ctx.spec, t, &reaches, &s)))
+        Ok(river_outputs(rivers::draw(ctx.spec, t, &reaches, &s), s.depth_m))
     }
     fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
         let t = terrain(ctx)?;
@@ -282,7 +312,7 @@ impl NodeKind for Rivers {
         let drainage = Drainage::new(t, ctx.f64("detail_m"));
         let reaches = solved(ctx, rivers::plan(&drainage, &s, ctx.seed, &Progress(ctx)))?;
         ctx.report_progress(0.4);
-        let outputs = river_outputs(rivers::draw(ctx.spec, t, &reaches, &s));
+        let outputs = river_outputs(rivers::draw(ctx.spec, t, &reaches, &s), s.depth_m);
         ctx.report_progress(1.0);
         Ok(outputs)
     }
@@ -300,13 +330,14 @@ impl Default for Sea {
         Self {
             schema: NodeSchema {
                 type_id: "simulate.sea".into(),
-                type_version: 2,
+                type_version: 3,
                 label: "Sea".into(),
                 category: "Simulate".into(),
                 description: "Floods the terrain below Sea level from the world's edges and wears the coast \
                               into a beach Shore width wide, rising to Beach height, with land behind it cut \
                               back into sea cliffs. Outputs the coast-worn Height, the Water surface, the Sea \
-                              mask, a Shallows mask (fading with depth) and a Shoreline mask."
+                              mask, a Shallows mask (fading with depth), a Shoreline mask and Depth \
+                              (white at Depth range)."
                     .into(),
                 inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
                 outputs: vec![
@@ -315,6 +346,7 @@ impl Default for Sea {
                     PortDef::new("sea", "Sea", PortType::Mask),
                     PortDef::new("shallow", "Shallows", PortType::Mask),
                     PortDef::new("shoreline", "Shoreline", PortType::Mask),
+                    PortDef::new("depth", "Depth", PortType::Mask),
                 ],
                 params: vec![
                     ParamDef::metres("sea_level_m", "Sea level", 200.0, -10_000.0, 20_000.0)
@@ -325,6 +357,7 @@ impl Default for Sea {
                     ),
                     ParamDef::metres("shallow_depth_m", "Shallows depth", 30.0, 0.1, 10_000.0)
                         .describe("Depth at which the Shallows mask fades to black."),
+                    depth_range_param(100.0),
                     ParamDef::metres("shore_width_m", "Shore width", 60.0, 0.0, 10_000.0).describe(
                         "Width of the beach, inland from the waterline, and of the Shoreline mask on each \
                          side of it.",
@@ -378,7 +411,9 @@ impl NodeKind for Sea {
             legacy_beaches: ctx.bool("legacy_beaches"),
         };
         let out = solved(ctx, sea::solve(t, &s, &Progress(ctx)))?;
+        let depth = depth_mask(&out.water_surface, &out.height, ctx.f64("depth_range_m"));
         Ok(Outputs::from([
+            ("depth".into(), depth),
             ("height".into(), heightfield(out.height)),
             ("water_surface".into(), heightfield(out.water_surface)),
             ("sea".into(), mask(out.sea)),

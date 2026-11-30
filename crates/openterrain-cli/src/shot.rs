@@ -25,6 +25,8 @@ pub struct ShotOptions {
     pub zoom: f32,
     /// The heightfield a colour map is draped over, as `NODE[.PORT]`.
     pub height: Option<String>,
+    /// Draw the water of Lakes, Rivers and Sea nodes upstream.
+    pub water: bool,
 }
 
 /// The heightfield to drape colour map `node` over, and why it was chosen:
@@ -124,9 +126,12 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
         .or_else(|| first.filter(|e| e.node == node).map(|e| e.port.clone()));
     let spec = GridSpec::full_world(&project.world, o.res).map_err(|e| e.to_string())?;
     let started = Instant::now();
+    // One cache, so the water nodes evaluated below reuse the work upstream.
+    let cache = terrain_core::EvalCache::new(1 << 30);
     let options = EvalOptions {
         gpu: o.gpu.then_some(&gpu),
         base_dir: Path::new(path).parent(),
+        cache: Some(&cache),
         ..Default::default()
     };
     let eval = |node: &str| {
@@ -141,11 +146,13 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     };
     // A colour map is draped over the heightfield it is built on.
     let colour = picked.color().cloned();
+    let mut height_node = node.clone();
     if colour.is_some() {
         let (base, base_port, why) = drape_height(project, &registry, &node, o.height.as_deref())?;
         eprintln!("draping {node}'s colours over {base}.{base_port} ({why}; choose another with --height NODE.PORT)");
         outputs = eval(&base)?;
         port = Some(base_port);
+        height_node = base;
     } else if o.height.is_some() {
         return Err("--height only applies when the shot shows a colour map".into());
     }
@@ -168,8 +175,41 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
         height_range_m: project.world.height_range_m,
     };
     let mut view = Viewport::new(&device, &queue, FORMAT);
-    match value {
-        Value::Gpu(_, grid) => {
+    // Water: the highest water level of the Lakes, Rivers and Sea nodes that
+    // shaped this terrain, where it stands above the terrain shown.
+    let sources = if o.water { project.graph.water_sources(&registry, &height_node) } else { Vec::new() };
+    let mut water: Option<(Vec<f32>, Vec<f32>)> = None;
+    if !sources.is_empty() {
+        let shown = value.grid();
+        let mut level = vec![f32::NEG_INFINITY; shown.data.len()];
+        for s in &sources {
+            let out = eval(s)?;
+            let (Some(bed), Some(surface)) = (out.get("height"), out.get("water_surface")) else { continue };
+            let (bed, surface) = (bed.grid(), surface.grid());
+            for (i, l) in level.iter_mut().enumerate() {
+                if surface.data[i] > bed.data[i] + 0.02 {
+                    *l = l.max(surface.data[i]);
+                }
+            }
+        }
+        let depth: Vec<f32> = level.iter().zip(&shown.data).map(|(l, h)| (l - h).max(0.0)).collect();
+        let wet = depth.iter().filter(|&&d| d > 0.02).count();
+        if wet > 0 {
+            let surface: Vec<f32> = shown.data.iter().zip(&depth).map(|(h, d)| h + d).collect();
+            eprintln!(
+                "water from {} on {:.1}% of the terrain (--no-water to hide it)",
+                sources.join(", "),
+                100.0 * wet as f64 / depth.len() as f64
+            );
+            water = Some((surface, depth));
+        }
+    }
+    match (value, &water) {
+        (_, Some((surface, depth))) => {
+            view.set_heightfield(surface, info);
+            view.set_water(Some((depth, o.res)));
+        }
+        (Value::Gpu(_, grid), None) => {
             compute.flush().map_err(|e| e.to_string())?;
             let buffer = compute
                 .raw_buffer(grid.buffer.id())
@@ -177,7 +217,7 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
             view.set_heightfield_from_buffer(&buffer, info);
             eprintln!("heights passed to the viewport on the GPU (no read-back)");
         }
-        other => view.set_heightfield(&other.grid().data, info),
+        (other, None) => view.set_heightfield(&other.grid().data, info),
     }
 
     // Colour from the node's erosion masks, when it has them.

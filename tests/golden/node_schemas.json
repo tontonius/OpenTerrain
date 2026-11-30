@@ -4197,6 +4197,10 @@
       }
     },
     "outputs": {
+      "depth": {
+        "optional": false,
+        "type": "mask"
+      },
       "height": {
         "optional": false,
         "type": "heightfield"
@@ -4215,6 +4219,13 @@
       }
     },
     "params": {
+      "depth_range_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.1
+      },
       "detail_m": {
         "default": 8.0,
         "drivable": false,
@@ -4251,7 +4262,7 @@
         "min": 0.0
       }
     },
-    "type_version": 1
+    "type_version": 2
   },
   "simulate.landslide": {
     "inputs": {
@@ -4497,6 +4508,10 @@
       }
     },
     "outputs": {
+      "depth": {
+        "optional": false,
+        "type": "mask"
+      },
       "height": {
         "optional": false,
         "type": "heightfield"
@@ -4558,7 +4573,7 @@
         "min": 0.1
       }
     },
-    "type_version": 1
+    "type_version": 2
   },
   "simulate.sea": {
     "inputs": {
@@ -4568,6 +4583,10 @@
       }
     },
     "outputs": {
+      "depth": {
+        "optional": false,
+        "type": "mask"
+      },
       "height": {
         "optional": false,
         "type": "heightfield"
@@ -4604,6 +4623,13 @@
         "max": 1.0,
         "min": 0.0
       },
+      "depth_range_m": {
+        "default": 100.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.1
+      },
       "from_edges": {
         "default": true,
         "drivable": false,
@@ -4636,7 +4662,7 @@
         "min": 0.0
       }
     },
-    "type_version": 2
+    "type_version": 3
   },
   "simulate.snow": {
     "inputs": {

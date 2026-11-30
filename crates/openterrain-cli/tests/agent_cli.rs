@@ -195,3 +195,23 @@ fn render_shows_each_output_type_as_itself() {
     let help = ok(&["shot", "--help"]);
     assert!(help.contains("--zoom magnifies"), "{help}");
 }
+
+#[test]
+fn lakes_report_water_depth() {
+    let path = scratch("lake.jlterrain");
+    let p = path.to_str().unwrap();
+    ok(&["new", p, "--size", "2048", "--height", "0,400"]);
+    let c = ok(&[
+        "add", p, "terrain.crater", "--set", "radius_m=400", "--set", "depth_m=60", "--set", "base_m=100",
+    ]);
+    let l = ok(&["add", p, "simulate.lakes", "--from", &c, "--set", "depth_range_m=30", "--set", "detail_m=16"]);
+    let lakes = json(&["stats", p, "--node", &l, "--port", "lakes", "--res", "128", "--cpu", "--json"]);
+    let depth = json(&["stats", p, "--node", &l, "--port", "depth", "--res", "128", "--cpu", "--json"]);
+    assert_eq!(depth["type"], "mask");
+    // Depth is 0 on dry ground, so it covers no more than the lake; the
+    // crater is deeper than Depth range in the middle, so it reaches 1 there.
+    let wet = lakes["coverage_over_0.5"].as_f64().unwrap();
+    assert!(wet > 0.02, "{lakes:#}");
+    assert!(depth["coverage_over_0.05"].as_f64().unwrap() <= wet + 0.01, "{depth:#}");
+    assert!(depth["value"]["max"].as_f64().unwrap() > 0.99, "{depth:#}");
+}
