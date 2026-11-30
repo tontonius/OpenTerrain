@@ -21,6 +21,4 @@ viewport.workspace = true
 wgpu = "30"
 pollster = "0.4"
 png.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

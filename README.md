@@ -26,6 +26,11 @@ cargo run --release -p openterrain-cli -- render tests/format/v1/river_coast.lte
 cargo run --release -p openterrain-cli -- shot tests/format/v1/river_coast.lterrain output/shot.png --res 4096 --node n_0006 --port height
 ```
 
+The CLI can also build and check projects without the GUI: `nodes` (catalogue),
+`new` / `add` / `connect` / `set` / `export` (edit), `validate` and `stats`.
+Run `openterrain help` for all commands. Agents working in this repo should
+follow [.claude/skills/openterrain/SKILL.md](.claude/skills/openterrain/SKILL.md).
+
 The interactive app (GPUI, macOS) lives in [spikes/gpui-viewport](spikes/gpui-viewport/README.md).
 
 ## Roadmap

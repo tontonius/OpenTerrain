@@ -1,0 +1,147 @@
+---
+name: openterrain
+description: Build, edit, check and preview OpenTerrain terrain projects (.jlterrain) from the command line. Use when asked to create or change a terrain, add or connect nodes, tune node parameters, check a project for mistakes, or measure and preview what a graph produces.
+---
+
+# Working with OpenTerrain projects
+
+An OpenTerrain project is a node graph saved as JSON (`.jlterrain`). Nodes
+generate, combine and erode heightfields. The `openterrain` CLI does
+everything without the GUI: it can look up nodes, edit the graph, validate the
+project, measure an output and render it.
+
+## Setup
+
+Build once from the repository root, then call the binary directly:
+
+```bash
+cargo build --release -p openterrain-cli
+```
+
+```bash
+OT=target/release/openterrain
+```
+
+`$OT help` prints every command and flag.
+
+## The loop
+
+1. **Find nodes**: `$OT nodes <word>` searches the catalogue.
+   `$OT nodes <type>` shows a node's inputs, outputs and parameters, with
+   ranges, defaults and units. Read it before you use a node. Never guess
+   parameter names.
+2. **Edit**: `new`, `add`, `connect`, `set`, `export`. These go through the
+   engine's graph API, which checks types, ranges and cycles, keeps node ids
+   right and saves the file in place.
+3. **Validate**: `$OT validate <project>`. Exit code 0 means no errors. Fix
+   every `error`; read the `warning`s.
+4. **Measure**: `$OT stats <project>`. It gives height, slope and change
+   numbers.
+5. **Look**: `$OT render <project> out.png`, then open the PNG with the Read
+   tool. Use `shot` for a 3D view.
+6. Adjust and repeat. To try a value without saving it, pass
+   `--set NODE.PARAM=VALUE` to `render` or `stats`.
+
+Don't hand-edit the JSON. If you must, run `validate` straight after: loading
+is forgiving and silently clamps values, drops unknown parameters and bad
+links, and turns unknown node types into empty placeholders. `validate` reports
+each of those.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `nodes [WORD\|TYPE] [--category C] [--json]` | Searches the catalogue, or shows one type in full |
+| `info P` | Shows the world, nodes, parameters that differ from defaults, links and exports |
+| `new P [--size M] [--height MAX\|MIN,MAX] [--seed N] [--force]` | Creates an empty project |
+| `add P TYPE [--from N[.PORT]] [--into N[.PORT]] [--set K=V ...] [--at X,Y]` | Adds a node and **prints its id** on stdout |
+| `connect P FROM[.PORT] TO[.PORT]` | Connects two nodes, replacing whatever fed that input |
+| `disconnect P NODE.PORT` | Frees an input |
+| `set P NODE.PARAM=VALUE ...` | Sets parameters and reports values that were clamped |
+| `remove P NODE ...` | Removes nodes, their links and their exports |
+| `export P NODE[.PORT] [--format png16\|exr32] [--off]` | Marks an output; `render` and `stats` default to the first one |
+| `validate P [--json]` | Lists errors, warnings and notes; exits 1 on errors |
+| `stats P [--node N] [--port K] [--res N] [--diff N[.PORT]] [--json]` | Measures an output |
+| `render P OUT.png [--res N] [--node N] [--port K] [--png16]` | Writes a hillshade, or a 16-bit heightmap |
+| `shot P OUT.png [--res N] [--yaw D] [--pitch D] [--sun AZ,EL] ...` | Writes a 3D view (add `--gpu` for speed) |
+
+Ports are chosen for you when you leave them out:
+- `--from` and `connect` take the source's first output that fits.
+- They connect it to the target's first free input of a compatible type.
+
+Name the port when it matters:
+- Combine's second input is `b`.
+- Erosion outputs are `height`, `flow`, `wear` and `deposition`.
+
+In `add`, `--set K=V` without a node id applies to the new node.
+
+## Example: eroded mountain
+
+```bash
+P=output/peak.jlterrain
+$OT new $P --size 8192 --height 2500 --seed 7
+M=$($OT add $P terrain.mountain --set height_m=1600 --set radius_m=3000)
+N=$($OT add $P noise.fbm --set feature_size_m=1500 --set height_m=300)
+C=$($OT add $P combine.combine --from $M --set mode=add)
+$OT connect $P $N $C.b
+E=$($OT add $P simulate.multiscale --from $C)
+$OT export $P $E.height
+$OT validate $P
+$OT stats $P --diff $C          # what erosion changed
+$OT render $P output/peak.png   # then Read output/peak.png
+```
+
+To put a node into an existing chain, use `--from` and `--into` together:
+`$OT add P adjust.terrace --from n_0003 --into n_0004.in`.
+
+## Masks
+
+- Mask nodes (`data.slope`, `data.height_mask`, `data.flow`, ...) output 0..1.
+- Heightfields and masks convert into each other automatically. Colour maps
+  only feed colour inputs, and point sets only feed point-set inputs.
+- To limit where something applies, connect a mask into a node's optional
+  `mask` input, for example `$OT connect P SLOPE COMBINE.mask`.
+- Parameters marked *(drivable)* in `nodes TYPE` can take a mask:
+  `$OT connect P MASK NODE.height_m`. This exposes the parameter as a port
+  for you. The mask **scales** the value: black is 0 and white is the value
+  that was set.
+
+## Reading `stats`
+
+- `range uses X%`: how much of the world's height range the terrain spans.
+  - A few percent means the terrain is nearly flat at this scale.
+  - `clipped low` or `clipped high` above 0 means heights fall outside the
+    range and are flattened on export. Raise `new --height`, or lower the
+    terrain.
+- `slope`:
+  - `flat(<2°)` is plains and valley floors.
+  - `steep(>35°)` and `cliff(>55°)` are rock faces. Natural mountains have a
+    little cliff, not most of the terrain.
+- `--diff OTHER`: compares the output with another, normally an erosion node
+  with its own input.
+  - It reports how much changed: the mean and largest cut and fill, the share
+    of cells cut or filled, and the volume removed and deposited.
+  - A `changed` share close to 0 means the erosion has almost no effect.
+- Masks report their mean and coverage (the share above 0.5 and above 0.05).
+- `--json` gives the same numbers in a form to compare between runs.
+
+## Speed and resolution
+
+- `render` and `stats` run on the GPU by default. Pass `--cpu` for bit-exact
+  results, but it can be hundreds of times slower for erosion.
+- Erosion nodes don't depend on cell size, so a low-resolution preview shows
+  the same terrain as the final one.
+  - Iterate with `stats --res 256` or `512` and `render --res 1024`.
+  - Go higher only for the final image.
+- Results are cached within one command. `stats --diff` reuses the upstream
+  work.
+
+## Conventions
+
+- Distances and heights are metres: parameters ending in `_m`.
+- Positions are measured from the world's centre.
+- Node ids are `n_XXXX` hex and are never reused. Capture them from `add`
+  rather than predicting them.
+- Write scratch projects and images under `output/`, which git ignores.
+- Leave the sample projects in `assets/samples/` alone unless asked: they
+  are the editor's starter files.

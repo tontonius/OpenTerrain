@@ -1,0 +1,121 @@
+//! The agent-facing commands, end to end through the real binary: build a
+//! project with `new`/`add`/`connect`/`set`/`export`, check it with
+//! `validate`, measure it with `stats`, and catch the mistakes `validate`
+//! exists for. Runs on the CPU at low resolution, so it needs no GPU.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn ot(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_openterrain"))
+        .args(args)
+        .output()
+        .expect("run openterrain")
+}
+
+/// Run, require success, and return stdout trimmed.
+fn ok(args: &[&str]) -> String {
+    let out = ot(args);
+    assert!(
+        out.status.success(),
+        "openterrain {args:?} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("openterrain-agent-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn json(args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&ok(args)).expect("valid JSON")
+}
+
+#[test]
+fn build_validate_and_measure() {
+    let path = scratch("built.jlterrain");
+    let p = path.to_str().unwrap();
+    ok(&["new", p, "--size", "4096", "--height", "2000", "--seed", "3"]);
+    let m = ok(&["add", p, "terrain.mountain", "--set", "height_m=1200", "--set", "radius_m=1500"]);
+    let n = ok(&["add", p, "noise.fbm", "--set", "height_m=200"]);
+    let c = ok(&["add", p, "combine.combine", "--from", &m]);
+    assert_eq!((m.as_str(), n.as_str(), c.as_str()), ("n_0001", "n_0002", "n_0003"));
+    ok(&["connect", p, &n, &format!("{c}.b")]);
+    let s = ok(&["add", p, "data.slope", "--from", &m]);
+    ok(&["connect", p, &s, &format!("{c}.mask")]);
+    // Naming a drivable parameter exposes it as a port and connects to it.
+    let linked = ok(&["connect", p, &s, &format!("{n}.height_m")]);
+    assert!(linked.ends_with(&format!("{n}.p:height_m")), "{linked}");
+    ok(&["export", p, &c]);
+
+    // Out of range values are clamped and say so; bad options are refused.
+    let set = ok(&["set", p, &format!("{c}.ratio=3")]);
+    assert!(set.contains("clamped"), "{set}");
+    assert!(!ot(&["set", p, &format!("{c}.mode=screen")]).status.success());
+    // Refused edits leave the file as it was.
+    assert!(!ot(&["connect", p, &c, &m]).status.success(), "cycle accepted");
+
+    let v = json(&["validate", p, "--json"]);
+    assert_eq!(v["ok"], true, "{v:#}");
+
+    let st = json(&["stats", p, "--res", "64", "--cpu", "--diff", &m, "--json"]);
+    assert_eq!(st["node"], c.as_str());
+    assert_eq!(st["type"], "heightfield");
+    let h = &st["height_m"];
+    assert!(h["max"].as_f64().unwrap() > 500.0, "{st:#}");
+    let fractions: f64 = st["histogram"].as_array().unwrap().iter().map(|b| b["fraction"].as_f64().unwrap()).sum();
+    assert!((fractions - 1.0).abs() < 0.01, "histogram sums to {fractions}");
+    assert!(st["slope_deg"]["max"].as_f64().unwrap() > 0.0);
+    assert!(st["diff"]["changed_fraction"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn validate_reports_what_loading_hides() {
+    let path = scratch("broken.jlterrain");
+    let p = path.to_str().unwrap();
+    ok(&["new", p]);
+    let m = ok(&["add", p, "terrain.mountain"]);
+    let b = ok(&["add", p, "adjust.blur", "--from", &m]);
+    ok(&["export", p, &b]);
+
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let nodes = doc["nodes"].as_array_mut().unwrap();
+    nodes[0]["params"]["hieght_m"] = 5.into();
+    nodes[0]["params"]["height_m"] = 99999.into();
+    nodes[1]["type"] = "adjust.blurr".into();
+    std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+
+    let out = ot(&["validate", p, "--json"]);
+    assert!(!out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let has = |level: &str, needle: &str| {
+        v["issues"].as_array().unwrap().iter().any(|i| {
+            i["level"] == level && i["message"].as_str().unwrap().contains(needle)
+        })
+    };
+    assert!(has("error", "no parameter \"hieght_m\""), "{v:#}");
+    assert!(has("warning", "clamped to 20000"), "{v:#}");
+    assert!(has("error", "did you mean: adjust.blur"), "{v:#}");
+}
+
+#[test]
+fn nodes_lists_and_describes() {
+    let all = json(&["nodes", "--json"]);
+    let all = all.as_array().unwrap();
+    assert!(all.len() > 50);
+    assert!(all.iter().all(|s| !s["description"].as_str().unwrap_or("").is_empty()), "a node has no description");
+
+    let one = json(&["nodes", "terrain.mountain", "--json"]);
+    assert_eq!(one["type_id"], "terrain.mountain");
+    assert!(one["params"].as_array().unwrap().iter().any(|p| p["key"] == "height_m"));
+
+    let found = ok(&["nodes", "erosion"]);
+    assert!(found.contains("simulate.multiscale"), "{found}");
+    let miss = ot(&["nodes", "terrain.mountian"]);
+    assert!(String::from_utf8_lossy(&miss.stderr).contains("did you mean: terrain.mountain"));
+}

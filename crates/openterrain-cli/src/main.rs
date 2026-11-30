@@ -1,46 +1,81 @@
-//! `openterrain`: evaluate a project headless and write images.
+//! `openterrain`: build, check and evaluate projects headless.
 //!
-//! ```text
-//! openterrain info   <project>
-//! openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
-//! openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
-//!                    [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-//!                    [--snow LINE (0..1, 1 = none)] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]
-//! ```
+//! Run `openterrain` with no arguments for the full usage. The commands fall
+//! into four groups:
 //!
-//! `shot` renders a 3D view with the real-time viewport.
-//!
-//! `render` writes a hillshade by default, or the normalised heightfield as a
-//! 16-bit PNG with `--png16`. Without `--node` it renders the first exported
-//! output of the project.
+//! - discovery: `nodes` lists the node catalogue, `info` shows a project;
+//! - editing: `new`, `add`, `connect`, `disconnect`, `set`, `remove` and
+//!   `export` change a project file in place, through the engine's own graph
+//!   API, so the result is always a graph the editor can open;
+//! - checking: `validate` reports what the loader would otherwise repair or
+//!   drop silently, and `stats` measures an output (heights, slopes, change);
+//! - images: `render` writes a hillshade or 16-bit heightmap, `shot` a 3D view
+//!   from the real-time viewport.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod edit;
+mod nodes;
 mod shot;
+mod stats;
+mod validate;
 
-use terrain_core::{EvalCache, EvalOptions, Grid, GridSpec, Project, evaluate_node, export};
+use terrain_core::{
+    EvalCache, EvalOptions, Grid, GridSpec, NodeRegistry, ParamDef, ParamKind, ParamValue, Project, Value,
+    evaluate_node, export,
+};
 
 const USAGE: &str = "usage:
-  openterrain info   <project>
-  openterrain render <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16]
-  openterrain shot   <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
-                     [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-                     [--snow LINE] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
+  discover
+    openterrain nodes    [TYPE] [--search WORDS] [--category NAME] [--json]
+    openterrain info     <project>
+  edit (in place)
+    openterrain new      <project> [--size M] [--height MAX | MIN,MAX] [--seed N] [--force]
+    openterrain add      <project> <type> [--from NODE[.PORT]] [--into NODE[.PORT]] [--set PARAM=VALUE ...] [--at X,Y]
+    openterrain connect  <project> <FROM[.PORT]> <TO[.PORT]>
+    openterrain disconnect <project> <NODE.PORT>
+    openterrain set      <project> <NODE.PARAM=VALUE> ...
+    openterrain remove   <project> <NODE> ...
+    openterrain export   <project> <NODE[.PORT]> [--format png16|exr32] [--off]
+  check
+    openterrain validate <project> [--json]
+    openterrain stats    <project> [--node ID] [--port KEY] [--res N] [--diff NODE[.PORT]] [--cpu] [--set NODE.PARAM=VALUE ...] [--json]
+  images
+    openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--cpu] [--set NODE.PARAM=VALUE ...]
+    openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--gpu]
+                         [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
+                         [--snow LINE] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--set NODE.PARAM=VALUE ...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let rest = args.get(1..).unwrap_or(&[]);
     let result = match args.first().map(String::as_str) {
+        Some("nodes") => nodes::run(rest),
         Some("info") if args.len() == 2 => info(&args[1]),
+        Some("new") if args.len() >= 2 => edit::new(&args[1], &args[2..]),
+        Some("add") if args.len() >= 3 => edit::add(&args[1], &args[2], &args[3..]),
+        Some("connect") if args.len() == 4 => edit::connect(&args[1], &args[2], &args[3]),
+        Some("disconnect") if args.len() == 3 => edit::disconnect(&args[1], &args[2]),
+        Some("set") if args.len() >= 3 => edit::set(&args[1], &args[2..]),
+        Some("remove") if args.len() >= 3 => edit::remove(&args[1], &args[2..]),
+        Some("export") if args.len() >= 3 => edit::export(&args[1], &args[2], &args[3..]),
+        Some("validate") if args.len() >= 2 => return validate::run(&args[1], &args[2..]),
+        Some("stats") if args.len() >= 2 => stats::run(&args[1], &args[2..]),
         Some("render") if args.len() >= 3 => render(&args[1], &args[2], &args[3..]),
         Some("shot") if args.len() >= 3 => shot_command(&args[1], &args[2], &args[3..]),
+        Some("help" | "--help" | "-h") => {
+            println!("{USAGE}");
+            Ok(())
+        }
         _ => Err(USAGE.to_string()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -104,28 +139,68 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
     shot::shot(path, out, &o, &project)
 }
 
-/// `NODE.PARAM=VALUE`: override one parameter, typed by the node's schema.
-fn apply_set(project: &mut Project, set: &str) -> Result<(), String> {
-    use terrain_core::{ParamKind, ParamValue};
-    let (target, value) = set.split_once('=').ok_or_else(|| format!("--set {set}: expected NODE.PARAM=VALUE"))?;
-    let (node, param) = target.split_once('.').ok_or_else(|| format!("--set {set}: expected NODE.PARAM"))?;
-    let registry = terrain_nodes::registry();
-    let type_id = &project.graph.node(node).ok_or_else(|| format!("--set: no node {node}"))?.type_id;
-    let def = registry
-        .schema(type_id)
-        .and_then(|s| s.param(param))
-        .ok_or_else(|| format!("--set: {type_id} has no parameter {param}"))?;
-    let bad = || format!("--set {set}: bad value");
-    let v = match &def.kind {
-        ParamKind::Float { .. } => ParamValue::Float(value.parse().map_err(|_| bad())?),
-        ParamKind::Int { .. } => ParamValue::Int(value.parse().map_err(|_| bad())?),
-        ParamKind::Bool => ParamValue::Bool(value.parse().map_err(|_| bad())?),
-        _ => ParamValue::Text(value.into()),
-    };
-    project.graph.set_param(&registry, node, param, v).map(|_| ()).map_err(|e| e.to_string())
+// ---- shared helpers ---------------------------------------------------------
+
+/// The built-in node types plus the project's custom nodes.
+pub(crate) fn registry_for<'a>(base: &'a NodeRegistry, project: &Project) -> Cow<'a, NodeRegistry> {
+    terrain_core::custom::registry_with(base, &project.custom_nodes)
 }
 
-fn load(path: &str) -> Result<Project, String> {
+/// Parse `raw` as a value for `def`: numbers, `true`/`false`, option keys and
+/// text as written; curves, gradients and polygons as JSON.
+pub(crate) fn parse_param_value(def: &ParamDef, raw: &str) -> Result<ParamValue, String> {
+    let bad = |what: &str| format!("{}: expected {what}, got {raw:?}", def.key);
+    Ok(match &def.kind {
+        ParamKind::Float { .. } => ParamValue::Float(raw.trim().parse().map_err(|_| bad("a number"))?),
+        ParamKind::Int { .. } => ParamValue::Int(raw.trim().parse().map_err(|_| bad("a whole number"))?),
+        ParamKind::Bool => ParamValue::Bool(raw.trim().parse().map_err(|_| bad("true or false"))?),
+        ParamKind::Enum { options } => {
+            if !options.iter().any(|(k, _)| k == raw) {
+                let keys: Vec<&str> = options.iter().map(|(k, _)| k.as_str()).collect();
+                return Err(format!("{}: unknown option {raw:?}; options: {}", def.key, keys.join(", ")));
+            }
+            ParamValue::Text(raw.into())
+        }
+        ParamKind::File { .. } | ParamKind::Text => ParamValue::Text(raw.into()),
+        ParamKind::Curve | ParamKind::Gradient | ParamKind::Polygons => {
+            ParamValue::Other(serde_json::from_str(raw).map_err(|e| bad(&format!("JSON ({e})")))?)
+        }
+    })
+}
+
+/// `NODE.PARAM=VALUE`: set one parameter, typed by the node's schema.
+/// Returns the node, the parameter, and the value actually stored (clamped).
+pub(crate) fn apply_set(project: &mut Project, set: &str) -> Result<(String, String, ParamValue), String> {
+    let (target, value) = set
+        .split_once('=')
+        .ok_or_else(|| format!("{set}: expected NODE.PARAM=VALUE"))?;
+    let (node, param) = target
+        .split_once('.')
+        .ok_or_else(|| format!("{set}: expected NODE.PARAM=VALUE"))?;
+    let base = terrain_nodes::registry();
+    let registry = registry_for(&base, project);
+    let type_id = &project.graph.node(node).ok_or_else(|| format!("no node {node}"))?.type_id;
+    let schema = registry
+        .schema(type_id)
+        .ok_or_else(|| format!("{node} has unknown type {type_id}"))?;
+    let def = schema.param(param).ok_or_else(|| {
+        let keys: Vec<&str> = schema.params.iter().map(|p| p.key.as_str()).collect();
+        format!("{type_id} has no parameter {param}; parameters: {}", keys.join(", "))
+    })?;
+    let v = parse_param_value(def, value)?;
+    let stored = project
+        .graph
+        .set_param(&registry, node, param, v)
+        .map_err(|e| e.to_string())?;
+    Ok((node.into(), param.into(), stored))
+}
+
+/// A parameter value as compact JSON, e.g. `1500.0` or `"ridged"`.
+pub(crate) fn show_value(v: &ParamValue) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| format!("{v:?}"))
+}
+
+pub(crate) fn load(path: &str) -> Result<Project, String> {
     let (project, warnings) =
         Project::load(Path::new(path), &terrain_nodes::registry()).map_err(|e| format!("{path}: {e}"))?;
     for w in warnings {
@@ -134,15 +209,123 @@ fn load(path: &str) -> Result<Project, String> {
     Ok(project)
 }
 
+/// Split `NODE.PORT` into its parts; the port is optional.
+pub(crate) fn split_port(s: &str) -> (String, Option<String>) {
+    match s.split_once('.') {
+        Some((n, p)) => (n.into(), Some(p.into())),
+        None => (s.into(), None),
+    }
+}
+
+/// Evaluates project outputs, on the GPU unless asked not to, sharing one
+/// cache so a second output (e.g. `stats --diff`) reuses what the first computed.
+pub(crate) struct Evaluator {
+    cache: EvalCache,
+    gpu: Option<terrain_core::Gpu>,
+}
+
+impl Evaluator {
+    /// With `use_gpu`, nodes with a GPU kernel run on it (results match the
+    /// CPU within tolerance); without, everything runs on the CPU, bit-exact.
+    pub fn new(use_gpu: bool) -> Self {
+        let gpu = if use_gpu {
+            match open_gpu() {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    eprintln!("warning: {e}; evaluating on the CPU");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self {
+            cache: EvalCache::new(1 << 30),
+            gpu,
+        }
+    }
+
+    /// Evaluate one output of a project at `res`². Without `node`, uses the
+    /// first export; without `port`, the export's port or the node's first output.
+    pub fn output(
+        &self,
+        path: &str,
+        p: &Project,
+        node: Option<String>,
+        port: Option<String>,
+        res: u32,
+    ) -> Result<(String, String, Value), String> {
+        let base = terrain_nodes::registry();
+        let registry = registry_for(&base, p);
+        let first_export = p.exports.first();
+        let node = node
+            .or_else(|| first_export.map(|e| e.node.clone()))
+            .ok_or("project has no exports; pass --node (or mark one with `openterrain export`)")?;
+        let port = port.or_else(|| first_export.filter(|e| e.node == node).map(|e| e.port.clone()));
+
+        let spec = GridSpec::full_world(&p.world, res).map_err(|e| e.to_string())?;
+        let opts = EvalOptions {
+            cache: Some(&self.cache),
+            base_dir: Path::new(path).parent(),
+            gpu: self.gpu.as_ref(),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let mut outputs =
+            evaluate_node(&p.graph, &registry, &p.world, spec, &node, &opts).map_err(|e| e.to_string())?;
+        let on = if self.gpu.is_some() { "GPU" } else { "CPU" };
+        eprintln!("evaluated {node} at {res}x{res} on the {on} in {:.2?}", t.elapsed());
+
+        // Without a port, the node's first declared output (e.g. erosion's
+        // `height`, not the alphabetically first `deposition`).
+        let declared = p
+            .graph
+            .node(&node)
+            .and_then(|n| registry.schema(&n.type_id))
+            .and_then(|s| s.outputs.iter().map(|o| o.key.clone()).find(|k| outputs.contains_key(k)));
+        let port = match port.or(declared) {
+            Some(k) => k,
+            None => outputs.keys().next().cloned().ok_or("node produced no outputs")?,
+        };
+        let value = outputs.remove(&port).ok_or_else(|| {
+            format!("{node} has no output {port:?}; outputs: {:?}", outputs.keys().collect::<Vec<_>>())
+        })?;
+        Ok((node, port, value))
+    }
+}
+
+fn open_gpu() -> Result<terrain_core::Gpu, String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("no GPU: {e}"))?;
+    let desc = terrain_wgpu::WgpuDevice::device_descriptor(&adapter);
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&desc)).map_err(|e| format!("opening the GPU: {e}"))?;
+    let compute = terrain_wgpu::WgpuDevice::from_device(device, queue, adapter.get_info().name);
+    Ok(terrain_core::Gpu::new(std::sync::Arc::new(compute)))
+}
+
 fn info(path: &str) -> Result<(), String> {
     let p = load(path)?;
+    let base = terrain_nodes::registry();
+    let registry = registry_for(&base, &p);
     println!(
         "world {:.0} x {:.0} m, heights {:?} m, seed {}",
         p.world.size_m[0], p.world.size_m[1], p.world.height_range_m, p.world.seed
     );
     println!("nodes:");
     for n in p.graph.nodes() {
-        println!("  {:<8} {}", n.id, n.type_id);
+        let label = registry.schema(&n.type_id).map(|s| s.label.as_str()).unwrap_or("?");
+        println!("  {:<8} {} ({label})", n.id, n.type_id);
+        for (k, v) in &n.params {
+            println!("             {k} = {}", show_value(v));
+        }
+        for l in p.graph.links().iter().filter(|l| l.to.0 == n.id) {
+            println!("             <- {}.{} into {}", l.from.0, l.from.1, l.to.1);
+        }
     }
     println!("exports:");
     for e in &p.exports {
@@ -156,6 +339,8 @@ fn render(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
     let mut node = None;
     let mut port = None;
     let mut png16 = false;
+    let mut cpu = false;
+    let mut sets = Vec::new();
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
@@ -164,43 +349,17 @@ fn render(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--node" => node = Some(value()?),
             "--port" => port = Some(value()?),
             "--png16" => png16 = true,
+            "--cpu" => cpu = true,
+            "--set" => sets.push(value()?),
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
     }
 
-    let p = load(path)?;
-    let registry = terrain_nodes::registry();
-    let first_export = p.exports.first();
-    let node = node
-        .or_else(|| first_export.map(|e| e.node.clone()))
-        .ok_or("project has no exports; pass --node")?;
-    let port = port.or_else(|| first_export.filter(|e| e.node == node).map(|e| e.port.clone()));
-
-    let spec = GridSpec::full_world(&p.world, res).map_err(|e| e.to_string())?;
-    let cache = EvalCache::new(1 << 30);
-    let opts = EvalOptions {
-        cache: Some(&cache),
-        base_dir: Path::new(path).parent(),
-        ..Default::default()
-    };
-    let t = Instant::now();
-    let outputs =
-        evaluate_node(&p.graph, &registry, &p.world, spec, &node, &opts).map_err(|e| e.to_string())?;
-    eprintln!("evaluated {node} at {res}x{res} in {:.2?}", t.elapsed());
-
-    let (port, value) = match port {
-        Some(k) => {
-            let v = outputs.get(&k).ok_or_else(|| {
-                format!("{node} has no output {k:?}; outputs: {:?}", outputs.keys().collect::<Vec<_>>())
-            })?;
-            (k, v)
-        }
-        None => outputs
-            .iter()
-            .next()
-            .map(|(k, v)| (k.clone(), v))
-            .ok_or("node produced no outputs")?,
-    };
+    let mut p = load(path)?;
+    for set in &sets {
+        apply_set(&mut p, set)?;
+    }
+    let (node, port, value) = Evaluator::new(!cpu).output(path, &p, node, port, res)?;
     let grid = value.grid();
 
     if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
