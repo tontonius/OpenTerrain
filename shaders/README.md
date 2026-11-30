@@ -14,6 +14,7 @@ GLSL compute shaders for GPU-accelerated nodes. Every kernel must match its node
 | `adjust.comp` | Blur, Sharpen, Transform, Warp |
 | `data.comp` | Slope, Aspect, Curvature |
 | `thermal.comp` | Thermal Erosion |
+| `sediments.comp` | Sediments: settling, pouring, and resampling between its coarse and fine grids |
 
 One file per node family rather than per node: nodes in a family share most of their code.
 

@@ -183,6 +183,21 @@ it ragged, and Shape (any mask) supplies your own outline. Build on it:
 - Edge 0 gives sheer walls, which is fine under erosion. Edge in metres
   slopes the coast.
 
+## Sediments (sand, scree, snow)
+
+`simulate.sediments` pours `amount_m` of loose material over the terrain and
+lets it settle at `angle_deg`. It runs off steep ground into aprons at the
+feet of slopes and fills hollows, and the rock underneath never erodes. Use
+it after erosion, and use its `sediment` mask (half bright where the layer is
+`amount_m` thick) to colour sand or snow.
+- Scale `amount_m` to the cell size and the relief. A few metres dusts the
+  hollows; tens of metres buries small detail.
+- Grain: `fine` rounds the aprons, `bulky` heaps in clumps and leaves more
+  rock bare, `classic` settles plainly. `grainy` adds sample-scale texture.
+- The `mask` input ("Where it falls") limits where material is poured.
+- On the GPU it takes about a second up to 2048² and two at 4096². Above
+  1025² it settles on a coarser grid, then refines at full resolution.
+
 ## Water
 
 - `simulate.lakes` fills hollows to their spill level. `simulate.rivers`

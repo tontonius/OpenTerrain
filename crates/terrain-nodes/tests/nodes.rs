@@ -69,6 +69,12 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         // eight neighbours in a run shorter than one low-res cell of travel
         // (p99 0.012 at 513² vs 2049²; heights agree to 0.00002 of range).
         "simulate.thermal" => (0.002, 0.02),
+        // Sediments on the steep test fBm (93% of it above 30°): nearly all
+        // the loose material avalanches, and where it collects follows
+        // cell-scale drainage paths that differ between resolutions. 2049²
+        // settles on a 1025² grid first, then refines. Height (the first
+        // output) mean 0.0025, p99 0.012 at 513² vs 2049².
+        "simulate.sediments" => (0.003, 0.015),
         // Stochastic transport: a coarse preview simulates on a coarser grid,
         // which is a different Monte Carlo realization of the same process.
         // The landforms agree; individual deposits (the first output compared)

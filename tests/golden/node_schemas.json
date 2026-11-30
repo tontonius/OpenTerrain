@@ -4664,6 +4664,74 @@
     },
     "type_version": 3
   },
+  "simulate.sediments": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "sediment": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "amount_m": {
+        "default": 20.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 500.0,
+        "min": 0.0
+      },
+      "angle_deg": {
+        "default": 33.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 60.0,
+        "min": 5.0
+      },
+      "grain": {
+        "default": "fine",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "fine",
+          "bulky",
+          "classic"
+        ]
+      },
+      "grainy": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "passes": {
+        "default": 4,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      }
+    },
+    "type_version": 1
+  },
   "simulate.snow": {
     "inputs": {
       "in": {

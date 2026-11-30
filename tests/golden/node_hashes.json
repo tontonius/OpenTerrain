@@ -73,6 +73,7 @@
   "simulate.multiscale": "v1:e30595b0179428db",
   "simulate.rivers": "v2:0a46544655831cdd",
   "simulate.sea": "v3:96152427dabb04cd",
+  "simulate.sediments": "v1:200e78c94826246c",
   "simulate.snow": "v1:b024363089de9504",
   "simulate.thermal": "v1:442c39275c288f38",
   "simulate.transport": "v1:58e26b19ad994aca",

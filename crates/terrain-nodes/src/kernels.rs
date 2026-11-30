@@ -40,6 +40,12 @@ pub const THERMAL: Kernel = Kernel {
     parts: &[COMMON_GLSL, include_str!("../../../shaders/thermal.comp")],
 };
 
+/// Sediments: pour and settle loose material (OpenTerrain).
+pub const SEDIMENTS: Kernel = Kernel {
+    name: "sediments",
+    parts: &[COMMON_GLSL, include_str!("../../../shaders/sediments.comp")],
+};
+
 /// Fluvial erosion over rock strata (OpenTerrain).
 pub const FLUVIAL: Kernel = Kernel {
     name: "fluvial",
@@ -63,6 +69,6 @@ pub const TRANSPORT: Kernel = Kernel {
 /// start-up and in self-tests).
 pub fn all() -> Vec<Kernel> {
     let mut all = gpu::KERNELS.to_vec();
-    all.extend([NOISE, ADJUST, DATA, THERMAL, FLUVIAL, MULTISCALE, TRANSPORT]);
+    all.extend([NOISE, ADJUST, DATA, THERMAL, SEDIMENTS, FLUVIAL, MULTISCALE, TRANSPORT]);
     all
 }

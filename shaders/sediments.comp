@@ -1,0 +1,139 @@
+// Sediments (crates/terrain-sim/src/erosion/sediments.rs): pour loose
+// material, then settle it, one iteration per two dispatches (outflow scale,
+// then move), plus the final height. Same arithmetic as the CPU version.
+//
+// Bindings: 0 loose thickness, 1 output, 2 bed (terrain), 3 resting slope
+//           (tan, per sample), 4 aux: outflow scale (pass 1) or pour mask (pass 2)
+// u[4] pass: 0 outflow scale, 1 move, 2 pour, 3 height (bed + loose),
+//      4 Sediment mask (thickness / (f[8] + thickness))
+//      5 downsample: box average of a finer grid (binding 0, u[6] × u[7],
+//        box half-width u[8]) onto this one; 6 upsample: Catmull-Rom from a
+//        coarser grid (binding 0, u[6] × u[7]) onto this one
+// u[5] pour mask connected
+// f[0], f[1] cell size x, y   f[2] diagonal distance   f[3] rate   f[4] creep
+// f[5] thickness poured per pass   f[6], f[7] edge and diagonal face weights
+// f[8] thickness at which the mask is half bright   f[9] creep slope (share of the resting slope)
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer Loose { float loose[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer Out { float result[]; };
+layout(set = 0, binding = 2, std430) readonly buffer Bed { float bed[]; };
+layout(set = 0, binding = 3, std430) readonly buffer Repose { float repose[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Aux { float aux[]; };
+
+// West, east, north, south, north-west, north-east, south-west, south-east
+// (the CPU's order); a missing neighbour is the cell itself.
+const ivec2 OFFSETS[8] = ivec2[8](
+    ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1),
+    ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1)
+);
+
+bool neighbour(ivec2 g, uint k, out uint j) {
+    ivec2 p = g + OFFSETS[k];
+    if (p.x < 0 || p.y < 0 || p.x >= int(WIDTH) || p.y >= int(HEIGHT)) {
+        return false;
+    }
+    j = cell(uint(p.x), uint(p.y));
+    return true;
+}
+
+float flux(uint from, uint to, uint k) {
+    float d = k < 2u ? pc.f[0] : (k < 4u ? pc.f[1] : pc.f[2]);
+    float w = k < 4u ? pc.f[6] : pc.f[7];
+    float dh = bed[from] + loose[from] - bed[to] - loose[to];
+    float rest = repose[from] * d;
+    return (pc.f[3] * max(dh - rest, 0.0) + pc.f[4] * max(dh - pc.f[9] * rest, 0.0)) * w;
+}
+
+float outflow(ivec2 g, uint i) {
+    float o = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        uint j;
+        if (neighbour(g, k, j)) {
+            o += flux(i, j, k);
+        }
+    }
+    return o;
+}
+
+// Catmull-Rom weights for the four samples around t (0..1) past the second.
+vec4 catmull_rom(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return 0.5 * vec4(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
+}
+
+const uint OPPOSITE[8] = uint[8](1u, 0u, 3u, 2u, 7u, 6u, 5u, 4u);
+
+void main() {
+    uvec2 gu = gl_GlobalInvocationID.xy;
+    if (gu.x >= WIDTH || gu.y >= HEIGHT) {
+        return;
+    }
+    ivec2 g = ivec2(gu);
+    uint i = cell(gu.x, gu.y);
+    uint pass = pc.u[4];
+    uint sw = pc.u[6];
+    uint sh = pc.u[7];
+    if (pass == 5u) {
+        // Nearest fine sample: round(c · (fine − 1) / (coarse − 1)), in integers.
+        uint spanx = max(WIDTH - 1u, 1u);
+        uint spany = max(HEIGHT - 1u, 1u);
+        int x0 = int((2u * gu.x * (sw - 1u) + spanx) / (2u * spanx));
+        int y0 = int((2u * gu.y * (sh - 1u) + spany) / (2u * spany));
+        int h = int(pc.u[8]);
+        float sum = 0.0;
+        float n = 0.0;
+        for (int y = max(y0 - h, 0); y <= min(y0 + h, int(sh) - 1); y++) {
+            for (int x = max(x0 - h, 0); x <= min(x0 + h, int(sw) - 1); x++) {
+                sum += loose[uint(y) * sw + uint(x)];
+                n += 1.0;
+            }
+        }
+        result[i] = sum / n;
+        return;
+    }
+    if (pass == 6u) {
+        // Catmull-Rom from the coarser grid, never below zero.
+        uint denx = max(WIDTH - 1u, 1u);
+        uint deny = max(HEIGHT - 1u, 1u);
+        uint nx = gu.x * (sw - 1u);
+        uint ny = gu.y * (sh - 1u);
+        int x0 = int(nx / denx);
+        int y0 = int(ny / deny);
+        vec4 wx = catmull_rom(float(nx % denx) / float(denx));
+        vec4 wy = catmull_rom(float(ny % deny) / float(deny));
+        float v = 0.0;
+        for (int j = 0; j < 4; j++) {
+            int y = clamp(y0 + j - 1, 0, int(sh) - 1);
+            float r = 0.0;
+            for (int k = 0; k < 4; k++) {
+                int x = clamp(x0 + k - 1, 0, int(sw) - 1);
+                r += wx[k] * loose[uint(y) * sw + uint(x)];
+            }
+            v += wy[j] * r;
+        }
+        result[i] = max(v, 0.0);
+        return;
+    }
+    if (pass == 0u) {
+        float o = outflow(g, i);
+        result[i] = o > loose[i] ? loose[i] / o : 1.0;
+    } else if (pass == 1u) {
+        float v = loose[i] - outflow(g, i) * aux[i];
+        for (uint k = 0u; k < 8u; k++) {
+            uint j;
+            if (neighbour(g, k, j)) {
+                v += flux(j, i, OPPOSITE[k]) * aux[j];
+            }
+        }
+        result[i] = max(v, 0.0);
+    } else if (pass == 2u) {
+        float s = pc.u[5] != 0u ? clamp(aux[i], 0.0, 1.0) : 1.0;
+        result[i] = loose[i] + pc.f[5] * s;
+    } else if (pass == 3u) {
+        result[i] = bed[i] + loose[i];
+    } else {
+        float v = max(loose[i], 0.0);
+        result[i] = v / (pc.f[8] + v);
+    }
+}
