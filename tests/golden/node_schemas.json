@@ -1088,6 +1088,74 @@
     },
     "type_version": 1
   },
+  "combine.insert": {
+    "inputs": {
+      "ids": {
+        "optional": true,
+        "type": "mask"
+      },
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      },
+      "shape": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "rock": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "amount": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 4.0,
+        "min": 0.0
+      },
+      "falloff": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 3.0,
+        "min": 0.0
+      },
+      "flatten": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "sink": {
+        "default": 0.25,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "threshold_m": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "data.aspect": {
     "inputs": {
       "in": {

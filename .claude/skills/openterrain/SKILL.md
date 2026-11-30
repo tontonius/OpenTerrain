@@ -135,6 +135,21 @@ To put a node into an existing chain, use `--from` and `--into` together:
 - **Speed.** The default `--res` is 2048, which can take a minute with
   erosion. Iterate at `--res 1024`, and run long renders in the background.
 
+## Placing rocks and other shapes
+
+To set rocks (`surface.rock_noise`) or other sparse shapes onto a terrain,
+use `combine.insert`, not Combine Add or Max:
+- Add bends every rock to the slope under it, so rocks look draped.
+- Insert stands each rock on one level, so it sits in the slope.
+
+Wire it like this:
+- Connect the rocks' `height` to `shape` and their `rocks` output to `ids`.
+- Connect a mask to `mask` to choose where rocks go.
+- Insert's `rock` output masks the visible rocks, for colouring them.
+
+`sink` buries the rocks deeper, and `flatten` with `falloff` cuts a seat for
+each one.
+
 ## Noise heights
 
 Noise nodes (`noise.*`) map their noise onto `base_m` to `base_m + height_m`,

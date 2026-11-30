@@ -27,6 +27,7 @@ pub mod ecology;
 pub mod erosion;
 pub mod gpu_check;
 pub mod ground;
+pub mod insert;
 pub mod instances;
 pub mod kernels;
 pub mod noise;
@@ -102,6 +103,7 @@ pub fn registry() -> NodeRegistry {
     r.register(adjust::Warp::default());
     // Combine
     r.register(basic::Combine::default());
+    r.register(insert::Insert::default());
     // Data
     r.register(data::HeightMask::default());
     r.register(data::Slope::default());
