@@ -177,37 +177,23 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     let mut view = Viewport::new(&device, &queue, FORMAT);
     // Water: the highest water level of the Lakes, Rivers and Sea nodes that
     // shaped this terrain, where it stands above the terrain shown.
-    let sources = if o.water { project.graph.water_sources(&registry, &height_node) } else { Vec::new() };
-    let mut water: Option<(Vec<f32>, Vec<f32>)> = None;
-    if !sources.is_empty() {
-        let shown = value.grid();
-        let mut level = vec![f32::NEG_INFINITY; shown.data.len()];
-        for s in &sources {
-            let out = eval(s)?;
-            let (Some(bed), Some(surface)) = (out.get("height"), out.get("water_surface")) else { continue };
-            let (bed, surface) = (bed.grid(), surface.grid());
-            for (i, l) in level.iter_mut().enumerate() {
-                if surface.data[i] > bed.data[i] + 0.02 {
-                    *l = l.max(surface.data[i]);
-                }
-            }
-        }
-        let depth: Vec<f32> = level.iter().zip(&shown.data).map(|(l, h)| (l - h).max(0.0)).collect();
-        let wet = depth.iter().filter(|&&d| d > 0.02).count();
-        if wet > 0 {
-            let surface: Vec<f32> = shown.data.iter().zip(&depth).map(|(h, d)| h + d).collect();
-            eprintln!(
-                "water from {} on {:.1}% of the terrain (--no-water to hide it)",
-                sources.join(", "),
-                100.0 * wet as f64 / depth.len() as f64
-            );
-            water = Some((surface, depth));
-        }
+    let water = if o.water {
+        terrain_core::water_over(&project.graph, &registry, &project.world, spec, &height_node, value, &options)
+            .map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    if let Some(w) = &water {
+        eprintln!(
+            "water from {} on {:.1}% of the terrain (--no-water to hide it)",
+            w.sources.join(", "),
+            100.0 * w.wet
+        );
     }
     match (value, &water) {
-        (_, Some((surface, depth))) => {
-            view.set_heightfield(surface, info);
-            view.set_water(Some((depth, o.res)));
+        (_, Some(w)) => {
+            view.set_heightfield(&w.surface, info);
+            view.set_water(Some((&w.depth, o.res)));
         }
         (Value::Gpu(_, grid), None) => {
             compute.flush().map_err(|e| e.to_string())?;

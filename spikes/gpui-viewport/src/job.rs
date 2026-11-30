@@ -34,6 +34,9 @@ pub struct Target {
     pub mask_flat: bool,
     /// Only the colour changed (a gradient drag): skip the heightfield.
     pub colour_only: bool,
+    /// Draw the water of Lakes, Rivers and Sea nodes upstream (not over a
+    /// mask, whose colours read as values).
+    pub water: bool,
 }
 
 /// One evaluation, ready for the viewport.
@@ -44,6 +47,9 @@ pub struct Evaluated {
     pub colour: Option<Arc<ColorGrid>>,
     /// Show the drape flat: a mask, whose colours read as values.
     pub flat: bool,
+    /// Water over the heightfield, drawn with it; `None` when dry, off, or
+    /// only the colour was evaluated.
+    pub water: Option<terrain_core::Water>,
     pub info: TerrainInfo,
     pub took: Duration,
 }
@@ -87,14 +93,34 @@ pub fn evaluate(
         }
         None => None,
     };
-    let flat = target.mask_flat && colour.as_ref().is_some_and(|(_, mask)| *mask);
+    let mask = colour.as_ref().is_some_and(|(_, mask)| *mask);
+    let flat = target.mask_flat && mask;
     let colour = colour.map(|(c, _)| c);
+    // Water nodes are upstream of the shown terrain, so they come from the
+    // cache; without one (the first, synchronous preview) use a fresh one so
+    // the shared upstream is evaluated once.
+    let own_cache;
+    let cache = match cache {
+        Some(c) => Some(c),
+        None if target.water && !mask => {
+            own_cache = EvalCache::new(256 << 20);
+            Some(&own_cache)
+        }
+        None => None,
+    };
     let value = if target.colour_only {
         None
     } else {
         let progress = if colour.is_some() { None } else { progress };
         let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
         Some(output(target, &target.height, spec, registry, &options)?)
+    };
+    let water = match &value {
+        Some(shown) if target.water && !mask => {
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, ..Default::default() };
+            terrain_core::water_over(&target.graph, registry, &target.world, spec, &target.height.0, shown, &options)?
+        }
+        _ => None,
     };
     // Submit the queued GPU work here, off the UI thread.
     if let Some(gpu) = gpu {
@@ -105,7 +131,7 @@ pub fn evaluate(
         size_m: target.world.size_m[0] as f32,
         height_range_m: target.world.height_range_m,
     };
-    Ok(Evaluated { value, colour, flat, info, took: start.elapsed() })
+    Ok(Evaluated { value, colour, flat, water, info, took: start.elapsed() })
 }
 
 /// Run `f`, turning a panic (wgpu panics on validation errors) into an error.

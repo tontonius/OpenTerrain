@@ -1,0 +1,63 @@
+{
+  "format_version": 2,
+  "app_version": "0.1.0",
+  "world": {
+    "size_m": [
+      8192.0,
+      8192.0
+    ],
+    "height_range_m": [
+      0.0,
+      1200.0
+    ],
+    "seed": 7
+  },
+  "next_node_id": 3,
+  "nodes": [
+    {
+      "id": "n_0001",
+      "type": "terrain.island",
+      "type_version": 1,
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "params": {}
+    },
+    {
+      "id": "n_0002",
+      "type": "simulate.sea",
+      "type_version": 3,
+      "pos": [
+        260.0,
+        0.0
+      ],
+      "params": {}
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "n_0001",
+        "height"
+      ],
+      "to": [
+        "n_0002",
+        "in"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "node": "n_0002",
+      "port": "height",
+      "format": "png16"
+    }
+  ],
+  "build": {
+    "resolution": 2048,
+    "folder": "output/",
+    "tile_size": 2048
+  },
+  "ui": {}
+}

@@ -28,6 +28,7 @@ pub mod search;
 pub mod session;
 pub mod species;
 pub mod tiled;
+pub mod water;
 
 pub use terrain_field::{FieldUnit, ScalarGrid, grid, ops, points, scalar, seed, world};
 
@@ -48,6 +49,7 @@ pub use points::{PlantAttributes, Point, PointSet};
 pub use project::Project;
 pub use session::ProjectSession;
 pub use tiled::evaluate_analysis_tiled;
+pub use water::{Water, water_over};
 pub use world::World;
 
 /// Version of the application/engine, written into project and build files.

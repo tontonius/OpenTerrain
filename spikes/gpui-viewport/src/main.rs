@@ -67,6 +67,7 @@ const PROJECTS: &[(&str, &str)] = &[
     ("Steep range", "assets/samples/steep_range.jlterrain"),
     ("Canyonlands", "assets/samples/canyonlands.jlterrain"),
     ("Alpine valleys", "assets/samples/alpine_valleys.jlterrain"),
+    ("Island coast", "assets/samples/island_coast.jlterrain"),
     ("River coast", "tests/format/v1/river_coast.lterrain"),
     ("Asterfall crown", "tests/format/v1/asterfall_crown.lterrain"),
     ("Alpine range", "tests/format/v1/alpine_range.lterrain"),
@@ -102,8 +103,14 @@ struct Loaded {
 fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<Loaded>> {
     let loaded = match &e.value {
         Some(value) => {
-            let zero_copy = match value {
-                terrain_core::Value::Gpu(_, grid) => {
+            r.viewport.set_water(e.water.as_ref().map(|w| (&w.depth[..], e.info.res)));
+            let zero_copy = match (value, &e.water) {
+                // Water raises the drawn surface to its level.
+                (_, Some(water)) => {
+                    r.viewport.set_heightfield(&water.surface, e.info);
+                    false
+                }
+                (terrain_core::Value::Gpu(_, grid), None) => {
                     r.compute.flush()?;
                     let buffer = r
                         .compute
@@ -112,7 +119,7 @@ fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<
                     r.viewport.set_heightfield_from_buffer(&buffer, e.info);
                     true
                 }
-                other => {
+                (other, None) => {
                     r.viewport.set_heightfield(&other.grid().data, e.info);
                     false
                 }
@@ -262,6 +269,8 @@ struct Editor {
     res: u32,
     use_gpu: bool,
     shadows: bool,
+    /// Draw the water of Lakes, Rivers and Sea nodes upstream.
+    water: bool,
     /// Smoothed frame interval, for the overlay.
     avg_interval: f32,
     bench: Option<Bench>,
@@ -461,6 +470,7 @@ impl Editor {
             res,
             use_gpu,
             shadows: defaults.viewport.startup_shadows,
+            water: true,
             avg_interval: 0.0,
             registry,
             cache: Arc::new(EvalCache::new(CACHE_BYTES)),
@@ -916,6 +926,7 @@ impl Editor {
             height,
             colour_only: colour_only && colour.is_some(),
             colour,
+            water: self.water,
         })
     }
 
@@ -1421,6 +1432,15 @@ impl Render for Editor {
                             }),
                         ),
                     )
+                    .child(ui::choice(ui::button("water"), self.water).toggled(self.water).label("Water").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.water = !this.water;
+                            // The water sources are upstream, so this comes
+                            // back from the cache.
+                            this.evaluate(JobKind::Full, cx);
+                            cx.notify();
+                        }),
+                    ))
                     .child(ui::choice(ui::button("spin"), self.spinning).toggled(self.spinning).label("Spin").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.spinning = !this.spinning;
