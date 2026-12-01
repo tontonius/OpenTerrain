@@ -1,13 +1,18 @@
-//! The SatMap browser: the library grouped by category, each map shown as
-//! a swatch strip of the colour summary the node currently uses, so maps
-//! are picked by their colours rather than by name.
+//! Swatch browser for the SatMap node.
 
 use std::rc::Rc;
 
+use gpui_kit::component::IconName;
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use terrain_nodes::satmap::{SatMap, library};
 
 use crate::ui::{self, Palette};
+
+const SWATCH_COLUMNS: usize = 3;
 
 /// Called with the key of the map clicked.
 pub type OnPick = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -16,97 +21,319 @@ fn colour([r, g, b]: [f32; 3]) -> Hsla {
     Rgba { r, g, b, a: 1.0 }.into()
 }
 
-/// The node's current view of the library: its Colours-by and Style keys.
+/// The ramp used for the node's current Colours-by and Style settings.
 #[derive(Clone, Copy)]
-pub struct View<'a> {
-    pub mode: &'a str,
-    pub style: &'a str,
+pub struct View {
+    brightness: bool,
+    sampled: bool,
 }
 
-/// The colours shown for `map`, as the node would use them. Elevation and
-/// slope shows the elevation ramp (its slope-independent version), and is
-/// always smooth.
-fn strip<'m>(map: &'m SatMap, view: View) -> &'m [[f32; 3]] {
-    let sampled = view.style != "smooth" && view.mode != "slope";
-    match (view.mode, sampled) {
-        ("brightness", true) => &map.brightness_sampled,
-        ("brightness", false) => &map.brightness,
-        (_, true) => &map.ramp_sampled,
-        (_, false) => &map.ramp,
+impl View {
+    pub fn new(mode: &str, style: &str) -> Self {
+        Self {
+            brightness: mode == "brightness",
+            sampled: style != "smooth" && mode != "slope",
+        }
+    }
+
+    /// For elevation and slope, show the smooth, slope-independent ramp.
+    fn strip(self, map: &SatMap) -> &[[f32; 3]] {
+        match (self.brightness, self.sampled) {
+            (true, true) => &map.brightness_sampled,
+            (true, false) => &map.brightness,
+            (false, true) => &map.ramp_sampled,
+            (false, false) => &map.ramp,
+        }
     }
 }
 
-/// A strip of `colours`, at most `max` cells wide (every n-th colour), so
-/// the 256-pixel sampled strips stay cheap in a list of 20.
-fn swatch(colours: &[[f32; 3]], height: f32, max: usize) -> Div {
-    let mut row = div().flex().flex_1().min_w_0().h(px(height)).rounded_sm().overflow_hidden();
-    for &c in colours.iter().step_by(colours.len().div_ceil(max).max(1)) {
-        row = row.child(div().flex_1().h_full().bg(colour(c)));
+fn swatch(colours: &[[f32; 3]], height: f32) -> Div {
+    let mut row = div()
+        .flex()
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0()
+        .rounded_sm()
+        .overflow_hidden();
+    for &color in colours.iter().step_by(colours.len().div_ceil(96).max(1)) {
+        row = row.child(div().flex_1().h_full().bg(colour(color)));
     }
     row
 }
 
-/// The browser element for the map `current`.
-pub fn browser(current: &str, view: View, p: Palette, on_pick: OnPick) -> AnyElement {
-    let lib = library();
-    let mut categories: Vec<&str> = Vec::new();
-    for m in &lib.maps {
-        if !categories.contains(&m.category.as_str()) {
-            categories.push(&m.category);
+#[derive(Default)]
+struct BrowserState {
+    category: Option<&'static str>,
+    details: bool,
+    scroll: ScrollHandle,
+}
+
+impl BrowserState {
+    fn start(&mut self, current: Option<&'static SatMap>) {
+        self.category = None;
+        self.details = false;
+        self.scroll = ScrollHandle::new();
+        if let Some(current) = current
+            && let Some(index) = maps(None).position(|map| map.key == current.key)
+        {
+            self.scroll.scroll_to_item(index / SWATCH_COLUMNS);
         }
     }
-    let selected = lib.get(current);
-    let mut list = div().flex().flex_col().gap_2();
-    for (ci, cat) in categories.iter().enumerate() {
-        let mut group = div().flex().flex_col().gap_0p5().child(ui::section(cat, p));
-        for (mi, m) in lib.maps.iter().enumerate().filter(|(_, m)| m.category == *cat) {
-            let is_current = m.key == current;
-            let key = m.key.clone();
-            let pick = on_pick.clone();
-            group = group.child(
-                div()
-                    .id(("satmap", ci * 1000 + mi))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_1()
-                    .py_0p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if is_current { rgb(p.accent) } else { rgba(0) })
-                    .hover(|s| s.bg(rgb(p.border)))
-                    .cursor_pointer()
-                    .on_click(move |_, window, cx| pick(key.clone(), window, cx))
-                    .child(swatch(strip(m, view), 12.0, 96))
-                    .child(
-                        div()
-                            .w(px(120.0))
-                            .flex_shrink_0()
-                            .text_xs()
-                            .truncate()
-                            .text_color(if is_current { rgb(p.accent) } else { rgb(p.muted) })
-                            .child(m.name.clone()),
-                    ),
-            );
-        }
-        list = list.child(group);
-    }
-    let header = div().flex().justify_between().text_sm().child("SatMap").child(
-        div()
-            .text_xs()
-            .text_color(rgb(p.muted))
-            .child(selected.map_or("unknown map".to_string(), |m| m.name.clone())),
+}
+
+fn maps(category: Option<&str>) -> impl Iterator<Item = &'static SatMap> {
+    library()
+        .maps
+        .iter()
+        .filter(move |map| category.is_none_or(|category| map.category == category))
+}
+
+pub fn browser(
+    node_id: &str,
+    current: &str,
+    view: View,
+    p: Palette,
+    on_pick: OnPick,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let state = window.use_keyed_state(
+        SharedString::from(format!("satmap-state-{node_id}")),
+        cx,
+        |_, _| BrowserState::default(),
     );
-    let mut col = div().flex().flex_col().gap_2().child(header);
-    if let Some(m) = selected {
-        col = col.child(swatch(strip(m, view), 22.0, 256)).child(
-            div().text_xs().text_color(rgb(p.muted)).child(format!(
-                "{:.0}–{:.0} m · {}",
-                m.elevation_m[0], m.elevation_m[1], m.source
-            )),
-        );
-    }
-    col.child(list)
-        .child(div().text_xs().text_color(rgb(p.muted)).child("Contains modified Copernicus Sentinel-2 and Copernicus DEM data."))
+    let selected = library().get(current);
+    let name = selected.map_or("Unknown palette", |map| map.name.as_str());
+    let trigger = ui::button("satmap-palette")
+        .w_full()
+        .h(px(48.0))
+        .ghost()
+        .accessibility_label(format!("Palette: {name}"))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .text_left()
+                .child(div().text_xs().truncate().child(name.to_owned()))
+                .children(selected.map(|map| swatch(view.strip(map), 12.0))),
+        )
+        .icon(IconName::ChevronDown);
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(ui::section("Palette", p))
+        .child(
+            Popover::new(SharedString::from(format!("satmap-browser-{node_id}")))
+                .anchor(Anchor::TopRight)
+                .trigger_style(StyleRefinement::default().w_full())
+                .trigger(trigger)
+                .on_open_change({
+                    let state = state.clone();
+                    move |open, _, cx| {
+                        if *open {
+                            state.update(cx, |state, cx| {
+                                state.start(selected);
+                                cx.notify();
+                            });
+                        }
+                    }
+                })
+                .content(move |_, window, cx| contents(&state, selected, view, p, &on_pick, window, cx)),
+        )
         .into_any_element()
+}
+
+fn contents(
+    state: &Entity<BrowserState>,
+    selected: Option<&SatMap>,
+    view: View,
+    p: Palette,
+    on_pick: &OnPick,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let options = state.read(cx);
+    let category = options.category;
+    let mut categories = Vec::new();
+    for map in maps(None) {
+        let name = map.category.as_str();
+        if !categories.contains(&name) {
+            categories.push(name);
+        }
+    }
+    let filter = ui::button("satmap-category")
+        .ghost()
+        .label(category.unwrap_or("All categories"))
+        .icon(IconName::ChevronDown)
+        .accessibility_label(format!(
+            "Filter palettes: {}",
+            category.unwrap_or("All categories")
+        ))
+        .dropdown_menu({
+            let state = state.clone();
+            move |mut menu, _, _| {
+                for choice in std::iter::once(None).chain(categories.iter().copied().map(Some)) {
+                    let state = state.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(choice.unwrap_or("All categories"))
+                            .checked(choice == category)
+                            .on_click(move |_, _, cx| {
+                                state.update(cx, |state, cx| {
+                                    state.category = choice;
+                                    state.scroll.set_offset(gpui_kit::point(px(0.0), px(0.0)));
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            }
+        });
+    let visible_maps: Vec<_> = maps(category).collect();
+
+    div()
+        .flex()
+        .flex_col()
+        .w(px(332.0))
+        .max_h((window.viewport_size().height - px(40.0)).min(px(475.0)))
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(ui::section("SatMap palettes", p))
+                .child(filter),
+        )
+        .child(
+            div()
+                .id("satmap-swatches")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .pr_2()
+                .overflow_y_scroll()
+                .track_scroll(&options.scroll)
+                .children(visible_maps.chunks(SWATCH_COLUMNS).map(|row| {
+                    div()
+                        .grid()
+                        .grid_cols(SWATCH_COLUMNS as u16)
+                        .gap_1()
+                        .flex_shrink_0()
+                        .children(row.iter().map(|&map| {
+                            let current = selected.is_some_and(|selected| selected.key == map.key);
+                            palette_tile(map, current, view, p, on_pick.clone())
+                        }))
+                }))
+                .vertical_scrollbar(&options.scroll),
+        )
+        .children(selected.map(|map| {
+            let state = state.clone();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(map.name.clone()),
+                        )
+                        .child(
+                            ui::button("satmap-source-details")
+                                .ghost()
+                                .label("Source details")
+                                .icon(if options.details {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .aria_expanded(options.details)
+                                .on_click(move |_, _, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.details = !state.details;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
+                .children(options.details.then(|| {
+                    div()
+                        .text_xs()
+                        .text_color(rgb(p.muted))
+                        .whitespace_normal()
+                        .child(format!(
+                            "{} · {:.0}–{:.0} m · {}",
+                            map.category, map.elevation_m[0], map.elevation_m[1], map.source
+                        ))
+                        .child(div().mt_1().child(library().attribution.clone()))
+                }))
+        }))
+}
+
+fn palette_tile(
+    map: &'static SatMap,
+    current: bool,
+    view: View,
+    p: Palette,
+    on_pick: OnPick,
+) -> impl IntoElement {
+    let button = ui::button(SharedString::from(format!("satmap-option-{}", map.key)))
+        .ghost()
+        .w_full()
+        .h(px(36.0))
+        .min_w_0()
+        .p_0p5()
+        .border_1()
+        .border_color(if current {
+            rgb(p.accent)
+        } else {
+            rgb(p.popup_border)
+        })
+        .accessibility_label(map.name.clone())
+        .tooltip(map.name.clone())
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .child(swatch(view.strip(map), 28.0))
+                .children(current.then(|| {
+                    div()
+                        .absolute()
+                        .top_1()
+                        .right_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.0))
+                        .rounded_sm()
+                        .bg(rgb(p.popup))
+                        .child(
+                            gpui_kit::component::Icon::new(IconName::Check)
+                                .size(px(12.0))
+                                .text_color(rgb(p.text)),
+                        )
+                })),
+        );
+    ui::choice(button, current).on_click(move |_, window, cx| {
+        if !current {
+            on_pick(map.key.clone(), window, cx);
+        }
+    })
 }

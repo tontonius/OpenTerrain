@@ -23,6 +23,8 @@ pub struct ShotOptions {
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub zoom: f32,
+    /// Orthographic projection.
+    pub ortho: bool,
     /// The heightfield a colour map is draped over, as `NODE[.PORT]`.
     pub height: Option<String>,
     /// Draw the water of Lakes, Rivers and Sea nodes upstream.
@@ -256,6 +258,7 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     if let Some(y) = o.yaw {
         camera.yaw = y.to_radians();
     }
+    camera.ortho = o.ortho;
     if let Some(p) = o.pitch {
         camera.pitch = p.to_radians();
     }
@@ -282,7 +285,8 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     });
     let started = Instant::now();
     let mut encoder = device.create_command_encoder(&Default::default());
-    let stats = view.render(&mut encoder, &target.create_view(&Default::default()), (w, h), &camera, &o.lighting);
+    let lighting = Lighting { water_appearance: project.water_appearance, ..o.lighting };
+    let stats = view.render(&mut encoder, &target.create_view(&Default::default()), (w, h), &camera, &lighting);
     encoder.copy_texture_to_buffer(
         target.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

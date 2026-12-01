@@ -26,6 +26,8 @@ pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::FLOAT32_FILTERABLE
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Largest shadow map side; bigger heightfields get a downscaled one.
 const MAX_SHADOW_SIZE: u32 = 2048;
+/// Largest sky visibility map side (it is smooth, and costly to compute).
+const MAX_SKY_SIZE: u32 = 1024;
 
 /// An orbit camera, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,9 +39,20 @@ pub struct Camera {
     pub pitch: f32,
     pub distance: f32,
     pub fov_y_deg: f32,
+    /// Orthographic: no perspective, the view `distance × tan(fov/2)` metres
+    /// half-high.
+    pub ortho: bool,
 }
 
 impl Camera {
+    /// Right, up and forward (towards the target) unit vectors. Right comes
+    /// from the yaw alone, so looking straight down or up is well defined.
+    pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let forward = (self.target - self.eye()).normalize_or(Vec3::NEG_Y);
+        let right = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
+        (right, right.cross(forward).normalize(), forward)
+    }
+
     pub fn eye(&self) -> Vec3 {
         self.target
             + self.distance
@@ -93,6 +106,24 @@ pub struct Lighting {
     pub material: Material,
     /// Strength of cavity shading (hollows see less sky), 0..1.
     pub cavity: f32,
+    /// Depth-based tint of the water surface.
+    pub water_appearance: terrain_core::WaterAppearance,
+    /// Water reflects the terrain (a heightfield ray march per water pixel),
+    /// not just the sky.
+    pub water_reflections: bool,
+    /// Ripples on water: 0 for a mirror, 1 normal, up to about 2.
+    pub ripples: f32,
+    /// Darkening of valleys that see little sky, 0..1.
+    pub sky_occlusion: f32,
+    /// Aerial haze: 0 for none, 1 normal.
+    pub haze: f32,
+    /// Fog that settles in the valleys: 0 for none, 1 normal.
+    pub fog: f32,
+    /// How high the fog reaches, as a share of the world's height range.
+    pub fog_height: f32,
+    /// Sunlight through the haze and fog shadowed by the terrain (a ray
+    /// march per pixel).
+    pub light_shafts: bool,
 }
 
 impl Default for Lighting {
@@ -105,6 +136,14 @@ impl Default for Lighting {
             snow_line: 0.78,
             material: Material::Clay,
             cavity: 1.0,
+            water_appearance: terrain_core::WaterAppearance::default(),
+            water_reflections: true,
+            ripples: 1.0,
+            sky_occlusion: 1.0,
+            haze: 1.0,
+            fog: 0.5,
+            fog_height: 0.12,
+            light_shafts: true,
         }
     }
 }
@@ -145,6 +184,10 @@ struct FrameUniforms {
     terrain: [f32; 4],
     heights: [f32; 4],
     material: [f32; 4],
+    water_shallow: [f32; 4],
+    water_deep: [f32; 4],
+    look: [f32; 4],
+    fog: [f32; 4],
 }
 
 #[repr(C)]
@@ -171,6 +214,12 @@ struct Terrain {
     bind_group: wgpu::BindGroup,
     shadow_bind_group: wgpu::BindGroup,
     shadow_params: Option<ShadowParams>,
+    /// Sky visibility (see `sky_cs`): recomputed when heights or the
+    /// vertical exaggeration change.
+    sky: wgpu::Texture,
+    sky_size: u32,
+    sky_bind_group: wgpu::BindGroup,
+    sky_params: Option<ShadowParams>,
     has_albedo: bool,
 }
 
@@ -184,9 +233,11 @@ pub struct Viewport {
     copy_pipeline: wgpu::ComputePipeline,
     downsample_pipeline: wgpu::ComputePipeline,
     shadow_pipeline: wgpu::ComputePipeline,
+    sky_pipeline_cs: wgpu::ComputePipeline,
     frame_buffer: wgpu::Buffer,
     levels_buffer: wgpu::Buffer,
     shadow_buffer: wgpu::Buffer,
+    sky_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     blank: wgpu::TextureView,
     depth: Option<(wgpu::TextureView, (u32, u32))>,
@@ -275,6 +326,7 @@ impl Viewport {
                 },
                 texture_entry(6),
                 texture_entry(7),
+                texture_entry(8),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -357,6 +409,7 @@ impl Viewport {
             copy_pipeline: compute("copy_cs"),
             downsample_pipeline: compute("downsample_cs"),
             shadow_pipeline: compute("shadow_cs"),
+            sky_pipeline_cs: compute("sky_cs"),
             frame_buffer: buffer("frame", size_of::<FrameUniforms>() as u64, wgpu::BufferUsages::UNIFORM),
             levels_buffer: buffer(
                 "levels",
@@ -364,6 +417,7 @@ impl Viewport {
                 wgpu::BufferUsages::STORAGE,
             ),
             shadow_buffer: buffer("shadow params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
+            sky_buffer: buffer("sky params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("linear"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -473,7 +527,8 @@ impl Viewport {
         if let Some(t) = &self.terrain {
             let heights_view = t.heights.create_view(&Default::default());
             let shadow_view = t.shadow.create_view(&Default::default());
-            let bind_group = self.render_bind_group(&heights_view, &shadow_view);
+            let sky_view = t.sky.create_view(&Default::default());
+            let bind_group = self.render_bind_group(&heights_view, &shadow_view, &sky_view);
             let t = self.terrain.as_mut().expect("checked above");
             t.bind_group = bind_group;
             t.has_albedo = self.albedo.is_some();
@@ -498,6 +553,7 @@ impl Viewport {
             pitch: 0.5,
             distance: size * 1.1,
             fov_y_deg: 45.0,
+            ortho: false,
         }
     }
 
@@ -581,7 +637,7 @@ impl Viewport {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
+            format: wgpu::TextureFormat::Rg32Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
@@ -597,8 +653,30 @@ impl Viewport {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
             ],
         });
+        let sky_size = res.min(MAX_SKY_SIZE);
+        let sky = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky visibility"),
+            size: wgpu::Extent3d { width: sky_size, height: sky_size, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let sky_view = sky.create_view(&Default::default());
+        let sky_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky visibility"),
+            layout: &self.sky_pipeline_cs.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.sky_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&heights_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sky_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
         let has_albedo = self.albedo.is_some();
-        let bind_group = self.render_bind_group(&heights_view, &shadow_view);
+        let bind_group = self.render_bind_group(&heights_view, &shadow_view, &sky_view);
         self.terrain = Some(Terrain {
             info,
             heights,
@@ -608,6 +686,10 @@ impl Viewport {
             bind_group,
             shadow_bind_group,
             shadow_params: None,
+            sky,
+            sky_size,
+            sky_bind_group,
+            sky_params: None,
             has_albedo,
         });
     }
@@ -682,7 +764,12 @@ impl Viewport {
         self.albedo_flat = flat;
     }
 
-    fn render_bind_group(&self, heights: &wgpu::TextureView, shadow: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn render_bind_group(
+        &self,
+        heights: &wgpu::TextureView,
+        shadow: &wgpu::TextureView,
+        sky: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("viewport"),
             layout: &self.render_layout,
@@ -704,6 +791,7 @@ impl Viewport {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(self.water.as_ref().unwrap_or(&self.blank)),
                 },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky) },
             ],
         })
     }
@@ -745,10 +833,20 @@ impl Viewport {
         let mut stats = RenderStats::default();
 
         let eye = camera.eye();
-        let view = Mat4::look_at_rh(eye, camera.target, Vec3::Y);
+        let (_, up, _) = camera.basis();
+        let view = Mat4::look_at_rh(eye, camera.target, up);
         let aspect = size.0 as f32 / size.1 as f32;
-        let near = (camera.distance * 0.001).clamp(0.1, 10.0);
-        let proj = Mat4::perspective_infinite_reverse_rh(camera.fov_y_deg.to_radians(), aspect, near);
+        let proj = if camera.ortho {
+            let half_h = camera.distance * (camera.fov_y_deg.to_radians() * 0.5).tan();
+            let half_w = half_h * aspect;
+            // Depth range around the target generous enough for the whole
+            // terrain; reversed (near is 1) by swapping near and far.
+            let reach = self.terrain.as_ref().map_or(1.0e4, |t| t.info.size_m * 2.0).max(camera.distance);
+            Mat4::orthographic_rh(-half_w, half_w, -half_h, half_h, camera.distance + reach, -reach)
+        } else {
+            let near = (camera.distance * 0.001).clamp(0.1, 10.0);
+            Mat4::perspective_infinite_reverse_rh(camera.fov_y_deg.to_radians(), aspect, near)
+        };
         let view_proj = proj * view;
         let sun = lighting.sun_dir();
 
@@ -765,6 +863,10 @@ impl Viewport {
                     terrain: [1.0, 1.0, 1.0, 1.0],
                     heights: [0.0, 1.0, 0.0, 1.0],
                     material: [0.0; 4],
+                    water_shallow: [0.0; 4],
+                    water_deep: [0.0; 4],
+                    look: [lighting.haze.max(0.0), 0.0, 0.0, 0.0],
+                    fog: [0.0; 4],
                 }),
             );
             clear(encoder, target, &depth);
@@ -798,6 +900,24 @@ impl Viewport {
             stats.shadow_pass = true;
         }
 
+        // Sky visibility: only when the heights or exaggeration change.
+        let sky_params = ShadowParams {
+            sun_dir: [0.0; 4],
+            terrain: shadow_params.terrain,
+            size: [terrain.sky_size as f32, terrain.sky_size as f32, 0.0, 0.0],
+        };
+        if terrain.sky_params != Some(sky_params) {
+            self.queue.write_buffer(&self.sky_buffer, 0, bytemuck::bytes_of(&sky_params));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("sky visibility"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.sky_pipeline_cs);
+            pass.set_bind_group(0, &terrain.sky_bind_group, &[]);
+            pass.dispatch_workgroups(terrain.sky_size.div_ceil(8), terrain.sky_size.div_ceil(8), 1);
+            terrain.sky_params = Some(sky_params);
+        }
+
         // Clipmap levels around the point of the terrain under the camera.
         let focus = [
             (eye.x / texel_m).clamp(0.0, (info.res - 1) as f32),
@@ -806,6 +926,7 @@ impl Viewport {
         let count = clipmap::level_count(info.res);
         let (levels, variants) = clipmap::place(focus, count);
         self.queue.write_buffer(&self.levels_buffer, 0, bytemuck::cast_slice(&levels));
+        let water = lighting.water_appearance.clamped();
         self.queue.write_buffer(
             &self.frame_buffer,
             0,
@@ -831,6 +952,28 @@ impl Viewport {
                     if lighting.material == Material::Natural { 1.0 } else { 0.0 },
                     lighting.cavity,
                 ],
+                water_shallow: [water.shallow[0], water.shallow[1], water.shallow[2], water.transition_m],
+                water_deep: [
+                    water.deep[0],
+                    water.deep[1],
+                    water.deep[2],
+                    if lighting.water_reflections { 1.0 } else { 0.0 },
+                ],
+                look: [
+                    lighting.haze.max(0.0),
+                    lighting.ripples.max(0.0),
+                    lighting.sky_occlusion.clamp(0.0, 1.0),
+                    if lighting.light_shafts { 1.0 } else { 0.0 },
+                ],
+                fog: {
+                    let range = (info.height_range_m[1] - info.height_range_m[0]).max(1.0);
+                    [
+                        lighting.fog.max(0.0),
+                        lighting.fog_height.max(0.001) * range * ex,
+                        info.height_range_m[0] * ex,
+                        0.0,
+                    ]
+                },
             }),
         );
 

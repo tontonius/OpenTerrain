@@ -1,8 +1,11 @@
 //! A compact numeric field with relative scrubbing and exact text entry.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
+use objc2_app_kit::NSCursor;
 
 use crate::ui;
 
@@ -86,7 +89,16 @@ pub struct NumberEdit {
 #[derive(Clone, Copy)]
 struct ScrubDrag(EntityId);
 
-impl Render for ScrubDrag {
+/// Owns the cursor hide for the lifetime of GPUI's active drag.
+struct ScrubPreview;
+
+impl Drop for ScrubPreview {
+    fn drop(&mut self) {
+        NSCursor::unhide();
+    }
+}
+
+impl Render for ScrubPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -95,6 +107,7 @@ impl Render for ScrubDrag {
 struct Drag {
     x: Pixels,
     raw: f64,
+    started: bool,
     changed: bool,
     _activation: Subscription,
 }
@@ -104,6 +117,7 @@ pub struct NumberField {
     unit: SharedString,
     range: NumberRange,
     value: f64,
+    default_value: f64,
     focus: FocusHandle,
     drag: Option<Drag>,
     input: Option<Entity<InputState>>,
@@ -118,6 +132,7 @@ impl NumberField {
         unit: impl Into<SharedString>,
         range: NumberRange,
         value: f64,
+        default_value: f64,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -125,6 +140,7 @@ impl NumberField {
             unit: unit.into(),
             range,
             value: range.clamp(value),
+            default_value: range.clamp(default_value),
             focus: cx.focus_handle(),
             drag: None,
             input: None,
@@ -134,6 +150,18 @@ impl NumberField {
 
     pub fn value(&self) -> f64 {
         self.value
+    }
+
+    /// Synchronize with values changed by a preset, project switch, or undo.
+    pub fn set_value(&mut self, value: f64, cx: &mut Context<Self>) {
+        let value = self.range.clamp(value);
+        if value != self.value {
+            self.value = value;
+            self.drag = None;
+            self.input = None;
+            self.invalid = false;
+            cx.notify();
+        }
     }
 
     fn commit(&mut self, value: f64, cx: &mut Context<Self>) {
@@ -228,11 +256,12 @@ impl Render for NumberField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let border = if self.invalid { p.error } else { p.border };
+        let reset_slot = div().w(px(28.0)).flex_shrink_0();
+        let row = div().flex().w_full().items_center().gap_1();
         let control = div()
-            .relative()
             .h(px(30.0))
-            .flex_shrink_0()
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .rounded_md()
             .border_1()
             .border_color(rgb(border))
@@ -241,25 +270,28 @@ impl Render for NumberField {
         if let Some(input) = &self.input {
             return div()
                 .child(
-                    control
-                        .id("number-entry")
-                        .flex()
-                        .items_center()
-                        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key == "escape" {
-                                this.end_typing(true, window, cx);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .child(
-                            Input::new(input)
-                                .appearance(false)
-                                .small()
-                                .w_full()
-                                .aria_label(self.label.clone())
-                                .suffix(div().text_xs().text_color(rgb(p.muted)).child(self.unit.clone())),
-                        ),
+                    row.child(
+                        control
+                            .id("number-entry")
+                            .flex()
+                            .items_center()
+                            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.key == "escape" {
+                                    this.end_typing(true, window, cx);
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(
+                                Input::new(input)
+                                    .appearance(false)
+                                    .small()
+                                    .w_full()
+                                    .aria_label(self.label.clone())
+                                    .suffix(div().text_xs().text_color(rgb(p.muted)).child(self.unit.clone())),
+                            ),
+                    )
+                    .child(reset_slot),
                 )
                 .children(
                     self.invalid
@@ -276,7 +308,27 @@ impl Render for NumberField {
         let set_value = cx.weak_entity();
         let focused = self.focus.is_focused(window);
         let fill = self.range.fraction(self.value);
-        div().child(
+        // Coincident color stops create the hard edge while the field keeps its rounded corners.
+        let background = linear_gradient(
+            90.0,
+            linear_color_stop(rgb(p.scrub_fill), fill),
+            linear_color_stop(rgb(p.scrub_track), fill),
+        );
+        let reset = (self.value != self.default_value).then(|| {
+            let label = format!("Reset {} to default", self.label);
+            ui::button("reset-number")
+                .ghost()
+                .size(px(28.0))
+                .icon(IconName::RotateCcw)
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .tab_stop(true)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.commit(this.default_value, cx);
+                }))
+        });
+        row.child(
             control
                 .id("number-scrub")
                 .role(accesskit::Role::SpinButton)
@@ -288,9 +340,9 @@ impl Render for NumberField {
                 .track_focus(&self.focus)
                 .tab_index(0)
                 .cursor_col_resize()
+                .bg(background)
                 .border_color(rgb(if focused { p.accent } else { p.border }))
                 .hover(|style| style.border_color(rgb(p.muted)))
-                .child(div().absolute().bottom_0().left_0().h(px(2.0)).w(relative(fill)).bg(rgb(p.muted)))
                 .child(
                     div()
                         .flex()
@@ -309,23 +361,31 @@ impl Render for NumberField {
                         this.focus.focus(window, cx);
                         let activation = cx.observe_window_activation(window, |this, window, cx| {
                             if !window.is_window_active() {
+                                if this.drag.as_ref().is_some_and(|drag| drag.started) {
+                                    cx.stop_active_drag(window);
+                                }
                                 this.end_scrub(cx);
                             }
                         });
                         this.drag = Some(Drag {
                             x: event.position.x,
                             raw: this.value,
+                            started: false,
                             changed: false,
                             _activation: activation,
                         });
                     }),
                 )
-                .on_drag(ScrubDrag(id), move |drag, _, window, cx| {
+                .on_drag(ScrubDrag(id), move |_, _, window, cx| {
                     let _ = drag_field.update(cx, |this, cx| {
+                        if let Some(drag) = &mut this.drag {
+                            drag.started = true;
+                        }
                         this.scrub(window.mouse_position().x, window.modifiers().shift, cx);
                     });
                     cx.stop_propagation();
-                    cx.new(|_| *drag)
+                    NSCursor::hide();
+                    cx.new(|_| ScrubPreview)
                 })
                 .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ScrubDrag>, _, cx| {
                     if event.drag(cx).0 == id {
@@ -360,6 +420,7 @@ impl Render for NumberField {
                     }
                 }),
         )
+        .child(reset_slot.children(reset))
     }
 }
 

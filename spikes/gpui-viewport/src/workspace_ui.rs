@@ -9,6 +9,8 @@ use crate::Editor;
 use crate::ui;
 use crate::workspace::{DIVIDER, Pane, WorkspaceLayout};
 
+const RESIZE_HIT_SIZE: f32 = 8.0;
+
 #[derive(Clone, Copy, Debug)]
 pub struct PaneResize {
     pane: Pane,
@@ -105,28 +107,24 @@ impl Editor {
     pub(crate) fn pane_handle(&self, pane: Pane, size: f32, cx: &Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let active = self.workspace_resize.is_some_and(|drag| drag.pane == pane);
-        let mut band = div()
+        let band = div()
             .id(("resize-pane", pane as usize))
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .bg(rgb(p.panel))
             .occlude();
-        let line = div().absolute().bg(rgb(p.border));
         let grip = div().rounded_full().bg(rgb(if active { p.accent } else { p.muted }));
-        let (line, grip) = if pane == Pane::Graph {
-            band = band.absolute().top_0().left_0().w_full().h(px(DIVIDER)).cursor_row_resize();
-            (line.top_0().w_full().h(px(1.0)), grip.h(px(2.0)).w(px(30.0)))
+        let overlap = px((RESIZE_HIT_SIZE - DIVIDER) / 2.0);
+        let (band, grip) = if pane == Pane::Graph {
+            (band.w_full().h(px(RESIZE_HIT_SIZE)).my(-overlap).cursor_row_resize(), grip.h(px(2.0)).w(px(30.0)))
         } else {
-            band = band.h_full().w(px(DIVIDER)).cursor_col_resize();
-            (line.h_full().w(px(1.0)), grip.w(px(2.0)).h(px(30.0)))
+            (band.h_full().w(px(RESIZE_HIT_SIZE)).mx(-overlap).cursor_col_resize(), grip.w(px(2.0)).h(px(30.0)))
         };
-        // The full band remains available while the hairline stays visually quiet.
         let drag_editor = cx.weak_entity();
         let accessible_editor = cx.weak_entity();
-        band.group(pane.name())
-            .child(line)
+        let band = band.group(pane.name())
+            .focus_visible(|style| style.rounded_full().bg(rgb(p.border)))
             .child(
                 grip.opacity(if active { 1.0 } else { 0.0 })
                     .group_hover(pane.name(), |style| style.opacity(1.0)),
@@ -223,6 +221,8 @@ impl Editor {
                 this.save_workspace(cx);
                 window.prevent_default();
                 cx.stop_propagation();
-            }))
+            }));
+        // Keep the overlapping part of the hit target above both card edges.
+        deferred(band)
     }
 }

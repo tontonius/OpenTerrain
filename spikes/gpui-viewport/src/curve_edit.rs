@@ -213,6 +213,8 @@ const MARKER_H: f32 = 14.0;
 
 pub struct GradientEditor {
     stops: Vec<[f64; 4]>,
+    /// Original HSV values, indexed alongside the stops.
+    stop_defaults: Vec<[f64; 3]>,
     selected: usize,
     drag: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -260,16 +262,19 @@ impl GradientEditor {
         let stops = Gradient::parse(value)
             .map(|g| g.stops().to_vec())
             .unwrap_or_else(|_| vec![[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]);
-        let hsv = Self::fields(stops[0], cx);
-        Self { stops, selected: 0, drag: false, bounds: Rc::default(), hsv }
+        let stop_defaults: Vec<_> = stops.iter().map(|&[_, r, g, b]| rgb_to_hsv([r, g, b])).collect();
+        let hsv = Self::fields(stops[0], stop_defaults[0], cx);
+        Self { stops, stop_defaults, selected: 0, drag: false, bounds: Rc::default(), hsv }
     }
 
-    fn fields(stop: [f64; 4], cx: &mut Context<Self>) -> [Entity<NumberField>; 3] {
+    fn fields(stop: [f64; 4], defaults: [f64; 3], cx: &mut Context<Self>) -> [Entity<NumberField>; 3] {
         let hsv = rgb_to_hsv([stop[1], stop[2], stop[3]]);
         let channels = [("Hue", "°", 360.0, 1.0), ("Saturation", "", 1.0, 0.01), ("Brightness", "", 1.0, 0.01)];
         std::array::from_fn(|k| {
             let (label, unit, max, step) = channels[k];
-            let state = cx.new(|cx| NumberField::new(label, unit, NumberRange::new(0.0, max, step), hsv[k], cx));
+            let state = cx.new(|cx| {
+                NumberField::new(label, unit, NumberRange::new(0.0, max, step), hsv[k], defaults[k], cx)
+            });
             cx.subscribe(&state, move |this: &mut Self, _, edit: &NumberEdit, cx| {
                 this.set_channel(k, edit.value, edit.released, cx);
             })
@@ -292,7 +297,7 @@ impl GradientEditor {
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         if i != self.selected {
             self.selected = i;
-            self.hsv = Self::fields(self.stops[i], cx);
+            self.hsv = Self::fields(self.stops[i], self.stop_defaults[i], cx);
         }
     }
 
@@ -334,7 +339,9 @@ impl GradientEditor {
             _ if e.click_count >= 2 && self.stops.len() < 64 => {
                 let t = self.t_at(e.position);
                 let [r, g, bl] = Gradient::from_stops(self.stops.clone()).eval(t);
-                self.stops.push([t, r as f64, g as f64, bl as f64]);
+                let [r, g, b] = [r, g, bl].map(f64::from);
+                self.stops.push([t, r, g, b]);
+                self.stop_defaults.push(rgb_to_hsv([r, g, b]));
                 let i = self.stops.len() - 1;
                 self.selected = usize::MAX;
                 self.select(i, cx);
@@ -365,6 +372,7 @@ impl GradientEditor {
     fn remove_selected(&mut self, cx: &mut Context<Self>) {
         if self.stops.len() > 1 {
             self.stops.remove(self.selected);
+            self.stop_defaults.remove(self.selected);
             self.selected = usize::MAX;
             self.select(0, cx);
             self.emit(true, cx);

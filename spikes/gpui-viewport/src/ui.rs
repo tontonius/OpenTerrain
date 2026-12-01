@@ -13,11 +13,18 @@ use crate::preferences::ThemePreference;
 pub struct Palette {
     pub panel: u32,
     pub canvas: u32,
+    pub workspace: u32,
     pub border: u32,
+    pub popup: u32,
+    pub popup_border: u32,
     pub text: u32,
     pub muted: u32,
     pub accent: u32,
     pub error: u32,
+    pub scrub_track: u32,
+    pub scrub_fill: u32,
+    pane_border: u32,
+    popup_hover: u32,
     control: u32,
     hover: u32,
     selected: u32,
@@ -32,11 +39,18 @@ pub struct Palette {
 const DARK: Palette = Palette {
     panel: 0x171717,
     canvas: 0x0f0f0f,
+    workspace: 0x101010,
     border: 0x333333,
+    popup: 0x282828,
+    popup_border: 0x454545,
     text: 0xfafafa,
     muted: 0xa3a3a3,
     accent: 0xe5e5e5,
     error: 0xff9992,
+    scrub_track: 0x383838,
+    scrub_fill: 0x41679d,
+    pane_border: 0x292929,
+    popup_hover: 0x3a3a3a,
     control: 0x202020,
     hover: 0x262626,
     selected: 0x363636,
@@ -49,11 +63,18 @@ const DARK: Palette = Palette {
 const LIGHT: Palette = Palette {
     panel: 0xfafafa,
     canvas: 0xf0f0f0,
+    workspace: 0xececec,
     border: 0xe0e0e0,
+    popup: 0xffffff,
+    popup_border: 0xe0e0e0,
     text: 0x171717,
     muted: 0x626262,
     accent: 0x262626,
     error: 0x9f332e,
+    scrub_track: 0xe5e5e5,
+    scrub_fill: 0xa8c6f2,
+    pane_border: 0xd9d9d9,
+    popup_hover: 0xebebeb,
     control: 0xf5f5f5,
     hover: 0xebebeb,
     selected: 0xe5e5e5,
@@ -65,6 +86,10 @@ const LIGHT: Palette = Palette {
 
 pub fn palette(cx: &App) -> Palette {
     if cx.theme().is_dark() { DARK } else { LIGHT }
+}
+
+pub fn pane(p: Palette) -> Div {
+    div().bg(rgb(p.panel)).rounded(px(12.0)).border_1().border_color(rgb(p.pane_border)).overflow_hidden()
 }
 
 fn appearance_mode(appearance: ThemePreference, window: &Window) -> ThemeMode {
@@ -101,6 +126,10 @@ pub fn apply_appearance(appearance: ThemePreference, window: &Window, cx: &mut A
         let colors = &mut theme.colors;
         colors.background = rgb(p.panel).into();
         colors.foreground = rgb(p.text).into();
+        colors.popover = rgb(p.popup).into();
+        colors.popover_foreground = rgb(p.text).into();
+        colors.accent = rgb(p.popup_hover).into();
+        colors.accent_foreground = rgb(p.text).into();
         colors.muted_foreground = rgb(p.muted).into();
         colors.border = rgb(p.border).into();
         colors.input = rgb(p.border).into();
@@ -135,12 +164,13 @@ pub fn apply_appearance(appearance: ThemePreference, window: &Window, cx: &mut A
         shadow.color.rgb = p.accent;
     }
     graph.connection.stroke_selected = Color::rgb(p.accent);
-    graph.menu.background = Color::rgb(p.panel);
+    graph.menu.background = Color::rgb(p.popup);
     graph.menu.input_background = Color::rgb(p.control);
-    graph.menu.input_border.color = Color::rgb(p.border);
+    graph.menu.input_border.color = Color::rgb(p.popup_border);
     graph.menu.item_color = Color::rgb(p.text);
-    graph.menu.border.color = Color::rgb(p.border);
-    graph.menu.hover_background = Color::rgb(p.hover);
+    graph.menu.border.color = Color::rgb(p.popup_border);
+    graph.menu.divider.color = Color::rgb(p.popup_border);
+    graph.menu.hover_background = Color::rgb(p.popup_hover);
     gpui_node_graph::set_node_graph_theme(cx, graph);
 }
 
@@ -150,7 +180,12 @@ pub fn open_modal(
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) {
     window.open_dialog(cx, move |dialog, window, cx| {
-        build(dialog.centered().entrance(DialogEntrance::None), window, cx)
+        let p = palette(cx);
+        build(
+            dialog.centered().entrance(DialogEntrance::None).bg(rgb(p.popup)).border_color(rgb(p.popup_border)),
+            window,
+            cx,
+        )
     });
 }
 

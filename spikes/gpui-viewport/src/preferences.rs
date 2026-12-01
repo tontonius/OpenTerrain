@@ -66,6 +66,13 @@ pub struct ViewportPreferences {
     pub terrain_look: TerrainLook,
     /// Darken hollows and the foot of ledges.
     pub cavity_shading: bool,
+    /// Water mirrors the terrain (costly: a ray march per water pixel).
+    pub reflections: bool,
+    /// Fog settles in the valleys.
+    pub valley_fog: bool,
+    /// Sunlight through haze and fog, shadowed by the terrain (costly: a ray
+    /// march per pixel).
+    pub light_shafts: bool,
     /// Colours masks are shown with.
     pub mask_ramp: crate::mask_view::MaskRamp,
     /// Light masks like a material instead of showing their colours flat.
@@ -80,6 +87,9 @@ impl Default for ViewportPreferences {
             follow_selection: true,
             terrain_look: TerrainLook::default(),
             cavity_shading: true,
+            reflections: true,
+            valley_fog: true,
+            light_shafts: true,
             mask_ramp: crate::mask_view::MaskRamp::default(),
             mask_lit: false,
         }
@@ -176,6 +186,7 @@ pub enum SettingsPage {
     #[serde(rename = "node_graph")]
     Graph,
     Evaluation,
+    KeyboardShortcuts,
     #[default]
     #[serde(other)]
     Appearance,

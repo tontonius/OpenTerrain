@@ -3,10 +3,10 @@ mod windows;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, Context, DispatchPhase, Element, ElementId,
     ElementInputHandler, EntityInputHandler, FocusHandle, FontWeight, Global, GlobalElementId,
-    InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, Render, ScrollHandle, ScrollEvent, ShapedLine,
-    SharedString, TextAlign, TextRun, UTF16Selection, WeakEntity, Window, canvas, div, point,
-    prelude::*, px, quad, rgb,
+    HighlightStyle, InspectorElementId, KeyDownEvent, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Render, ScrollEvent,
+    ScrollHandle, ShapedLine, SharedString, StyledText, TextAlign, TextRun, UTF16Selection,
+    WeakEntity, Window, canvas, div, point, prelude::*, px, quad, rgb,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -141,8 +141,9 @@ pub struct NodeGraphShortcut {
 }
 
 const NODE_GRAPH_KEY_CONTEXT: &str = "NodeGraph";
-/// Context for single-key shortcuts: not while text is being typed.
+/// Context for keys that should reach any active text field instead of the graph.
 const NODE_GRAPH_SHORTCUT_CONTEXT: &str = "NodeGraph && !text_entry";
+const NODE_GRAPH_COMMAND_CONTEXT: &str = "NodeGraph && !inline_text_entry";
 
 const DEFAULT_SHORTCUTS: &[NodeGraphShortcut] = &[
     NodeGraphShortcut {
@@ -236,11 +237,15 @@ pub fn init(cx: &mut App) {
     use actions::*;
     use gpui::KeyBinding;
     for shortcut in default_shortcuts() {
-        // Single keys without modifiers (Backspace, R, F) would otherwise be
-        // taken from the catalog search and in-node text fields, which read
-        // keys in `handle_key_down`. OpenTerrain change, see UPSTREAM.md.
-        let typing_key = !shortcut.sequence.contains('-') && shortcut.sequence != "escape";
-        let context = Some(if typing_key { NODE_GRAPH_SHORTCUT_CONTEXT } else { NODE_GRAPH_KEY_CONTEXT });
+        let context = Some(match shortcut.command {
+            NodeGraphCommand::Cancel => NODE_GRAPH_KEY_CONTEXT,
+            NodeGraphCommand::DeleteSelection
+            | NodeGraphCommand::CycleRouting
+            | NodeGraphCommand::FitView => NODE_GRAPH_SHORTCUT_CONTEXT,
+            // World controls still receive these through the graph actions. Inline
+            // text editors handle their own keystrokes before changing the graph.
+            _ => NODE_GRAPH_COMMAND_CONTEXT,
+        });
         match shortcut.command {
             NodeGraphCommand::DeleteSelection => {
                 cx.bind_keys([KeyBinding::new(shortcut.sequence, DeleteSelection, context)])
@@ -1459,8 +1464,22 @@ fn catalog_category_color<T>(item: &NodeCatalogItem<T>, fallback: style::Color) 
 struct CatalogMenu<P> {
     anchor_world: core::Point,
     query: WorldTextInputState,
+    undo: Vec<WorldTextInputState>,
+    redo: Vec<WorldTextInputState>,
     selected: usize,
     connect_from: Option<P>,
+}
+
+impl<P> CatalogMenu<P> {
+    fn record_query_edit(&mut self, before: WorldTextInputState) {
+        if self.query.text != before.text || self.query.marked != before.marked {
+            if before.marked.is_none() {
+                self.undo.push(before);
+                self.redo.clear();
+            }
+            self.selected = 0;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3842,8 +3861,18 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
     /// Open the picker from a toolbar or other host control.
     pub fn show_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus(window, cx);
+        self.commit_group_editor(cx);
+        self.blur_world_control(cx);
         self.open_catalog(core::Point::new(12.0, 12.0), None);
         cx.notify();
+    }
+
+    /// Add a registered catalog item chosen in a host menu, at the toolbar picker's insertion point.
+    pub fn add_catalog_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.catalog.iter().position(|item| item.id == id) {
+            self.show_catalog(window, cx);
+            self.choose_catalog(index, None, cx);
+        }
     }
 
     fn open_catalog(&mut self, at_screen: core::Point, connect_from: Option<P>) {
@@ -3857,6 +3886,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         self.catalog_menu = Some(CatalogMenu {
             anchor_world: self.graph.viewport.screen_to_world(at_screen),
             query: WorldTextInputState::at_end(String::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from,
         });
@@ -5693,10 +5724,24 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         &mut self,
         key: &str,
         character: Option<&str>,
-        command: bool,
-        shift: bool,
+        modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) -> bool {
+        let command = modifiers.control || modifiers.platform;
+        let shift = modifiers.shift;
+        if command && key == "z" && let Some(menu) = self.catalog_menu.as_mut() {
+            let (from, to) = if shift {
+                (&mut menu.redo, &mut menu.undo)
+            } else {
+                (&mut menu.undo, &mut menu.redo)
+            };
+            if let Some(previous) = from.pop() {
+                to.push(std::mem::replace(&mut menu.query, previous));
+                menu.selected = 0;
+                cx.notify();
+            }
+            return true;
+        }
         if command && key == "c" {
             if let Some(text) = self.inline_text_state().and_then(selected_text) {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5719,6 +5764,10 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         };
         let before = state.clone();
         match key {
+            "left" if modifiers.platform => move_text_selection(state, 0, shift),
+            "right" if modifiers.platform => {
+                move_text_selection(state, utf16_len(&state.text), shift)
+            }
             "left" => move_text_cursor(state, false, shift),
             "right" => move_text_cursor(state, true, shift),
             "home" => move_text_selection(state, 0, shift),
@@ -5726,11 +5775,15 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             "backspace" => {
                 let range = if state.selection.is_empty() {
                     let end = state.selection.end;
-                    let start = text_boundaries(&state.text)
-                        .into_iter()
-                        .rev()
-                        .find(|offset| *offset < end)
-                        .unwrap_or(0);
+                    let start = if modifiers.platform {
+                        0
+                    } else {
+                        text_boundaries(&state.text)
+                            .into_iter()
+                            .rev()
+                            .find(|offset| *offset < end)
+                            .unwrap_or(0)
+                    };
                     start..end
                 } else {
                     state.selection.clone()
@@ -5770,9 +5823,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             }
             _ => return false,
         }
-        let changed = state.text != before.text;
-        if changed && let Some(menu) = self.catalog_menu.as_mut() {
-            menu.selected = 0;
+        if let Some(menu) = self.catalog_menu.as_mut() {
+            menu.record_query_edit(before);
         }
         cx.notify();
         true
@@ -5828,6 +5880,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     f32::from(bounds.size.height) * 0.5,
                 );
                 let connect_from = self.draft.as_ref().map(|draft| draft.origin.clone());
+                self.blur_world_control(cx);
                 self.open_catalog(self.last_pointer_screen.unwrap_or(fallback), connect_from);
             }
             EditorAction::DeleteSelection => {
@@ -6009,8 +6062,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 _ => self.edit_inline_text_key(
                     key,
                     event.keystroke.key_char.as_deref(),
-                    command,
-                    shift,
+                    event.keystroke.modifiers,
                     cx,
                 ),
             };
@@ -6038,8 +6090,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 _ => self.edit_inline_text_key(
                     key,
                     event.keystroke.key_char.as_deref(),
-                    command,
-                    shift,
+                    event.keystroke.modifiers,
                     cx,
                 ),
             };
@@ -6240,10 +6291,11 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         let Some(state) = self.active_input_state_mut() else {
             return;
         };
+        let before = inline.then(|| state.clone());
         replace_text_state(state, replacement, text, marked_selection);
         if inline {
-            if let Some(menu) = self.catalog_menu.as_mut() {
-                menu.selected = 0;
+            if let (Some(menu), Some(before)) = (self.catalog_menu.as_mut(), before) {
+                menu.record_query_edit(before);
             }
             cx.notify();
         } else {
@@ -6711,7 +6763,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             )
             .bg(rgb(theme.editor.background.rgb).opacity(theme.editor.background.alpha))
             .track_focus(&focus_handle)
-            .key_context(if self.catalog_is_open() || self.world_text_input.is_some() {
+            .key_context(if self.inline_text_state().is_some() {
+                "NodeGraph text_entry inline_text_entry"
+            } else if self.world_text_input.is_some() {
                 "NodeGraph text_entry"
             } else {
                 "NodeGraph"
@@ -8762,9 +8816,22 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 ),
             );
             let selected = menu.selected;
-            let query_state = menu.query.clone();
-            let query = query_state.text.clone();
-            let query_display = text_with_caret(&query_state);
+            let query = menu.query.text.clone();
+            let query_display = if menu.query.selection.is_empty() {
+                StyledText::new(text_with_caret(&menu.query))
+            } else {
+                let (start, _) = utf16_to_byte(&query, menu.query.selection.start);
+                let (end, _) = utf16_to_byte(&query, menu.query.selection.end);
+                StyledText::new(query.clone()).with_highlights([(
+                    start..end,
+                    HighlightStyle {
+                        background_color: Some(
+                            rgb(theme.selection_box.border.color.rgb).opacity(0.4).into(),
+                        ),
+                        ..Default::default()
+                    },
+                )])
+            };
             let filtered = self.filtered_catalog_indices();
             let connect_from = menu.connect_from.clone();
             let connects_port = connect_from.is_some();
@@ -8827,6 +8894,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                 .aria_value(query.clone())
                                 .flex()
                                 .items_center()
+                                .overflow_hidden()
                                 .rounded(px(menu_style.input_border_radius))
                                 .border(px(visible_border_width(input_border)))
                                 .when(input_border.style == style::LineStyle::Dashed, |element| {
@@ -8849,9 +8917,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                         .opacity(menu_style.input_color.alpha)
                                 })
                                 .child(if query.is_empty() {
-                                    format!("{search_label}…")
+                                    StyledText::new(format!("{search_label}…"))
                                 } else {
-                                    query_display.clone()
+                                    query_display
                                 })
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -10974,21 +11042,76 @@ mod tests {
             editor.catalog_menu = Some(CatalogMenu {
                 anchor_world: core::Point::default(),
                 query: WorldTextInputState::new("abc", 1..2),
+                undo: Vec::new(),
+                redo: Vec::new(),
                 selected: 4,
                 connect_from: None,
             });
             editor
         });
         editor.update(cx, |editor, cx| {
-            assert!(editor.edit_inline_text_key("z", Some("Z"), false, false, cx));
+            assert!(editor.edit_inline_text_key("z", Some("Z"), Modifiers::default(), cx));
             let menu = editor.catalog_menu.as_ref().unwrap();
             assert_eq!(menu.query.text, "aZc");
             assert_eq!(menu.query.selection, 2..2);
             assert_eq!(menu.selected, 0);
 
-            assert!(editor.edit_inline_text_key("left", None, false, false, cx));
-            assert!(editor.edit_inline_text_key("backspace", None, false, false, cx));
+            assert!(editor.edit_inline_text_key("left", None, Modifiers::default(), cx));
+            assert!(editor.edit_inline_text_key("backspace", None, Modifiers::default(), cx));
             assert_eq!(editor.catalog_menu.as_ref().unwrap().query.text, "Zc");
+        });
+    }
+
+    #[gpui::test]
+    fn catalog_command_keys_edit_query_instead_of_graph(cx: &mut gpui::TestAppContext) {
+        cx.update(|app| {
+            set_node_graph_theme(app, NodeGraphTheme::default());
+            init(app);
+        });
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let mut editor = NodeGraph::new(interactive_graph(), cx);
+            editor.graph.selected_nodes.insert("a".into());
+            editor.catalog_menu = Some(CatalogMenu {
+                anchor_world: core::Point::default(),
+                query: WorldTextInputState::at_end("Café Ridge"),
+                undo: Vec::new(),
+                redo: Vec::new(),
+                selected: 0,
+                connect_from: None,
+            });
+            editor.focus(window, cx);
+            editor
+        });
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("cmd-left right right cmd-backspace");
+        editor.update(cx, |editor, _| {
+            assert_eq!(editor.catalog_menu.as_ref().unwrap().query.text, "fé Ridge");
+        });
+
+        cx.simulate_keystrokes("cmd-a cmd-x cmd-v");
+        editor.update(cx, |editor, _| {
+            let query = &editor.catalog_menu.as_ref().unwrap().query;
+            assert_eq!(query.text, "fé Ridge");
+            assert!(query.selection.is_empty());
+            assert_eq!(editor.graph.selected_nodes, HashSet::from(["a".into()]));
+        });
+
+        cx.simulate_keystrokes("cmd-z");
+        editor.update(cx, |editor, _| {
+            assert!(editor.catalog_menu.as_ref().unwrap().query.text.is_empty());
+        });
+        cx.simulate_keystrokes("cmd-shift-z");
+        editor.update(cx, |editor, _| {
+            assert_eq!(editor.catalog_menu.as_ref().unwrap().query.text, "fé Ridge");
+        });
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-a");
+        editor.update(cx, |editor, _| {
+            assert!(!editor.catalog_is_open());
+            assert_eq!(editor.graph.selected_nodes.len(), editor.graph.nodes.len());
         });
     }
 
@@ -11177,6 +11300,8 @@ mod tests {
         editor.catalog_menu = Some(CatalogMenu {
             anchor_world: core::Point::default(),
             query: WorldTextInputState::at_end("final"),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from: Some("out".into()),
         });
@@ -11210,6 +11335,8 @@ mod tests {
         editor.catalog_menu = Some(CatalogMenu {
             anchor_world: core::Point::default(),
             query: WorldTextInputState::at_end("s"),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from: None,
         });
@@ -11248,6 +11375,8 @@ mod tests {
         editor.catalog_menu = Some(CatalogMenu {
             anchor_world: core::Point::default(),
             query: WorldTextInputState::at_end(String::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from: Some("out".into()),
         });
@@ -11294,6 +11423,8 @@ mod tests {
         editor.catalog_menu = Some(CatalogMenu {
             anchor_world: core::Point::default(),
             query: WorldTextInputState::at_end(String::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from: Some("in".into()),
         });
@@ -11340,6 +11471,8 @@ mod tests {
         editor.catalog_menu = Some(CatalogMenu {
             anchor_world: core::Point::default(),
             query: WorldTextInputState::at_end(String::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
             selected: 0,
             connect_from: Some("out".into()),
         });

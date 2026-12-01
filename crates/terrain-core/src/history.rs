@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use crate::custom::CustomNodeDef;
 use crate::graph::Graph;
 use crate::project::{ExportSpec, Project};
+use crate::water::WaterAppearance;
 use crate::world::World;
 
 /// Default number of undo steps kept.
@@ -25,6 +26,7 @@ pub struct EditState {
     pub world: World,
     pub graph: Graph,
     pub exports: Vec<ExportSpec>,
+    pub water_appearance: WaterAppearance,
     pub custom_nodes: BTreeMap<String, CustomNodeDef>,
 }
 
@@ -34,6 +36,7 @@ impl EditState {
             world: project.world.clone(),
             graph: project.graph.clone(),
             exports: project.exports.clone(),
+            water_appearance: project.water_appearance,
             custom_nodes: project.custom_nodes.clone(),
         }
     }
@@ -42,6 +45,7 @@ impl EditState {
         project.world = self.world;
         project.graph = self.graph;
         project.exports = self.exports;
+        project.water_appearance = self.water_appearance;
         project.custom_nodes = self.custom_nodes;
     }
 }
@@ -232,6 +236,7 @@ mod tests {
             },
             graph: Graph::new(),
             exports: Vec::new(),
+            water_appearance: WaterAppearance::default(),
             custom_nodes: BTreeMap::new(),
         }
     }

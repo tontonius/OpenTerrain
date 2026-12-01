@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IconName, WindowExt as _};
 use gpui_kit::*;
 
 use crate::preferences::{
@@ -17,7 +19,8 @@ use crate::ui::{self, Palette};
 actions!(openterrain, [OpenPreferences]);
 
 impl SettingsPage {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation];
+    const ALL: [Self; 5] =
+        [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation, Self::KeyboardShortcuts];
 
     fn label(self) -> &'static str {
         match self {
@@ -25,6 +28,7 @@ impl SettingsPage {
             Self::Viewport => "Viewport",
             Self::Graph => "Node Graph",
             Self::Evaluation => "Evaluation",
+            Self::KeyboardShortcuts => "Keyboard Shortcuts",
         }
     }
 
@@ -34,6 +38,7 @@ impl SettingsPage {
             Self::Viewport => IconName::Eye,
             Self::Graph => IconName::Network,
             Self::Evaluation => IconName::Cpu,
+            Self::KeyboardShortcuts => IconName::Keyboard,
         }
     }
 }
@@ -208,12 +213,54 @@ impl PreferencesView {
             ))
             .child(row(
                 "Cavity shading",
-                "Darken hollows, gullies and the foot of ledges.",
+                "Darken hollows, gullies, valleys and the foot of ledges (cavity and sky occlusion).",
                 self.toggle(
                     "cavity-shading",
                     "Cavity shading",
                     values.viewport.cavity_shading,
                     |preferences, checked| preferences.viewport.cavity_shading = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Water reflections",
+                "Water mirrors the terrain around it, not just the sky. Turn off if the viewport \
+                 is slow with a lot of water on screen.",
+                self.toggle(
+                    "water-reflections",
+                    "Water reflections",
+                    values.viewport.reflections,
+                    |preferences, checked| preferences.viewport.reflections = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Valley fog",
+                "Fog settles in the low ground. Its density and height are in the viewport's \
+                 shading options.",
+                self.toggle(
+                    "valley-fog",
+                    "Valley fog",
+                    values.viewport.valley_fog,
+                    |preferences, checked| preferences.viewport.valley_fog = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Light shafts",
+                "Haze and fog in the terrain's shadow stay dark, so sunlight falls in shafts. \
+                 The most costly effect: turn off first if the viewport is slow.",
+                self.toggle(
+                    "light-shafts",
+                    "Light shafts",
+                    values.viewport.light_shafts,
+                    |preferences, checked| preferences.viewport.light_shafts = checked,
                     p,
                     cx,
                 ),
@@ -394,6 +441,7 @@ impl Render for PreferencesView {
             SettingsPage::Viewport => self.viewport(values, p, cx),
             SettingsPage::Graph => self.graph(values, p, cx),
             SettingsPage::Evaluation => self.evaluation(store, p, cx),
+            SettingsPage::KeyboardShortcuts => keyboard_shortcuts(p),
         };
         let body = div()
             .id(self.page.label())
@@ -417,6 +465,49 @@ impl Render for PreferencesView {
             .child(body);
         if compact { content.flex_col() } else { content }
     }
+}
+
+fn keyboard_shortcuts(p: Palette) -> Div {
+    let mut graph_commands = Vec::<(_, Vec<&str>)>::new();
+    for shortcut in gpui_node_graph::default_shortcuts() {
+        if let Some((_, keys)) = graph_commands.iter_mut().find(|(command, _)| *command == shortcut.command) {
+            keys.push(shortcut.sequence);
+        } else {
+            graph_commands.push((shortcut.command, vec![shortcut.sequence]));
+        }
+    }
+
+    div()
+        .child(ui::section("General", p).mt_3())
+        .child(shortcut_row("Open settings", [crate::SETTINGS_KEY], p))
+        .child(ui::section("Node Graph", p).mt_5())
+        .child(shortcut_row("Open Add Node", crate::ADD_NODE_KEYS, p))
+        .children(graph_commands.into_iter().map(|(command, keys)| shortcut_row(command.label(), keys, p)))
+        .child(ui::section("Add Node", p).mt_5())
+        .child(shortcut_row("Move through results", ["up", "down"], p))
+        .child(shortcut_row("Add highlighted node", ["enter"], p))
+        .child(shortcut_row("Close picker", ["escape"], p))
+        .child(shortcut_row("Select search text", ["cmd-a"], p))
+        .child(shortcut_row("Delete to start of search text", ["cmd-backspace"], p))
+        .child(shortcut_row("Move to start or end of search text", ["cmd-left", "cmd-right"], p))
+        .child(shortcut_row("Copy, cut, and paste search text", ["cmd-c", "cmd-x", "cmd-v"], p))
+        .child(shortcut_row("Undo and redo search edits", ["cmd-z", "cmd-shift-z"], p))
+}
+
+fn shortcut_row(label: &'static str, keys: impl IntoIterator<Item = &'static str>, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(p.border))
+        .child(div().text_sm().child(label))
+        .child(div().flex().flex_wrap().gap_2().children(
+            keys.into_iter().map(|key| Kbd::new(Keystroke::parse(key).expect("valid shortcut")).outline()),
+        ))
 }
 
 fn row(label: &'static str, detail: &'static str, control: impl IntoElement, p: Palette) -> Div {

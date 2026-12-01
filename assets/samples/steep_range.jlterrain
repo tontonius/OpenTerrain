@@ -12,7 +12,7 @@
     ],
     "seed": 311
   },
-  "next_node_id": 6,
+  "next_node_id": 9,
   "nodes": [
     {
       "id": "n_0001",
@@ -34,7 +34,7 @@
       "type_version": 1,
       "pos": [
         0.0,
-        0.0
+        103.0
       ],
       "params": {
         "feature_size_m": 1600.0,
@@ -46,7 +46,7 @@
       "type": "combine.combine",
       "type_version": 1,
       "pos": [
-        200.0,
+        240.0,
         0.0
       ],
       "params": {}
@@ -56,7 +56,7 @@
       "type": "simulate.transport",
       "type_version": 1,
       "pos": [
-        400.0,
+        480.0,
         0.0
       ],
       "params": {
@@ -72,10 +72,49 @@
       "type": "simulate.multiscale",
       "type_version": 1,
       "pos": [
-        400.0,
-        0.0
+        480.0,
+        183.0
       ],
-      "params": {}
+      "params": {
+        "detail_m": 5.94737902
+      }
+    },
+    {
+      "id": "n_0006",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        934.89996,
+        0.6659126
+      ],
+      "params": {
+        "preset": "desert"
+      }
+    },
+    {
+      "id": "n_0007",
+      "type": "colour.texture",
+      "type_version": 1,
+      "pos": [
+        789.0815,
+        202.6965
+      ],
+      "params": {
+        "enhance": "autolevel",
+        "reverse": true
+      }
+    },
+    {
+      "id": "n_0008",
+      "type": "colour.colourise",
+      "type_version": 1,
+      "pos": [
+        1061.2666,
+        178.09425
+      ],
+      "params": {
+        "preset": "desert"
+      }
     }
   ],
   "links": [
@@ -118,13 +157,73 @@
         "n_0005",
         "in"
       ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "deposition"
+      ],
+      "to": [
+        "n_0007",
+        "deposition"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "flow"
+      ],
+      "to": [
+        "n_0007",
+        "flow"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
+        "n_0006",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "height"
+      ],
+      "to": [
+        "n_0007",
+        "in"
+      ]
+    },
+    {
+      "from": [
+        "n_0005",
+        "wear"
+      ],
+      "to": [
+        "n_0007",
+        "wear"
+      ]
+    },
+    {
+      "from": [
+        "n_0007",
+        "out"
+      ],
+      "to": [
+        "n_0008",
+        "in"
+      ]
     }
   ],
   "exports": [
     {
       "node": "n_0005",
-      "port": "height",
-      "format": "png16"
+      "port": "deposition",
+      "format": "png8"
     },
     {
       "node": "n_0005",
@@ -133,12 +232,12 @@
     },
     {
       "node": "n_0005",
-      "port": "wear",
-      "format": "png8"
+      "port": "height",
+      "format": "png16"
     },
     {
       "node": "n_0005",
-      "port": "deposition",
+      "port": "wear",
       "format": "png8"
     }
   ],
@@ -148,6 +247,6 @@
     "tile_size": 2048
   },
   "ui": {
-    "viewed_node": "n_0005"
+    "viewed_node": "n_0008"
   }
 }

@@ -19,6 +19,7 @@ mod curve_edit;
 mod graph_view;
 mod job;
 mod mask_view;
+mod nav_gizmo;
 mod number_field;
 mod preferences;
 mod preferences_view;
@@ -26,18 +27,23 @@ mod renderer;
 mod satmap_browser;
 mod settings;
 mod ui;
+mod viewport_toolbar;
+mod water_appearance_view;
 mod workspace;
 mod workspace_ui;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::assets::AllAssets as AppAssets;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{Disableable as _, IconName};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_node_graph::{NodeGraph, RoutingChanged};
@@ -57,8 +63,12 @@ use preferences::{EvaluationDevice, PreferenceStore};
 use preferences_view::{OpenPreferences, PreferencesView};
 use number_field::{NumberEdit, NumberField, NumberRange};
 use renderer::Renderer;
+use water_appearance_view::WaterAppearanceControls;
 use workspace::{Pane, WorkspaceLayout};
 use workspace_ui::PaneResize;
+
+const ADD_NODE_KEYS: [&str; 2] = ["shift-a", "tab"];
+const SETTINGS_KEY: &str = "cmd-,";
 
 /// Projects the editor can open: (label, file relative to the repository).
 const PROJECTS: &[(&str, &str)] = &[
@@ -266,11 +276,23 @@ struct Editor {
     sun_azimuth: Entity<NumberField>,
     sun_elevation: Entity<NumberField>,
     exaggeration: Entity<NumberField>,
+    sky_occlusion: Entity<NumberField>,
+    ripples: Entity<NumberField>,
+    haze: Entity<NumberField>,
+    fog: Entity<NumberField>,
+    fog_height: Entity<NumberField>,
+    /// The viewport's shading popover is open.
+    shading_open: bool,
+    /// A camera move in progress (axis clicks, framing).
+    snap: Option<nav_gizmo::Snap>,
+    /// Orthographic only because an axis was clicked: orbiting ends it.
+    auto_ortho: bool,
     res: u32,
     use_gpu: bool,
     shadows: bool,
     /// Draw the water of Lakes, Rivers and Sea nodes upstream.
     water: bool,
+    water_controls: WaterAppearanceControls,
     /// Smoothed frame interval, for the overlay.
     avg_interval: f32,
     bench: Option<Bench>,
@@ -282,6 +304,7 @@ struct Editor {
     history: History,
     clock: Instant,
     graph_view: Entity<NodeGraph<Kind>>,
+    node_categories: Rc<BTreeMap<String, Vec<(String, String)>>>,
     /// Node whose settings are shown.
     selected: Option<String>,
     /// Node shown in the viewport.
@@ -413,14 +436,21 @@ impl Editor {
         native.set_background(rgb(0xb8cce4), cx);
         native.reserve_action::<OpenPreferences>();
 
-        let number = |label, unit, range, value, cx: &mut Context<Self>| {
-            let field = cx.new(|cx| NumberField::new(label, unit, range, value, cx));
+        let number = |label, unit, range, default, cx: &mut Context<Self>| {
+            let field = cx.new(|cx| NumberField::new(label, unit, range, default, default, cx));
             cx.subscribe(&field, |_, _, _: &NumberEdit, cx| cx.notify()).detach();
             field
         };
 
         let registry = Arc::new(terrain_nodes::registry());
         let catalog = graph_view::catalog(&registry);
+        let mut node_categories = BTreeMap::<_, Vec<_>>::new();
+        for item in &catalog {
+            node_categories.entry(item.category.clone()).or_default().push((item.label.clone(), item.id.clone()));
+        }
+        for nodes in node_categories.values_mut() {
+            nodes.sort_by_cached_key(|(label, _)| label.to_lowercase());
+        }
         let graph_view = cx.new(|cx| {
             let mut view = NodeGraph::new(GraphState::default(), cx)
                 .with_catalog(catalog)
@@ -451,6 +481,7 @@ impl Editor {
 
         let bench = Bench::from_env();
         let camera = renderer.viewport.default_camera();
+        let water_controls = WaterAppearanceControls::new(window, cx);
         let mut editor = Self {
             preferences,
             preferences_view,
@@ -467,10 +498,19 @@ impl Editor {
             sun_azimuth: number("Sun azimuth", "°", NumberRange::new(0.0, 360.0, 1.0), 300.0, cx),
             sun_elevation: number("Sun elevation", "°", NumberRange::new(2.0, 80.0, 1.0), 25.0, cx),
             exaggeration: number("Vertical scale", "×", NumberRange::new(0.5, 4.0, 0.1), 1.1, cx),
+            sky_occlusion: number("Sky occlusion", "", NumberRange::new(0.0, 1.0, 0.05), 1.0, cx),
+            ripples: number("Ripples", "×", NumberRange::new(0.0, 2.0, 0.05), 1.0, cx),
+            haze: number("Haze", "×", NumberRange::new(0.0, 3.0, 0.05), 1.0, cx),
+            fog: number("Valley fog", "×", NumberRange::new(0.0, 3.0, 0.05), 0.5, cx),
+            fog_height: number("Fog height", "", NumberRange::new(0.01, 0.6, 0.01), 0.12, cx),
+            shading_open: false,
+            snap: None,
+            auto_ortho: false,
             res,
             use_gpu,
             shadows: defaults.viewport.startup_shadows,
             water: true,
+            water_controls,
             avg_interval: 0.0,
             registry,
             cache: Arc::new(EvalCache::new(CACHE_BYTES)),
@@ -479,6 +519,7 @@ impl Editor {
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
             clock: Instant::now(),
             graph_view,
+            node_categories: Rc::new(node_categories),
             selected: None,
             viewed: None,
             viewed_output: None,
@@ -493,6 +534,40 @@ impl Editor {
         };
         editor.open_project(0, true, cx);
         editor
+    }
+
+    fn browse_nodes(&self) -> impl IntoElement {
+        let categories = self.node_categories.clone();
+        let graph = self.graph_view.downgrade();
+        ui::button("browse-nodes")
+            .ghost()
+            .icon(graph_view::BROWSE_NODES_ICON)
+            .label("Browse Nodes")
+            .dropdown_menu(move |mut menu, window, cx| {
+                for (category, nodes) in categories.iter() {
+                    let glyph = graph_view::category_icon(category);
+                    let icon = Icon::new(glyph).text_color(rgb(graph_view::category_color(category)));
+                    let graph = graph.clone();
+                    let nodes = nodes.clone();
+                    menu = menu.submenu_with_icon(Some(icon), category.clone(), window, cx, move |mut submenu, _, _| {
+                        submenu = submenu.scrollable(true);
+                        for (label, id) in &nodes {
+                            let graph = graph.clone();
+                            let id = id.clone();
+                            submenu = submenu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
+                                let graph = graph.clone();
+                                let id = id.clone();
+                                // The popup restores its previous focus when dismissed.
+                                window.defer(cx, move |window, cx| {
+                                    let _ = graph.update(cx, |view, cx| view.add_catalog_item(&id, window, cx));
+                                });
+                            }));
+                        }
+                        submenu
+                    });
+                }
+                menu
+            })
     }
 
     fn engine(&self) -> Engine {
@@ -510,8 +585,16 @@ impl Editor {
             sun_elevation_deg: self.sun_elevation.read(cx).value() as f32,
             vertical_exaggeration: self.exaggeration.read(cx).value() as f32,
             shadows: self.shadows,
+            water_reflections: viewport.reflections,
+            fog: if viewport.valley_fog { self.fog.read(cx).value() as f32 } else { 0.0 },
+            fog_height: self.fog_height.read(cx).value() as f32,
+            light_shafts: viewport.light_shafts,
             material: viewport.terrain_look.material(),
             cavity: if viewport.cavity_shading { 1.0 } else { 0.0 },
+            water_appearance: self.project.water_appearance,
+            sky_occlusion: if viewport.cavity_shading { self.sky_occlusion.read(cx).value() as f32 } else { 0.0 },
+            ripples: self.ripples.read(cx).value() as f32,
+            haze: self.haze.read(cx).value() as f32,
             ..Lighting::default()
         }
     }
@@ -633,7 +716,13 @@ impl Editor {
         let current = EditState::of(&self.project);
         let step = if redo { self.history.redo(current) } else { self.history.undo(current) };
         let Some((state, _label)) = step else { return };
+        let appearance_only = state.water_appearance != self.project.water_appearance
+            && state == EditState { water_appearance: state.water_appearance, ..EditState::of(&self.project) };
         state.apply_to(&mut self.project);
+        if appearance_only {
+            cx.notify();
+            return;
+        }
         self.clear_removed_nodes(cx);
         self.sync_graph(cx);
         self.rebuild_controls(cx);
@@ -829,7 +918,15 @@ impl Editor {
             let value = params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
             let number = settings::number_range(&def).map(|range| {
                 let state = cx.new(|cx| {
-                    NumberField::new(def.label.clone(), def.unit.clone(), range, value.as_f64().unwrap_or(range.min), cx)
+                    let default = def.default.as_f64().unwrap_or(range.min);
+                    NumberField::new(
+                        def.label.clone(),
+                        def.unit.clone(),
+                        range,
+                        value.as_f64().unwrap_or(default),
+                        default,
+                        cx,
+                    )
                 });
                 let def = def.clone();
                 cx.subscribe(&state, move |this: &mut Self, _, event: &NumberEdit, cx| {
@@ -1021,7 +1118,7 @@ impl Editor {
 }
 
 impl Editor {
-    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let mut panel = div()
             .id("settings")
@@ -1032,7 +1129,6 @@ impl Editor {
             .gap_3()
             .p_4()
             .overflow_y_scroll()
-            .bg(rgb(p.panel))
             .text_color(rgb(p.text));
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).cloned() else {
             return panel
@@ -1119,14 +1215,24 @@ impl Editor {
                     };
                     let (mode, style) = (text("mode", "elevation"), text("style", "sampled"));
                     let editor = cx.entity().downgrade();
+                    let node_id = node.id.clone();
                     let key = c.def.key.clone();
-                    let pick: satmap_browser::OnPick = std::rc::Rc::new(move |map, _, cx| {
-                        let key = key.clone();
-                        editor
-                            .update(cx, |this, cx| this.set_param(&key, ParamValue::Text(map), JobKind::Full, cx))
-                            .ok();
+                    let pick: satmap_browser::OnPick = Rc::new(move |map, _, cx| {
+                        let _ = editor.update(cx, |this, cx| {
+                            if this.selected.as_ref() == Some(&node_id) {
+                                this.set_param(&key, ParamValue::Text(map), JobKind::Full, cx);
+                            }
+                        });
                     });
-                    satmap_browser::browser(&current, satmap_browser::View { mode: &mode, style: &style }, p, pick)
+                    satmap_browser::browser(
+                        &node.id,
+                        &current,
+                        satmap_browser::View::new(&mode, &style),
+                        p,
+                        pick,
+                        window,
+                        cx,
+                    )
                 }
                 (ParamKind::Enum { options }, _) => {
                     let current = match &value {
@@ -1167,6 +1273,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.water_controls.sync(self.project.water_appearance, window, cx);
         let p = ui::palette(cx);
         let preferences = self.preferences.read(cx).values;
         let window_size = window.viewport_size();
@@ -1181,6 +1288,7 @@ impl Render for Editor {
         } else {
             self.last_spin = None;
         }
+        self.step_snap(window);
 
         let mut lighting = self.lighting(cx);
         // OT_BENCH_SUN=1: sweep the sun every frame (recomputes the shadow map).
@@ -1263,7 +1371,9 @@ impl Render for Editor {
         let viewport = div()
             .relative()
             .flex_1()
+            .min_h_0()
             .w_full()
+            .overflow_hidden()
             .child(self.native.clone())
             .child(
                 div()
@@ -1272,9 +1382,13 @@ impl Render for Editor {
                     .inset_0()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, e: &MouseDownEvent, _, _| {
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
                             let button = if e.modifiers.shift { MouseButton::Right } else { MouseButton::Left };
                             this.drag = Some((e.position, button));
+                            if this.shading_open {
+                                this.shading_open = false;
+                                cx.notify();
+                            }
                         }),
                     )
                     .on_mouse_down(
@@ -1295,6 +1409,7 @@ impl Render for Editor {
                             let k = this.camera.distance * 0.0015;
                             this.camera.pan(-dx * k, dy * k);
                         } else {
+                            this.leave_axis_view();
                             this.camera.orbit(dx * 0.006, dy * 0.006);
                         }
                         this.drag = Some((e.position, button));
@@ -1340,7 +1455,9 @@ impl Render for Editor {
                             )
                             .children(progress_bar)
                     })),
-            );
+            )
+            .child(self.render_nav_gizmo(p, cx))
+            .children(self.render_shading_popover(p, cx));
 
         let mut projects = div().flex().flex_col().gap_0p5();
         for (i, (label, _)) in PROJECTS.iter().enumerate() {
@@ -1377,7 +1494,6 @@ impl Render for Editor {
             .gap_3()
             .p_4()
             .overflow_y_scroll()
-            .bg(rgb(p.panel))
             .text_color(rgb(p.text))
             .child(
                 div()
@@ -1415,54 +1531,19 @@ impl Render for Editor {
                             .on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))),
                     ),
             )
-            .child(ui::divider(p))
-            .child(ui::section("Viewport", p))
-            .child(self.sun_azimuth.clone())
-            .child(self.sun_elevation.clone())
-            .child(self.exaggeration.clone())
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        ui::choice(ui::button("shadows"), self.shadows).toggled(self.shadows).label("Shadows").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.shadows = !this.shadows;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(ui::choice(ui::button("water"), self.water).toggled(self.water).label("Water").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.water = !this.water;
-                            // The water sources are upstream, so this comes
-                            // back from the cache.
-                            this.evaluate(JobKind::Full, cx);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(ui::choice(ui::button("spin"), self.spinning).toggled(self.spinning).label("Spin").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.spinning = !this.spinning;
-                            cx.notify();
-                        }),
-                    )),
-            )
             .children(preferences.appearance.shortcut_hints.then(|| {
                 div().text_xs().text_color(rgb(p.muted)).child(
                     "Numbers: drag to scrub, hold Shift for fine control, click to type. \
                      Viewport: drag to orbit, right-drag to pan, scroll to zoom. \
-                     Graph: Tab or double-click to add a node, drag between ports to connect, Delete to remove, F to fit.",
+                     Graph: Shift+A, Tab or double-click to add a node, drag between ports to connect, Delete to remove, F to fit.",
                 )
             }))
             .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(p.error)).child(e)));
 
-        let project_side = div()
-            .relative()
+        let project_side = ui::pane(p)
             .flex_shrink_0()
             .w(px(docks.project))
             .h_full()
-            .bg(rgb(p.panel))
             .child(if self.workspace.hidden(Pane::Projects) {
                 div()
                     .flex()
@@ -1477,36 +1558,39 @@ impl Render for Editor {
                 sidebar.into_any_element()
             });
 
-        let inspector_side = div()
-            .relative()
+        let inspector_side = ui::pane(p)
             .flex_shrink_0()
             .w(px(docks.inspector))
             .h_full()
-            .bg(rgb(p.panel))
             .child(if self.workspace.hidden(Pane::Inspector) {
                 div().flex().justify_center().pt_2().child(self.pane_toggle(Pane::Inspector, cx)).into_any_element()
             } else {
-                self.render_settings(cx).into_any_element()
+                self.render_settings(window, cx).into_any_element()
             });
 
-        let graph = div()
-            .relative()
+        let graph = ui::pane(p)
             .flex()
             .flex_col()
             .flex_shrink_0()
             .h(px(docks.graph))
             .w_full()
-            .bg(rgb(p.canvas))
             .child(
                 div()
-                    .h(px(workspace::GRAPH_RAIL))
+                    .h(px(workspace::GRAPH_RAIL - 2.0))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_between()
                     .px_3()
-                    .bg(rgb(p.panel))
-                    .child(ui::section("Node Graph", p))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .min_w_0()
+                            .gap_2()
+                            .child(ui::section("Node Graph", p).text_ellipsis())
+                            .children((!self.workspace.hidden(Pane::Graph)).then(|| self.browse_nodes())),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1517,7 +1601,7 @@ impl Render for Editor {
                                     .ghost()
                                     .icon(IconName::Plus)
                                     .label("Add Node")
-                                    .tooltip("Add Node (Tab)")
+                                    .tooltip("Add Node (⇧A or Tab)")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.graph_view.update(cx, |view, cx| view.show_catalog(window, cx));
                                     }))
@@ -1526,9 +1610,8 @@ impl Render for Editor {
                     ),
             )
             .children((!self.workspace.hidden(Pane::Graph)).then(|| {
-                div().flex_1().min_h_0().w_full().overflow_hidden().child(self.graph_view.clone())
-            }))
-            .child(self.pane_handle(Pane::Graph, docks.graph, cx));
+                div().flex().flex_col().flex_1().min_h_0().px_1().pb_1().child(self.graph_view.clone())
+            }));
         let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
         // Output chips: which output of the viewed node is shown, when it
         // has more than one to show (an erosion node's Height, Flow, Wear…).
@@ -1558,12 +1641,12 @@ impl Render for Editor {
             .items_center()
             .gap_2()
             .px_3()
-            .bg(rgb(p.panel))
             .child(ui::section("Preview", p))
             .child(
                 div().flex_1().min_w_0().text_ellipsis().text_size(px(12.0)).text_color(rgb(p.text)).child(preview_title),
             )
             .children(output_chips)
+            .child(self.render_viewport_toolbar(p, cx))
             .children(self.viewable_selection().filter(|id| Some(*id) != self.viewed.as_ref()).map(|_| {
                 ui::button("preview-selection")
                     .ghost()
@@ -1591,12 +1674,29 @@ impl Render for Editor {
                     })),
                 self.preview_pinned,
             ));
-        let centre =
-            div().flex_1().min_w_0().h_full().flex().flex_col().child(preview_bar).child(viewport).child(graph);
+        let preview = ui::pane(p)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(preview_bar)
+            // The AppKit surface has a rectangular clip. Keep it inside the card's rounded corners.
+            .child(div().flex().flex_col().flex_1().min_h_0().px_1().pb_1().child(viewport));
+        let centre = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(preview)
+            .child(self.pane_handle(Pane::Graph, docks.graph, cx))
+            .child(graph);
 
         div()
             .flex()
             .size_full()
+            .p(px(workspace::WORKSPACE_INSET))
+            .bg(rgb(p.workspace))
             .child(project_side)
             .child(self.pane_handle(Pane::Projects, docks.project, cx))
             .child(centre)
@@ -1606,17 +1706,15 @@ impl Render for Editor {
 }
 
 fn main() {
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
+    gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
         gpui_node_graph::init(cx);
         // gpui-kit binds Tab to focus navigation; inside the graph it opens the
         // add-node menu (the deeper context wins).
-        cx.bind_keys([KeyBinding::new(
-            "tab",
-            gpui_node_graph::actions::OpenCatalog,
-            Some("NodeGraph && !text_entry"),
-        )]);
-        cx.bind_keys([KeyBinding::new("cmd-,", OpenPreferences, None)]);
+        cx.bind_keys(ADD_NODE_KEYS.map(|key| {
+            KeyBinding::new(key, gpui_node_graph::actions::OpenCatalog, Some("NodeGraph && !text_entry"))
+        }));
+        cx.bind_keys([KeyBinding::new(SETTINGS_KEY, OpenPreferences, None)]);
         let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

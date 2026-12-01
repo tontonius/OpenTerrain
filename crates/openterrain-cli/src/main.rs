@@ -47,8 +47,9 @@ const USAGE: &str = "usage:
   images
     openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
     openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
-                         [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F]
-                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--no-shadows] [--no-water]
+                         [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F] [--ortho]
+                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1]
+                         [--no-shadows] [--no-water] [--no-reflections] [--no-fog] [--no-shafts] [--no-sky-occlusion]
                          [--set NODE.PARAM=VALUE ...]
 
 render picks the image by output type: heightfield = hillshade (--png16: heights over the
@@ -118,6 +119,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
         yaw: None,
         pitch: None,
         zoom: 1.0,
+        ortho: false,
         height: None,
         water: true,
     };
@@ -151,8 +153,21 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--zoom" => o.zoom = num(value()?)?,
             "--no-shadows" => o.lighting.shadows = false,
             "--no-water" => o.water = false,
+            "--no-reflections" => o.lighting.water_reflections = false,
+            "--ortho" => o.ortho = true,
             "--snow" => snow = Some(value()?),
-            "--cavity" => o.lighting.cavity = num(value()?)?,
+            "--cavity" => {
+                // Cavity and sky occlusion together: how much hollows darken.
+                o.lighting.cavity = num(value()?)?;
+                o.lighting.sky_occlusion = o.lighting.cavity;
+            }
+            "--haze" => o.lighting.haze = num(value()?)?,
+            "--ripples" => o.lighting.ripples = num(value()?)?,
+            "--fog" => o.lighting.fog = num(value()?)?,
+            "--fog-height" => o.lighting.fog_height = num(value()?)?,
+            "--no-fog" => o.lighting.fog = 0.0,
+            "--no-shafts" => o.lighting.light_shafts = false,
+            "--no-sky-occlusion" => o.lighting.sky_occlusion = 0.0,
             "--material" => {
                 o.lighting.material = match value()?.as_str() {
                     "clay" => viewport::Material::Clay,

@@ -23,6 +23,16 @@ struct Frame {
     // height range), z: 1 for the natural material, 0 for clay, w: cavity
     // shading strength.
     material: vec4<f32>,
+    // Linear RGB tints, with transition depth (metres) in water_shallow.w;
+    // water_deep.w: 1 to reflect the terrain.
+    water_shallow: vec4<f32>,
+    water_deep: vec4<f32>,
+    // x: haze strength, y: ripple strength, z: sky occlusion strength,
+    // w: 1 for light shafts.
+    look: vec4<f32>,
+    // Valley fog. x: density (0 for none), y: how fast it thins with height
+    // (metres), z: the height it starts from (metres).
+    fog: vec4<f32>,
 };
 
 struct Level {
@@ -41,6 +51,8 @@ struct Level {
 @group(0) @binding(6) var mask_tex: texture_2d<f32>;
 // Water: r depth over 4 m, g depth over 64 m, b 1 where wet (all 0: dry).
 @group(0) @binding(7) var water_tex: texture_2d<f32>;
+// Share of the sky each point sees past the surrounding terrain, 0..1.
+@group(0) @binding(8) var sky_vis_tex: texture_2d<f32>;
 
 fn res() -> f32 { return frame.terrain.x; }
 
@@ -78,16 +90,103 @@ fn terrain_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32)
     return out;
 }
 
-fn sky(dir: vec3<f32>) -> vec3<f32> {
+// Sunlight: warmer and dimmer as the sun nears the horizon.
+fn sun_light() -> vec3<f32> {
+    let up = frame.sun_dir.y;
+    let golden = mix(vec3<f32>(2.9, 1.5, 0.75), vec3<f32>(2.9, 2.65, 2.3), smoothstep(0.03, 0.4, up));
+    return golden * smoothstep(-0.02, 0.15, up);
+}
+
+// The sky without the sun's disc and glow.
+fn sky_base(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, -1.0, 1.0);
     let sun_up = frame.sun_dir.y;
     let horizon = mix(vec3<f32>(0.95, 0.62, 0.42), vec3<f32>(0.66, 0.76, 0.90), smoothstep(0.0, 0.35, sun_up));
     let zenith = mix(vec3<f32>(0.16, 0.22, 0.42), vec3<f32>(0.12, 0.30, 0.68), smoothstep(0.0, 0.35, sun_up));
     var c = mix(horizon, zenith, pow(max(up, 0.0), 0.5));
-    c = mix(c, horizon * 0.6, smoothstep(0.0, -0.3, up));
+    return mix(c, horizon * 0.6, smoothstep(0.0, -0.3, up));
+}
+
+fn sky(dir: vec3<f32>) -> vec3<f32> {
     let s = max(dot(normalize(dir), frame.sun_dir.xyz), 0.0);
-    c += vec3<f32>(1.0, 0.86, 0.65) * (pow(s, 900.0) * 20.0 + pow(s, 24.0) * 0.25);
-    return c;
+    let disc = vec3<f32>(1.0, 0.86, 0.65) * mix(vec3<f32>(1.0, 0.7, 0.45), vec3<f32>(1.0), smoothstep(0.03, 0.4, frame.sun_dir.y));
+    return sky_base(dir) + disc * (pow(s, 900.0) * 20.0 + pow(s, 24.0) * 0.25);
+}
+
+// ---- atmosphere: haze everywhere, fog in the valleys ----
+
+// Optical depth of a layer whose density is `s0` at height `base` and falls
+// off as exp(−(y − base)/scale), along a straight path of `len` metres
+// between heights `y0` and `y1`. Integrated from the lower end, so it stays
+// finite for steep paths.
+fn layer_depth(y0: f32, y1: f32, len: f32, s0: f32, base: f32, scale: f32) -> f32 {
+    let lo = max(min(y0, y1) - base, 0.0) / scale;
+    let k = abs(y1 - y0) / scale;
+    let along = select((1.0 - exp(-k)) / k, 1.0 - 0.5 * k, k < 1e-3);
+    return s0 * len * exp(-lo) * along;
+}
+
+fn haze_s0() -> f32 { return 0.14 * frame.look.x / max(frame.heights.w, 1.0); }
+fn haze_scale() -> f32 { return max(frame.heights.y * frame.terrain.z, 1.0); }
+fn fog_s0() -> f32 { return frame.fog.x * 4.0 / max(frame.heights.w, 1.0); }
+fn fog_scale() -> f32 { return max(frame.fog.y, 1.0); }
+
+// Light scattered towards the eye along `dir`: sky light from all round,
+// and sunlight, mostly forwards (Henyey-Greenstein, g = 0.55).
+fn scatter_ambient(dir: vec3<f32>) -> vec3<f32> {
+    return sky_base(normalize(vec3<f32>(dir.x, max(dir.y, 0.0) * 0.5 + 0.02, dir.z))) * 0.4;
+}
+fn scatter_sun(dir: vec3<f32>) -> vec3<f32> {
+    let g = 0.55;
+    let c = dot(dir, frame.sun_dir.xyz);
+    let phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
+    return sun_light() * phase * 0.13;
+}
+
+// How sunlit the air is at `p` (metres), from the shadow map's height above
+// which each column sees the sun.
+fn air_lit(p: vec3<f32>) -> f32 {
+    if (frame.sun_dir.w < 0.5) { return 1.0; }
+    let t = p.xz / frame.terrain.y;
+    let r = res();
+    if (t.x < 0.0 || t.y < 0.0 || t.x > r - 1.0 || t.y > r - 1.0) { return 1.0; }
+    let lit_above = textureSampleLevel(shadow_tex, lin, (t + 0.5) / r, 0.0).g;
+    return clamp((p.y - lit_above) / (frame.terrain.y * 3.0) + 0.5, 0.0, 1.0);
+}
+
+// `color` seen from `eye` at `p` through the haze and fog. With shafts, the
+// path is marched so the air in shadow stays dark; `jitter` (0..1) offsets
+// the samples per pixel to hide banding.
+fn atmosphere(color: vec3<f32>, eye: vec3<f32>, p: vec3<f32>, jitter: f32, shafts: bool) -> vec3<f32> {
+    let v = p - eye;
+    let len = length(v);
+    if (len < 1e-3) { return color; }
+    let dir = v / len;
+    let ambient = scatter_ambient(dir);
+    let sun = scatter_sun(dir);
+    let fog_base = frame.fog.z;
+    if (!shafts) {
+        let haze = layer_depth(eye.y, p.y, len, haze_s0(), 0.0, haze_scale());
+        let fog = layer_depth(eye.y, p.y, len, fog_s0(), fog_base, fog_scale());
+        let t = exp(-(haze + fog));
+        // The fog lies low, so take its light from the end of the path.
+        let fog_share = fog / max(haze + fog, 1e-6);
+        let lit = mix(1.0, air_lit(p), fog_share);
+        return color * t + (ambient + sun * lit) * (1.0 - t);
+    }
+    let steps = 24;
+    let ds = len / f32(steps);
+    var transmit = 1.0;
+    var light = vec3<f32>(0.0);
+    for (var i = 0; i < steps; i++) {
+        let q = eye + dir * ((f32(i) + jitter) * ds);
+        let sigma = haze_s0() * exp(-max(q.y, 0.0) / haze_scale())
+            + fog_s0() * exp(-max(q.y - fog_base, 0.0) / fog_scale());
+        let step_t = exp(-sigma * ds);
+        light += transmit * (1.0 - step_t) * (ambient + sun * air_lit(q));
+        transmit *= step_t;
+    }
+    return color * transmit + light;
 }
 
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
@@ -147,26 +246,31 @@ fn masked_albedo(height01: f32, slope: f32, n: vec3<f32>, m: vec4<f32>) -> vec3<
     return a;
 }
 
-@fragment
-fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
-    // Footprint of a pixel in texels picks the mip for normals (before any
-    // discard, since derivatives need uniform control flow).
-    let footprint = max(length(dpdx(in.t)), length(dpdy(in.t)));
-    let r = res();
-    if (in.t.x < -0.5 || in.t.y < -0.5 || in.t.x > r - 0.5 || in.t.y > r - 0.5) {
-        discard;
-    }
-    let mip = clamp(log2(max(footprint, 1.0)), 0.0, frame.terrain.w - 1.0);
-    let e = exp2(floor(mip));
-    let hl = height_at(in.t - vec2<f32>(e, 0.0), mip);
-    let hr = height_at(in.t + vec2<f32>(e, 0.0), mip);
-    let hd = height_at(in.t - vec2<f32>(0.0, e), mip);
-    let hu = height_at(in.t + vec2<f32>(0.0, e), mip);
-    let ex = frame.terrain.z;
-    let n = normalize(vec3<f32>((hl - hr) * ex, 2.0 * e * frame.terrain.y, (hd - hu) * ex));
+// Lit ground at heightmap position `t`, without water or haze.
+struct Ground {
+    color: vec3<f32>,
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    // Direct sun, shadowed: 0..1.
+    sun: f32,
+    cavity: f32,
+    sky_light: vec3<f32>,
+    sun_color: vec3<f32>,
+};
 
-    let uv = (in.t + 0.5) / r;
-    let h = in.world.y / max(ex, 1e-6);
+fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
+    let e = exp2(floor(mip));
+    let hl = height_at(t - vec2<f32>(e, 0.0), mip);
+    let hr = height_at(t + vec2<f32>(e, 0.0), mip);
+    let hd = height_at(t - vec2<f32>(0.0, e), mip);
+    let hu = height_at(t + vec2<f32>(0.0, e), mip);
+    let ex = frame.terrain.z;
+    var g: Ground;
+    let n = normalize(vec3<f32>((hl - hr) * ex, 2.0 * e * frame.terrain.y, (hd - hu) * ex));
+    g.n = n;
+
+    let uv = (t + 0.5) / res();
+    let h = world_y / max(ex, 1e-6);
     let height01 = clamp((h - frame.heights.x) / max(frame.heights.y - frame.heights.x, 1e-3), 0.0, 1.0);
     let slope = 1.0 - n.y;
     // Clay: one neutral grey, to judge the shape.
@@ -180,58 +284,207 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     if (frame.heights.z > 0.5) {
         albedo = textureSampleLevel(albedo_tex, lin, uv, 0.0).rgb;
     }
+    g.albedo = albedo;
 
     var sun = max(dot(n, frame.sun_dir.xyz), 0.0);
     if (frame.sun_dir.w > 0.5) {
         sun *= textureSampleLevel(shadow_tex, lin, uv, 0.0).r;
     }
+    g.sun = sun;
     // Cavity: height against the surroundings (eight times coarser), as a
     // slope. Hollows and the foot of ledges see less sky; ridges and lips
     // catch a little more.
-    let around = height_at(in.t, mip + 3.0);
-    let here = height_at(in.t, mip);
+    let around = height_at(t, mip + 3.0);
+    let here = height_at(t, mip);
     let cavity = mix(1.0, clamp(1.0 + 0.8 * (here - around) * ex / (8.0 * e * frame.terrain.y), 0.6, 1.1), frame.material.w);
+    // Valleys and the foot of big slopes see less of the sky.
+    let open_sky = mix(1.0, mix(0.3, 1.0, textureSampleLevel(sky_vis_tex, lin, uv, 0.0).r), frame.look.z);
+    g.cavity = cavity;
     // Hemisphere sky light, dimmer in hollows. Bright enough that slopes
     // facing away from the sun read as blue-grey rather than black (sun to
     // sky about 5:1).
-    let sky_light = mix(vec3<f32>(0.28, 0.27, 0.24), vec3<f32>(0.40, 0.50, 0.70), n.y * 0.5 + 0.5);
-    let sun_color = vec3<f32>(2.9, 2.65, 2.3) * smoothstep(-0.02, 0.15, frame.sun_dir.y);
-    var color = albedo * (sun_color * sun * mix(1.0, cavity, 0.3) + sky_light * (0.75 + 0.25 * n.y) * cavity);
+    g.sky_light = mix(vec3<f32>(0.28, 0.27, 0.24), vec3<f32>(0.40, 0.50, 0.70), n.y * 0.5 + 0.5);
+    g.sun_color = sun_light();
+    g.color = albedo * (g.sun_color * sun * mix(1.0, cavity, 0.3) + g.sky_light * (0.75 + 0.25 * n.y) * cavity * open_sky);
+    return g;
+}
+
+// What a ray from `origin` (metres) along `dir` sees of the terrain: rgb the
+// lit ground it hits, a 1 where it escapes to the sky (0 on a hit; between,
+// how narrowly it clears the ground, to soften the sun glint).
+fn trace_reflection(origin: vec3<f32>, dir: vec3<f32>, mip0: f32) -> vec4<f32> {
+    let len_xz = length(dir.xz);
+    if (len_xz < 1e-4) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    let texel_m = frame.terrain.y;
+    let ex = frame.terrain.z;
+    let r = res();
+    let step_dir = dir.xz / len_xz;
+    // Metres risen per texel travelled.
+    let rise = dir.y / len_xz * texel_m;
+    let t0 = origin.xz / texel_m;
+    let h0 = origin.y + 0.3;
+    let top = frame.heights.y * ex;
+    var vis = 1.0;
+    var dist = 1.0;
+    var prev_dist = 0.0;
+    var prev_gap = 0.3;
+    // Steps grow by a tenth, so 80 of them cross a 4k heightfield.
+    for (var i = 0; i < 80; i++) {
+        let p = t0 + step_dir * dist;
+        if (p.x < 0.0 || p.y < 0.0 || p.x > r - 1.0 || p.y > r - 1.0) { break; }
+        let mip = clamp(max(log2(dist) - 3.0, mip0), 0.0, frame.terrain.w - 1.0);
+        let ray = h0 + rise * dist;
+        let gap = ray - height_at(p, mip) * ex;
+        if (gap < 0.0) {
+            // Between the last two samples, where the ray met the ground.
+            let d = mix(prev_dist, dist, prev_gap / max(prev_gap - gap, 1e-5));
+            let hit_t = t0 + step_dir * d;
+            let hit_y = h0 + rise * d;
+            let g = shade_ground(hit_t, hit_y, mip);
+            // The same haze and fog as the ground seen directly, over the
+            // bounce.
+            let hit = vec3<f32>(hit_t.x * texel_m, hit_y, hit_t.y * texel_m);
+            let c = atmosphere(g.color, origin, hit, 0.5, false);
+            return vec4<f32>(c, 0.0);
+        }
+        vis = min(vis, clamp(gap / (dist * texel_m * 0.02) + 0.5, 0.0, 1.0));
+        if (ray > top) { break; }
+        prev_dist = dist;
+        prev_gap = gap;
+        dist += max(1.0, dist * 0.1);
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, vis);
+}
+
+// ---- water surface detail ----
+
+fn hash2(p: vec2<f32>) -> f32 {
+    var h = bitcast<u32>(i32(p.x)) * 1597334673u ^ bitcast<u32>(i32(p.y)) * 3812015801u;
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    h = h ^ (h >> 13u);
+    return f32(h) / 4294967295.0;
+}
+
+// Value noise 0..1 with its gradient: (value, d/dx, d/dy).
+fn noised(x: vec2<f32>) -> vec3<f32> {
+    let i = floor(x);
+    let f = x - i;
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    let a = hash2(i);
+    let b = hash2(i + vec2<f32>(1.0, 0.0));
+    let c = hash2(i + vec2<f32>(0.0, 1.0));
+    let d = hash2(i + vec2<f32>(1.0, 1.0));
+    let k1 = b - a;
+    let k2 = c - a;
+    let k4 = a - b - c + d;
+    return vec3<f32>(a + k1 * u.x + k2 * u.y + k4 * u.x * u.y, du * vec2<f32>(k1 + k4 * u.y, k2 + k4 * u.x));
+}
+
+// Ripples on still water at `xz` (metres), for a pixel `pixel_m` across:
+// xyz the surface normal, w the share of the ripples too fine to draw
+// (they roughen the glint instead).
+fn ripples(xz: vec2<f32>, pixel_m: f32) -> vec4<f32> {
+    var slope = vec2<f32>(0.0);
+    var lost = 0.0;
+    var wavelength = 24.0;
+    var angle = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let c = cos(angle);
+        let s = sin(angle);
+        let rot = mat2x2<f32>(c, s, -s, c);
+        let n = noised(rot * xz / wavelength + vec2<f32>(f32(i) * 17.3));
+        // Resolved when a wave spans a few pixels.
+        let seen = smoothstep(2.0, 6.0, wavelength / max(pixel_m, 1e-3));
+        // Height A·n(R·p/λ), so its slope is A/λ · Rᵀ∇n; A/λ is the same
+        // steepness for every octave.
+        slope += transpose(rot) * n.yz * 0.035 * frame.look.y * seen;
+        lost += (1.0 - seen) * 0.25 * min(frame.look.y, 1.0);
+        wavelength *= 0.4;
+        angle += 1.9;
+    }
+    return vec4<f32>(normalize(vec3<f32>(-slope.x, 1.0, -slope.y)), lost);
+}
+
+@fragment
+fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
+    // Footprint of a pixel in texels picks the mip for normals (before any
+    // discard, since derivatives need uniform control flow).
+    let footprint = max(length(dpdx(in.t)), length(dpdy(in.t)));
+    let r = res();
+    if (in.t.x < -0.5 || in.t.y < -0.5 || in.t.x > r - 0.5 || in.t.y > r - 0.5) {
+        discard;
+    }
+    let mip = clamp(log2(max(footprint, 1.0)), 0.0, frame.terrain.w - 1.0);
+    let uv = (in.t + 0.5) / r;
+    let g = shade_ground(in.t, in.world.y, mip);
+    var color = g.color;
 
     // A mask: its colours are values, so show them as they are with just
     // enough shading to see the landform (no tonemapping or haze).
     if (frame.heights.z > 1.5) {
-        let shade = 0.78 + 0.22 * sun + 0.05 * n.y;
-        return vec4<f32>(albedo * shade * mix(1.0, cavity, 0.5), 1.0);
+        let shade = 0.78 + 0.22 * g.sun + 0.05 * g.n.y;
+        return vec4<f32>(g.albedo * shade * mix(1.0, g.cavity, 0.5), 1.0);
     }
 
     // Water: the heightfield is the water surface here. Shallow water shows
-    // the ground through a turquoise tint, deep water is dark blue; the sky
-    // reflects at grazing angles and the sun glints.
+    // the ground through its tint; at grazing angles it reflects the sky,
+    // or the terrain around it when reflections are on.
     let wt = textureSampleLevel(water_tex, lin, uv, 0.0);
     if (wt.b > 0.02) {
         let depth = select(wt.r * 4.0, wt.g * 64.0, wt.r > 0.99);
         let wet = smoothstep(0.02, 0.5, wt.b);
         let to_eye = normalize(frame.cam_pos.xyz - in.world);
         let up = vec3<f32>(0.0, 1.0, 0.0);
-        let tint = mix(vec3<f32>(0.07, 0.30, 0.33), vec3<f32>(0.015, 0.07, 0.13), 1.0 - exp(-depth / 10.0));
-        let light = sun_color * sun * 0.35 + sky_light * 0.9;
+        let tint = mix(frame.water_shallow.rgb, frame.water_deep.rgb, 1.0 - exp(-depth / frame.water_shallow.w));
+        let light = g.sun_color * g.sun * 0.35 + g.sky_light * 0.9;
         let body = mix(color, tint * light, 1.0 - exp(-depth / 1.5));
-        let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(to_eye, up), 0.0), 5.0);
-        let refl = sky(reflect(-to_eye, up));
+        // Fine ripples: they wobble the reflection and break the glint into
+        // sparkles; too fine to see, they stretch it into a path of light.
+        let rip = ripples(in.world.xz, footprint * frame.terrain.y);
+        let wn = rip.xyz;
+        let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(to_eye, wn), 0.0), 5.0);
+        var dir = reflect(-to_eye, wn);
+        dir = normalize(vec3<f32>(dir.x, max(dir.y, 0.005), dir.z));
+        var refl = sky(dir);
+        // The sun glints only where the reflected ray reaches the sky.
+        var open_sky = 1.0;
+        if (frame.water_deep.w > 0.5) {
+            let hit = trace_reflection(in.world, dir, mip);
+            refl = mix(hit.rgb, refl, hit.a);
+            open_sky = hit.a;
+        }
         let half_v = normalize(frame.sun_dir.xyz + to_eye);
-        let glint = sun_color * pow(max(dot(up, half_v), 0.0), 600.0) * 3.0 * sun;
-        let water = mix(body, refl, fresnel * smoothstep(0.0, 0.4, depth)) + glint;
+        // Rougher where ripples are lost, with the same total energy.
+        let power = mix(600.0, 70.0, rip.w);
+        let glint = g.sun_color * pow(max(dot(wn, half_v), 0.0), power) * 3.0 * (power + 8.0) / 608.0 * g.sun * open_sky;
+        var water = mix(body, refl, fresnel * smoothstep(0.0, 0.4, depth)) + glint;
+        // Foam where the water thins out at the shore, broken up by noise.
+        let edge = 1.0 - smoothstep(0.03, 0.35, depth);
+        let speckle = noised(in.world.xz / 1.7).x * 0.6 + noised(in.world.xz / 0.6).x * 0.4;
+        let foam = edge * smoothstep(0.3, 0.7, speckle + edge * 0.25);
+        water = mix(water, vec3<f32>(0.85) * (g.sun_color * g.sun + g.sky_light), foam * 0.55);
         color = mix(color, water, wet);
+    } else {
+        // Wet ground just above the waterline: darker, a few texels wide.
+        var shore = 0.0;
+        for (var k = 0; k < 8; k++) {
+            let a = f32(k) * 0.7853982;
+            let tt = in.t + vec2<f32>(cos(a), sin(a)) * select(3.0, 1.5, k % 2 == 0);
+            let w = textureSampleLevel(water_tex, lin, (tt + 0.5) / r, 0.0).b;
+            if (w > 0.01) {
+                let rise = in.world.y - height_at(tt, 0.0) * frame.terrain.z;
+                // Nearer taps count fully, farther ones fade the band out.
+                let near = select(0.6, 1.0, k % 2 == 0);
+                shore = max(shore, smoothstep(0.0, 0.6, w) * near * (1.0 - smoothstep(0.2, 2.5, rise)));
+            }
+        }
+        color *= mix(1.0, 0.55, shore);
     }
 
-    // Aerial perspective: haze towards the sky colour with distance.
-    let view = in.world - frame.cam_pos.xyz;
-    let dist = length(view) / max(frame.heights.w, 1.0);
-    // Thicker low down, thinner higher up.
-    let density = 0.14 * exp(-max(in.world.y, 0.0) / max(frame.heights.y * frame.terrain.z, 1.0));
-    let haze = 1.0 - exp(-dist * density);
-    color = mix(color, sky(normalize(view)) * 0.85, haze);
+    // Aerial perspective and valley fog, with light shafts when on.
+    let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+    color = atmosphere(color, frame.cam_pos.xyz, in.world, jitter, frame.look.w > 0.5);
     return vec4<f32>(tonemap(color), 1.0);
 }
 

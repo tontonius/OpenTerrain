@@ -53,7 +53,9 @@ struct ShadowParams {
 
 @group(0) @binding(0) var<uniform> shadow: ShadowParams;
 @group(0) @binding(1) var shadow_heights: texture_2d<f32>;
-@group(0) @binding(2) var shadow_out: texture_storage_2d<r32float, write>;
+// r: how lit the ground is, 0..1. g: the height (metres, exaggerated) above
+// which the air over this texel sees the sun, for light shafts.
+@group(0) @binding(2) var shadow_out: texture_storage_2d<rg32float, write>;
 @group(0) @binding(3) var shadow_lin: sampler;
 
 fn shadow_height(t: vec2<f32>, mip: f32) -> f32 {
@@ -77,6 +79,8 @@ fn shadow_cs(@builtin(global_invocation_id) id: vec3<u32>) {
     let rise = shadow.sun_dir.y / len_xz * texel_m;
     let h0 = shadow_height(t0, 0.0) * ex + 0.5;
     var light = 1.0;
+    // Lowest height from which a ray towards the sun clears every ridge.
+    var lit_above = h0 - 0.5;
     var dist = 1.0;
     let max_mip = shadow.terrain.w - 1.0;
     for (var i = 0; i < 96; i++) {
@@ -87,10 +91,58 @@ fn shadow_cs(@builtin(global_invocation_id) id: vec3<u32>) {
         let ray = h0 + rise * dist;
         // Angular clearance, softened for a sun of about 1°.
         light = min(light, clamp((ray - ground) / (dist * texel_m * 0.02) + 0.5, 0.0, 1.0));
-        if (light <= 0.0 || ray > shadow.size.z) { break; }
+        lit_above = max(lit_above, ground - (ray - h0));
+        // Nothing further along can stand higher than the highest ground.
+        if (shadow.size.z - (ray - h0) < lit_above) { break; }
         dist += max(1.0, dist * 0.06);
     }
-    textureStore(shadow_out, vec2<i32>(id.xy), vec4<f32>(light, 0.0, 0.0, 1.0));
+    textureStore(shadow_out, vec2<i32>(id.xy), vec4<f32>(light, lit_above, 0.0, 1.0));
+}
+
+// ---- sky visibility ----
+
+// How much of the sky each point sees: in each of 16 directions, the
+// highest horizon within a few hundred texels; a level surface under a
+// horizon at elevation e sees cos²(e) of the cosine-weighted sky. Uses the
+// shadow bindings (sun_dir unused).
+@group(0) @binding(0) var<uniform> sky_params: ShadowParams;
+@group(0) @binding(1) var sky_heights: texture_2d<f32>;
+@group(0) @binding(2) var sky_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var sky_lin: sampler;
+
+const SKY_DIRS: i32 = 16;
+
+@compute @workgroup_size(8, 8)
+fn sky_cs(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = vec2<u32>(sky_params.size.xy);
+    if (id.x >= size.x || id.y >= size.y) { return; }
+    let res = sky_params.terrain.x;
+    let texel_m = sky_params.terrain.y;
+    let ex = sky_params.terrain.z;
+    let max_mip = sky_params.terrain.w - 1.0;
+    let t0 = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size) * res - 0.5;
+    // One output texel, in heightmap texels: the first step and the mip.
+    let cell = res / f32(size.x);
+    let h0 = textureSampleLevel(sky_heights, sky_lin, (t0 + 0.5) / res, log2(max(cell, 1.0))).r * ex;
+    var vis = 0.0;
+    for (var d = 0; d < SKY_DIRS; d++) {
+        let a = (f32(d) + 0.5) / f32(SKY_DIRS) * 6.2831853;
+        let dir = vec2<f32>(cos(a), sin(a));
+        // Highest tangent of elevation seen so far.
+        var horizon = 0.0;
+        var dist = cell;
+        for (var i = 0; i < 32; i++) {
+            let p = t0 + dir * dist;
+            if (p.x < 0.0 || p.y < 0.0 || p.x > res - 1.0 || p.y > res - 1.0) { break; }
+            let mip = clamp(log2(dist * 0.25), 0.0, max_mip);
+            let h = textureSampleLevel(sky_heights, sky_lin, (p + 0.5) / res, mip).r * ex;
+            horizon = max(horizon, (h - h0) / (dist * texel_m));
+            dist += max(cell, dist * 0.15);
+        }
+        // cos² of the horizon's elevation, from its tangent.
+        vis += 1.0 / (1.0 + horizon * horizon);
+    }
+    textureStore(sky_out, vec2<i32>(id.xy), vec4<f32>(vis / f32(SKY_DIRS), 0.0, 0.0, 1.0));
 }
 
 // ---- erosion masks → one RGBA8 texture ----

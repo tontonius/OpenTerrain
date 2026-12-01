@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const MIN_WINDOW_WIDTH: f32 = 760.0;
 pub const MIN_WINDOW_HEIGHT: f32 = 480.0;
 pub const SIDE_RAIL: f32 = 36.0;
-pub const DIVIDER: f32 = 8.0;
+pub const DIVIDER: f32 = 2.0;
+pub const WORKSPACE_INSET: f32 = 4.0;
 pub const GRAPH_RAIL: f32 = 30.0;
 const MIN_VIEWPORT_WIDTH: f32 = 320.0;
 const MIN_VIEWPORT_HEIGHT: f32 = 220.0;
@@ -99,6 +100,14 @@ impl DockSizes {
     }
 }
 
+fn side_budget(width: f32) -> f32 {
+    width - 2.0 * (WORKSPACE_INSET + DIVIDER) - MIN_VIEWPORT_WIDTH
+}
+
+fn dock_height(height: f32) -> f32 {
+    height - 2.0 * WORKSPACE_INSET - DIVIDER
+}
+
 impl WorkspaceLayout {
     pub fn hidden(self, pane: Pane) -> bool {
         match pane {
@@ -146,11 +155,12 @@ impl WorkspaceLayout {
         // Squeeze the flexible width of both panels on a smaller display.
         // The saved widths come back when more room is available.
         let flexible = project - project_min + inspector - inspector_min;
-        let budget = (width - DIVIDER * 2.0 - MIN_VIEWPORT_WIDTH - project_min - inspector_min).max(0.0);
+        let budget = (side_budget(width) - project_min - inspector_min).max(0.0);
         let scale = if flexible > budget { budget / flexible } else { 1.0 };
         let graph = if self.graph_hidden {
             GRAPH_RAIL
         } else {
+            let height = dock_height(height);
             (self.graph_fraction * height)
                 .clamp(Pane::Graph.minimum(), (height - MIN_VIEWPORT_HEIGHT).max(Pane::Graph.minimum()))
         };
@@ -164,30 +174,26 @@ impl WorkspaceLayout {
     pub fn resize(&mut self, pane: Pane, size: f32, width: f32, height: f32) {
         let sizes = self.sizes(width, height);
         let available = match pane {
-            Pane::Projects => width - DIVIDER * 2.0 - MIN_VIEWPORT_WIDTH - sizes.inspector,
-            Pane::Inspector => width - DIVIDER * 2.0 - MIN_VIEWPORT_WIDTH - sizes.project,
-            Pane::Graph => height - MIN_VIEWPORT_HEIGHT,
+            Pane::Projects => side_budget(width) - sizes.inspector,
+            Pane::Inspector => side_budget(width) - sizes.project,
+            Pane::Graph => dock_height(height) - MIN_VIEWPORT_HEIGHT,
         };
         let size = size.round().clamp(pane.minimum(), available.min(pane.maximum()).max(pane.minimum()));
         self.set_hidden(pane, false);
         match pane {
             Pane::Projects => {
                 self.project_width = size;
-                if !self.inspector_hidden
-                    && self.inspector_width + size > width - DIVIDER * 2.0 - MIN_VIEWPORT_WIDTH
-                {
+                if !self.inspector_hidden && self.inspector_width + size > side_budget(width) {
                     self.inspector_width = sizes.inspector;
                 }
             }
             Pane::Inspector => {
                 self.inspector_width = size;
-                if !self.project_hidden
-                    && self.project_width + size > width - DIVIDER * 2.0 - MIN_VIEWPORT_WIDTH
-                {
+                if !self.project_hidden && self.project_width + size > side_budget(width) {
                     self.project_width = sizes.project;
                 }
             }
-            Pane::Graph => self.graph_fraction = size / height.max(1.0),
+            Pane::Graph => self.graph_fraction = size / dock_height(height).max(1.0),
         }
     }
 
@@ -207,7 +213,10 @@ impl WorkspaceLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIVIDER, GRAPH_RAIL, MIN_VIEWPORT_WIDTH, Pane, SIDE_RAIL, WorkspaceLayout};
+    use super::{
+        DIVIDER, GRAPH_RAIL, MIN_VIEWPORT_HEIGHT, MIN_VIEWPORT_WIDTH, Pane, SIDE_RAIL, WORKSPACE_INSET,
+        WorkspaceLayout,
+    };
 
     #[test]
     fn snapping_hidden_preserves_the_last_open_width() {
@@ -226,7 +235,11 @@ mod tests {
         layout.resize(Pane::Projects, 800.0, 1600.0, 1000.0);
         layout.resize(Pane::Inspector, 1000.0, 1600.0, 1000.0);
         let small = layout.sizes(760.0, 480.0);
-        assert!(760.0 - DIVIDER * 2.0 - small.project - small.inspector >= MIN_VIEWPORT_WIDTH - 0.01);
+        assert!(760.0 - (WORKSPACE_INSET + DIVIDER) * 2.0 - small.project - small.inspector
+            >= MIN_VIEWPORT_WIDTH - 0.01);
+        layout.resize(Pane::Graph, 480.0, 760.0, 480.0);
+        let small = layout.sizes(760.0, 480.0);
+        assert!(480.0 - WORKSPACE_INSET * 2.0 - DIVIDER - small.graph >= MIN_VIEWPORT_HEIGHT - 0.01);
         let big = layout.sizes(1600.0, 1000.0);
         assert_eq!(big.project, 480.0);
         layout.toggle(Pane::Graph);

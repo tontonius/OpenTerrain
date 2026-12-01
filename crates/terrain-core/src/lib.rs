@@ -49,7 +49,7 @@ pub use points::{PlantAttributes, Point, PointSet};
 pub use project::Project;
 pub use session::ProjectSession;
 pub use tiled::evaluate_analysis_tiled;
-pub use water::{Water, water_over};
+pub use water::{Water, WaterAppearance, water_over};
 pub use world::World;
 
 /// Version of the application/engine, written into project and build files.

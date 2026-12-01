@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gpui_kit::assets::IconName;
 use gpui_node_graph::core::{
     Connection, GraphSnapshot, GraphState, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
 };
@@ -178,7 +179,7 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
 }
 
 /// Category accents, roughly by family.
-fn category_color(category: &str) -> u32 {
+pub fn category_color(category: &str) -> u32 {
     match category {
         "Primitive" | "Terrain" => 0x22d3ee,
         "Noise" => 0xa78bfa,
@@ -188,6 +189,25 @@ fn category_color(category: &str) -> u32 {
         "Colour" | "Output" => 0xf472b6,
         "Vegetation" => 0x84cc16,
         _ => 0x94a3b8,
+    }
+}
+
+pub const BROWSE_NODES_ICON: IconName = IconName::List;
+
+pub fn category_icon(category: &str) -> IconName {
+    match category {
+        "Adjust" => IconName::SlidersHorizontal,
+        "Colour" => IconName::Palette,
+        "Combine" => IconName::Layers,
+        "Data" => IconName::ChartNoAxesColumn,
+        "Noise" => IconName::AudioWaveform,
+        "Output" => IconName::Download,
+        "Primitive" | "Primitives" => IconName::Shapes,
+        "Simulate" | "Erosion" => IconName::FlaskConical,
+        "Surface" => IconName::LandPlot,
+        "Terrain" => IconName::Mountain,
+        "Vegetation" => IconName::Sprout,
+        _ => IconName::CircleDot,
     }
 }
 
@@ -360,6 +380,19 @@ fn clear_drop_position(graph: &ViewGraph, node: &str, drop: Point) -> Option<Poi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AssetSource as _;
+
+    #[test]
+    fn browse_nodes_can_load_every_icon_from_app_assets() {
+        let registry = terrain_nodes::registry();
+        let mut icons = HashSet::from([BROWSE_NODES_ICON, category_icon("")]);
+        icons.extend(catalog(&registry).iter().map(|item| category_icon(&item.category)));
+        for icon in icons {
+            let path = icon.path();
+            let asset = crate::AppAssets.load(path.as_str());
+            assert!(matches!(asset, Ok(Some(data)) if !data.is_empty()), "missing icon {path}");
+        }
+    }
 
     #[test]
     fn scalar_port_labels_expose_the_units_used_for_compatibility() {

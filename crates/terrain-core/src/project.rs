@@ -19,6 +19,7 @@ use crate::error::{CoreError, Result};
 use crate::graph::{Frame, Graph, Link, NodeInstance, Tab};
 use crate::node::NodeRegistry;
 use crate::params::ParamValue;
+use crate::water::WaterAppearance;
 use crate::world::World;
 
 /// Current project file format version.
@@ -135,6 +136,7 @@ pub struct Project {
     pub graph: Graph,
     pub exports: Vec<ExportSpec>,
     pub build: BuildSettings,
+    pub water_appearance: WaterAppearance,
     /// Editor state (viewed node, camera, ...). Opaque to the engine.
     pub ui: serde_json::Value,
     /// Definitions of the custom nodes this project uses, by key (see
@@ -188,6 +190,7 @@ impl Default for Project {
             graph: Graph::new(),
             exports: Vec::new(),
             build: BuildSettings::default(),
+            water_appearance: WaterAppearance::default(),
             ui: serde_json::json!({}),
             custom_nodes: BTreeMap::new(),
         }
@@ -219,6 +222,8 @@ struct ProjectFile {
     exports: Vec<ExportSpec>,
     #[serde(default)]
     build: BuildSettings,
+    #[serde(default, skip_serializing_if = "WaterAppearance::is_default")]
+    water_appearance: WaterAppearance,
     #[serde(default)]
     ui: serde_json::Value,
 }
@@ -312,6 +317,7 @@ impl Project {
             custom_nodes: self.custom_nodes.values().cloned().collect(),
             exports: self.exports.clone(),
             build: self.build.clone(),
+            water_appearance: self.water_appearance,
             ui: self.ui.clone(),
         }
     }
@@ -488,6 +494,7 @@ impl Project {
                 graph,
                 exports,
                 build: file.build,
+                water_appearance: file.water_appearance.clamped(),
                 ui: if file.ui.is_null() {
                     serde_json::json!({})
                 } else {
