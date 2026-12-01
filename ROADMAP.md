@@ -125,7 +125,7 @@ the right, projects and render controls on the left.
   colour node recolour at full resolution with the heightfield taken from
   the cache, so gradient drags update live.
 - **To do:**
-  - editors for file, text and polygon parameters;
+  - editors for text and polygon parameters (file settings have a picker);
   - open/save dialogs and new projects (only the samples now), export;
   - drag previews of multiscale now match full resolution (see "Scale
     and previews" in M4); fluvial and transport previews still erode

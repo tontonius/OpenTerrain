@@ -37,6 +37,9 @@ pub struct Target {
     /// Draw the water of Lakes, Rivers and Sea nodes upstream (not over a
     /// mask, whose colours read as values).
     pub water: bool,
+    /// The project file's folder, which relative file settings (a File
+    /// node's heightmap) are resolved from. `None` for an unsaved project.
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// One evaluation, ready for the viewport.
@@ -77,13 +80,14 @@ pub fn evaluate(
     on_node: Option<&(dyn Fn(&str, f32) + Sync)>,
 ) -> anyhow::Result<Evaluated> {
     let spec = GridSpec::full_world(&target.world, res)?;
+    let base_dir = target.base_dir.as_deref();
     let start = Instant::now();
     // The colour node is downstream of its heightfield, so evaluating it
     // first reports progress for the whole chain and leaves the heightfield
     // in the cache.
     let colour = match &target.colour {
         Some(port) => {
-            let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, ..Default::default() };
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, base_dir };
             let value = output(target, port, spec, registry, &options)?;
             let colour = match value.color() {
                 Some(colour) => colour.clone(),
@@ -113,12 +117,12 @@ pub fn evaluate(
         None
     } else {
         let progress = if colour.is_some() { None } else { progress };
-        let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, ..Default::default() };
+        let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, base_dir };
         Some(output(target, &target.height, spec, registry, &options)?)
     };
     let water = match &value {
         Some(shown) if target.water && !mask => {
-            let options = terrain_core::EvalOptions { gpu, cache, cancel, on_node, ..Default::default() };
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, on_node, base_dir, ..Default::default() };
             terrain_core::water_over(&target.graph, registry, &target.world, spec, &target.height.0, shown, &options)?
         }
         _ => None,

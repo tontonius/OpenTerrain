@@ -18,6 +18,7 @@
 mod curve_edit;
 mod cursor;
 mod editor_dock;
+mod file_param;
 mod graph_view;
 mod job;
 mod mask_view;
@@ -47,6 +48,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::AllAssets as AppAssets;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, DragPanel};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName, TitleBar};
 use gpui_kit::*;
@@ -1427,6 +1429,40 @@ impl Editor {
         }
     }
 
+    /// Pick a file for the selected node's file setting `key`.
+    fn choose_file(&mut self, key: &str, filters: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.selected.clone() else { return };
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        let key = key.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.selected.as_ref() != Some(&node) {
+                    return;
+                }
+                if !file_param::accepts(&filters, &path) {
+                    this.error = Some(format!(
+                        "{} isn't a file this setting reads: choose {}.",
+                        path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into()),
+                        file_param::extensions(&filters),
+                    ));
+                    cx.notify();
+                    return;
+                }
+                let stored = file_param::stored(&path, this.project_path.as_deref());
+                this.error = None;
+                this.set_param(&key, ParamValue::Text(stored), JobKind::Full, cx);
+            });
+        })
+        .detach();
+    }
+
     fn set_param(&mut self, key: &str, value: ParamValue, kind: JobKind, cx: &mut Context<Self>) {
         let Some(id) = self.selected.clone() else { return };
         let current = self.project.graph.node(&id).and_then(|n| n.params.get(key)).cloned();
@@ -1460,6 +1496,7 @@ impl Editor {
             colour_only: colour_only && colour.is_some(),
             colour,
             water: self.water,
+            base_dir: self.project_path.as_deref().and_then(Path::parent).map(Path::to_path_buf),
         })
     }
 
@@ -1724,12 +1761,76 @@ impl Editor {
                 (ParamKind::Bool, _) => {
                     let on = matches!(value, ParamValue::Bool(true));
                     let key = c.def.key.clone();
-                    let b = ui::button(("bool", i))
-                        .label(format!("{label}: {}", if on { "On" } else { "Off" }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_param(&key, ParamValue::Bool(!on), JobKind::Full, cx)
+                    let switch = Switch::new(("bool", i))
+                        .accessibility_label(label.clone())
+                        .color(rgb(p.accent))
+                        .checked(on)
+                        .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                            this.set_param(&key, ParamValue::Bool(*checked), JobKind::Full, cx)
                         }));
-                    ui::choice(b, on).toggled(on).into_any_element()
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .text_sm()
+                        .child(div().min_w_0().child(label))
+                        .child(switch)
+                        .into_any_element()
+                }
+                (ParamKind::File { filters }, _) => {
+                    let stored = value.as_str().unwrap_or("").to_string();
+                    let missing = file_param::resolve(&stored, self.project_path.as_deref())
+                        .is_some_and(|path| !path.is_file());
+                    let name = file_param::name(&stored);
+                    let key = c.def.key.clone();
+                    let filters = filters.clone();
+                    let choose = ui::button(("file-choose", i))
+                        .label(if stored.is_empty() { "Choose…" } else { "Change…" })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.choose_file(&key, filters.clone(), window, cx)
+                        }));
+                    let key = c.def.key.clone();
+                    let clear = (!stored.is_empty()).then(|| {
+                        ui::button(("file-clear", i)).label("Clear").on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_param(&key, ParamValue::Text(String::new()), JobKind::Full, cx)
+                        }))
+                    });
+                    // Just the name; the full path is in its tooltip.
+                    let summary = if stored.is_empty() {
+                        div().text_xs().text_color(rgb(p.muted)).child("No file chosen").into_any_element()
+                    } else {
+                        let full = file_param::resolve(&stored, self.project_path.as_deref())
+                            .map_or_else(|| stored.clone(), |path| path.display().to_string());
+                        div()
+                            .id(("file-name", i))
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                            })
+                            .child(div().text_sm().truncate().child(name))
+                            .children(
+                                missing.then(|| div().text_xs().text_color(rgb(p.error)).child("File not found")),
+                            )
+                            .into_any_element()
+                    };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().child(label))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().flex_1().min_w_0().child(summary))
+                                .child(choose)
+                                .children(clear),
+                        )
+                        .into_any_element()
                 }
                 (ParamKind::Enum { .. }, _) if node.type_id == "colour.satmap" && c.def.key == "map" => {
                     use satmap_range::RangeEdit;
