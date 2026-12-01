@@ -16,6 +16,7 @@
 //! evaluation device.
 
 mod curve_edit;
+mod cursor;
 mod graph_view;
 mod job;
 mod mask_view;
@@ -287,6 +288,10 @@ struct Editor {
     snap: Option<nav_gizmo::Snap>,
     /// Orthographic only because an axis was clicked: orbiting ends it.
     auto_ortho: bool,
+    /// A press on the navigation gizmo: a drag from it orbits with the
+    /// cursor hidden and pinned.
+    gizmo_grab: Option<nav_gizmo::GizmoGrab>,
+    bounce: Entity<NumberField>,
     res: u32,
     use_gpu: bool,
     shadows: bool,
@@ -506,6 +511,8 @@ impl Editor {
             shading_open: false,
             snap: None,
             auto_ortho: false,
+            gizmo_grab: None,
+            bounce: number("Bounce light", "×", NumberRange::new(0.0, 2.0, 0.05), 1.0, cx),
             res,
             use_gpu,
             shadows: defaults.viewport.startup_shadows,
@@ -589,6 +596,7 @@ impl Editor {
             fog: if viewport.valley_fog { self.fog.read(cx).value() as f32 } else { 0.0 },
             fog_height: self.fog_height.read(cx).value() as f32,
             light_shafts: viewport.light_shafts,
+            bounce: self.bounce.read(cx).value() as f32,
             material: viewport.terrain_look.material(),
             cavity: if viewport.cavity_shading { 1.0 } else { 0.0 },
             water_appearance: self.project.water_appearance,
@@ -1127,7 +1135,8 @@ impl Editor {
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
+            .px_2()
+            .py_4()
             .overflow_y_scroll()
             .text_color(rgb(p.text));
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).cloned() else {
@@ -1368,6 +1377,7 @@ impl Render for Editor {
         });
 
         let renderer = self.renderer.clone();
+        let editor = cx.entity().downgrade();
         let viewport = div()
             .relative()
             .flex_1()
@@ -1397,24 +1407,6 @@ impl Render for Editor {
                     )
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None))
                     .on_mouse_up(MouseButton::Right, cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None))
-                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                        let Some((from, button)) = this.drag else { return };
-                        if e.pressed_button.is_none() {
-                            this.drag = None;
-                            return;
-                        }
-                        let d = e.position - from;
-                        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                        if button == MouseButton::Right {
-                            let k = this.camera.distance * 0.0015;
-                            this.camera.pan(-dx * k, dy * k);
-                        } else {
-                            this.leave_axis_view();
-                            this.camera.orbit(dx * 0.006, dy * 0.006);
-                        }
-                        this.drag = Some((e.position, button));
-                        cx.notify();
-                    }))
                     .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                         let dy = f32::from(e.delta.pixel_delta(px(16.0)).y);
                         this.camera.zoom((1.0 - dy * 0.004).clamp(0.5, 1.5));
@@ -1424,6 +1416,20 @@ impl Render for Editor {
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
+                                // Camera drags are followed over the whole
+                                // window (and past it), not just this pane.
+                                let moves = editor.clone();
+                                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                                    if phase == DispatchPhase::Bubble {
+                                        moves.update(cx, |this, cx| this.window_mouse_move(e, cx)).ok();
+                                    }
+                                });
+                                let ups = editor.clone();
+                                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                                    if phase == DispatchPhase::Bubble {
+                                        ups.update(cx, |this, _| this.end_drag()).ok();
+                                    }
+                                });
                                 let scale = window.scale_factor();
                                 let w = (f32::from(bounds.size.width) * scale).round() as u32;
                                 let h = (f32::from(bounds.size.height) * scale).round() as u32;

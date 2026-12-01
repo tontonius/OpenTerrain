@@ -125,6 +125,7 @@ impl Editor {
             .child(section("Terrain"))
             .child(self.exaggeration.clone())
             .child(self.sky_occlusion.clone())
+            .child(self.bounce.clone())
             .child(section("Water"))
             .child(self.ripples.clone())
             .child(self.render_water_appearance(p, cx))

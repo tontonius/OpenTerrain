@@ -31,7 +31,8 @@ struct Frame {
     // w: 1 for light shafts.
     look: vec4<f32>,
     // Valley fog. x: density (0 for none), y: how fast it thins with height
-    // (metres), z: the height it starts from (metres).
+    // (metres), z: the height it starts from (metres). w: strength of the
+    // shadows' blue and the warm bounce light (0 neutral, 1 normal).
     fog: vec4<f32>,
 };
 
@@ -301,11 +302,18 @@ fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
     let open_sky = mix(1.0, mix(0.3, 1.0, textureSampleLevel(sky_vis_tex, lin, uv, 0.0).r), frame.look.z);
     g.cavity = cavity;
     // Hemisphere sky light, dimmer in hollows. Bright enough that slopes
-    // facing away from the sun read as blue-grey rather than black (sun to
-    // sky about 5:1).
-    g.sky_light = mix(vec3<f32>(0.28, 0.27, 0.24), vec3<f32>(0.40, 0.50, 0.70), n.y * 0.5 + 0.5);
+    // facing away from the sun read as blue rather than black (sun to sky
+    // about 5:1); shadows take its colour.
+    let tint = frame.fog.w;
+    let sky_up = mix(vec3<f32>(0.42, 0.48, 0.62), vec3<f32>(0.32, 0.46, 0.80), min(tint, 1.0));
+    g.sky_light = mix(vec3<f32>(0.26, 0.25, 0.23), sky_up, n.y * 0.5 + 0.5);
     g.sun_color = sun_light();
-    g.color = albedo * (g.sun_color * sun * mix(1.0, cavity, 0.3) + g.sky_light * (0.75 + 0.25 * n.y) * cavity * open_sky);
+    // Bounce: sunlit ground around lights the slopes facing it, warm from
+    // the sun and the ground's own colour; none on level ground.
+    let bounce = g.sun_color * albedo * max(frame.sun_dir.y, 0.0) * (0.5 - 0.5 * n.y) * 0.8 * tint;
+    g.color = albedo
+        * (g.sun_color * sun * mix(1.0, cavity, 0.3)
+            + (g.sky_light * (0.75 + 0.25 * n.y) * open_sky + bounce) * cavity);
     return g;
 }
 

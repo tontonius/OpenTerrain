@@ -48,7 +48,7 @@ const USAGE: &str = "usage:
     openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
     openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
                          [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F] [--ortho]
-                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1]
+                         [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1] [--bounce X]
                          [--no-shadows] [--no-water] [--no-reflections] [--no-fog] [--no-shafts] [--no-sky-occlusion]
                          [--set NODE.PARAM=VALUE ...]
 
@@ -167,6 +167,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--fog-height" => o.lighting.fog_height = num(value()?)?,
             "--no-fog" => o.lighting.fog = 0.0,
             "--no-shafts" => o.lighting.light_shafts = false,
+            "--bounce" => o.lighting.bounce = num(value()?)?,
             "--no-sky-occlusion" => o.lighting.sky_occlusion = 0.0,
             "--material" => {
                 o.lighting.material = match value()?.as_str() {

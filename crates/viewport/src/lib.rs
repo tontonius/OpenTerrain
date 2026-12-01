@@ -124,6 +124,9 @@ pub struct Lighting {
     /// Sunlight through the haze and fog shadowed by the terrain (a ray
     /// march per pixel).
     pub light_shafts: bool,
+    /// Blue shadows and warm light bounced from sunlit ground: 0 for
+    /// neutral grey shadows, 1 normal, up to about 2.
+    pub bounce: f32,
 }
 
 impl Default for Lighting {
@@ -144,6 +147,7 @@ impl Default for Lighting {
             fog: 0.5,
             fog_height: 0.12,
             light_shafts: true,
+            bounce: 1.0,
         }
     }
 }
@@ -971,7 +975,7 @@ impl Viewport {
                         lighting.fog.max(0.0),
                         lighting.fog_height.max(0.001) * range * ex,
                         info.height_range_m[0] * ex,
-                        0.0,
+                        lighting.bounce.max(0.0),
                     ]
                 },
             }),
