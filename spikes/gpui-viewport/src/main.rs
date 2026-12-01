@@ -24,6 +24,8 @@ mod nav_gizmo;
 mod number_field;
 mod preferences;
 mod preferences_view;
+mod project_panel;
+mod recent;
 mod renderer;
 mod satmap_browser;
 mod satmap_range;
@@ -47,7 +49,6 @@ use gpui_kit::assets::AllAssets as AppAssets;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_node_graph::{NodeGraph, RoutingChanged};
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
@@ -76,8 +77,14 @@ const SETTINGS_KEY: &str = "cmd-,";
 /// quick ones don't flicker.
 const CHIP_DELAY: Duration = Duration::from_millis(150);
 
-/// Projects the editor can open: (label, file relative to the repository).
-const PROJECTS: &[(&str, &str)] = &[
+actions!(openterrain, [NewProject, OpenProject, SaveProject, SaveProjectAs, Undo, Redo, Quit]);
+
+/// Work to do once unsaved changes are dealt with (see `Editor::confirm_discard`).
+type AfterSave = Box<dyn FnOnce(&mut Editor, &mut Window, &mut Context<Editor>)>;
+
+/// Sample projects, shown in the Project panel: (label, file relative to
+/// the repository).
+const SAMPLES: &[(&str, &str)] = &[
     ("Mesa", "assets/samples/mesa.jlterrain"),
     ("Cone", "assets/samples/cone.jlterrain"),
     ("Steep range", "assets/samples/steep_range.jlterrain"),
@@ -98,6 +105,28 @@ const CACHE_BYTES: usize = 3 << 30;
 /// Column spacing and vertical gap for the automatic graph layout.
 const LAYOUT_DX: f32 = 240.0;
 const LAYOUT_GAP: f32 = 30.0;
+
+/// The samples' files, resolved once: (label, path).
+fn sample_paths() -> &'static [(&'static str, PathBuf)] {
+    static PATHS: std::sync::OnceLock<Vec<(&'static str, PathBuf)>> = std::sync::OnceLock::new();
+    PATHS.get_or_init(|| {
+        SAMPLES
+            .iter()
+            .map(|(label, file)| {
+                let file = repo_root().join(file);
+                (*label, std::fs::canonicalize(&file).unwrap_or(file))
+            })
+            .collect()
+    })
+}
+
+/// A project's name: a sample's label, else its file name.
+fn project_name(path: &Path) -> String {
+    match sample_paths().iter().find(|(_, file)| file == path) {
+        Some((label, _)) => (*label).into(),
+        None => path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -313,7 +342,12 @@ struct Editor {
     registry: Arc<NodeRegistry>,
     cache: Arc<EvalCache>,
     project: Project,
-    project_index: usize,
+    /// Where the project is saved; `None` until a new one is.
+    project_path: Option<PathBuf>,
+    recent: recent::Recent,
+    project_panel: Entity<project_panel::ProjectPanel>,
+    /// Window title and edited mark last set.
+    shown_title: Option<(String, bool)>,
     history: History,
     clock: Instant,
     graph_view: Entity<NodeGraph<Kind>>,
@@ -453,6 +487,14 @@ impl Editor {
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
         native.set_background(rgb(0xb8cce4), cx);
         native.reserve_action::<OpenPreferences>();
+        // Menu shortcuts work while the viewport has focus too.
+        native.reserve_action::<NewProject>();
+        native.reserve_action::<OpenProject>();
+        native.reserve_action::<SaveProject>();
+        native.reserve_action::<SaveProjectAs>();
+        native.reserve_action::<Undo>();
+        native.reserve_action::<Redo>();
+        native.reserve_action::<Quit>();
 
         let number = |label, unit, range, default, cx: &mut Context<Self>| {
             let field = cx.new(|cx| NumberField::new(label, unit, range, default, default, cx));
@@ -461,6 +503,8 @@ impl Editor {
         };
 
         let registry = Arc::new(terrain_nodes::registry());
+        let editor_handle = cx.entity().downgrade();
+        let project_panel = cx.new(|_| project_panel::ProjectPanel::new(editor_handle, registry.clone()));
         let catalog = graph_view::catalog(&registry);
         let mut node_categories = BTreeMap::<_, Vec<_>>::new();
         for item in &catalog {
@@ -537,7 +581,10 @@ impl Editor {
             registry,
             cache: Arc::new(EvalCache::new(CACHE_BYTES)),
             project: Project::default(),
-            project_index: 0,
+            project_path: None,
+            recent: recent::Recent::load(),
+            project_panel,
+            shown_title: None,
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
             clock: Instant::now(),
             graph_view,
@@ -559,7 +606,12 @@ impl Editor {
         if editor.bench.is_none() {
             store::open(&editor.cache);
         }
-        editor.open_project(0, true, cx);
+        // The last project worked on, else the first sample.
+        let last = editor.recent.projects.first().map(|r| r.path.clone()).filter(|p| p.exists());
+        let opened = last.is_some_and(|path| editor.open_path(path, true, cx));
+        if !opened {
+            editor.open_path(repo_root().join(SAMPLES[0].1), true, cx);
+        }
         editor
     }
 
@@ -629,21 +681,33 @@ impl Editor {
 
     // ---- project --------------------------------------------------------
 
-    /// Open one of [`PROJECTS`]. `first` evaluates a small preview right away,
-    /// so the viewport has a terrain before the first frame.
-    fn open_project(&mut self, index: usize, first: bool, cx: &mut Context<Self>) {
-        let (_, file) = PROJECTS[index];
-        let project = match terrain_core::Project::load(&repo_root().join(file), &self.registry) {
+    /// Open the project at `path` (false if it can't be read). `first`
+    /// evaluates a small preview right away, so the viewport has a terrain
+    /// before the first frame.
+    fn open_path(&mut self, path: PathBuf, first: bool, cx: &mut Context<Self>) -> bool {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let project = match terrain_core::Project::load(&path, &self.registry) {
             Ok((p, _)) => p,
             Err(e) => {
-                self.error = Some(format!("could not open {file}: {e}"));
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.error = Some(format!("Couldn't open {name}: {e}"));
+                if !path.exists() {
+                    self.recent.remove(&path);
+                }
                 cx.notify();
-                return;
+                return false;
             }
         };
+        self.recent.add(&path);
+        self.show_project(project, Some(path), first, cx);
+        true
+    }
+
+    /// Make `project` the open project.
+    fn show_project(&mut self, project: Project, path: Option<PathBuf>, first: bool, cx: &mut Context<Self>) {
         self.job = None;
         self.project = project;
-        self.project_index = index;
+        self.project_path = path;
         layout_if_overlapping(&mut self.project, &self.registry);
         self.history.reset();
         self.error = None;
@@ -746,8 +810,135 @@ impl Editor {
         made.inspect_err(|e| eprintln!("no preview saved: {e:#}")).ok()
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
-        let (_, file) = PROJECTS[self.project_index];
+    /// The project's name (see [`project_name`]), or "Untitled".
+    fn project_label(&self) -> String {
+        self.project_path.as_deref().map_or_else(|| "Untitled".into(), project_name)
+    }
+
+    /// Unsaved changes: edits, or a changed preview pin.
+    fn is_modified(&self) -> bool {
+        self.history.is_modified()
+            || self.preview_pinned != self.saved_pin()
+            || (self.preview_pinned
+                && self.viewed.as_deref() != self.project.ui.get("viewed_node").and_then(|value| value.as_str()))
+    }
+
+    /// Start a new project: one mountain, not saved yet.
+    fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_discard(window, cx, Box::new(|this, _, cx| {
+            let mut project = Project::default();
+            if let Ok(id) = project.graph.add_node(&this.registry, "terrain.mountain", [0.0, 0.0]) {
+                project.ui["viewed_node"] = serde_json::json!(id);
+            }
+            this.error = None;
+            this.show_project(project, None, false, cx);
+        }));
+    }
+
+    /// Choose a project file to open.
+    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_discard(window, cx, Box::new(|_, window, cx| {
+            let chosen = cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Open".into()),
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Ok(Some(paths))) = chosen.await else { return };
+                let Some(path) = paths.into_iter().next() else { return };
+                let _ = this.update(cx, |this, cx| this.open_path(path, false, cx));
+            })
+            .detach();
+        }));
+    }
+
+    /// Open `path` from the Project panel, after asking about unsaved changes.
+    fn request_open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_path.as_ref() == Some(&path) {
+            return;
+        }
+        self.confirm_discard(window, cx, Box::new(move |this, _, cx| {
+            this.open_path(path, false, cx);
+        }));
+    }
+
+    /// Run `then` once unsaved changes are saved or dropped; ask first if
+    /// there are any. Cancelling, or a failed save, skips `then`.
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>, then: AfterSave) {
+        if !self.is_modified() {
+            then(self, window, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Save changes to {}?", self.project_label()),
+            Some("Your changes are lost if you don't save them."),
+            &["Save", "Don't save", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(choice) = answer.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| match choice {
+                0 => this.save_then(window, cx, Some(then)),
+                1 => then(this, window, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_then(window, cx, None);
+    }
+
+    /// Save where the project came from (asking where for a new one), then
+    /// run `then` if it was saved.
+    fn save_then(&mut self, window: &mut Window, cx: &mut Context<Self>, then: Option<AfterSave>) {
+        match self.project_path.clone() {
+            Some(path) => {
+                if self.save_to(path, cx)
+                    && let Some(then) = then
+                {
+                    then(self, window, cx);
+                }
+            }
+            None => self.save_as_then(window, cx, then),
+        }
+    }
+
+    fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_as_then(window, cx, None);
+    }
+
+    fn save_as_then(&mut self, window: &mut Window, cx: &mut Context<Self>, then: Option<AfterSave>) {
+        let folder = self
+            .project_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::home_dir().map(|home| home.join("Documents")))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = format!("{}.{}", self.project_label(), terrain_core::project::JSON_EXTENSION);
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut path))) = chosen.await else { return };
+            if path.extension().is_none() {
+                path.set_extension(terrain_core::project::JSON_EXTENSION);
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.save_to(path, cx)
+                    && let Some(then) = then
+                {
+                    then(this, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Write the project to `path`; it becomes the project's file.
+    fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
         let mut project = self.project.clone();
         project.preview = self.current_preview();
         if !project.ui.is_object() {
@@ -759,16 +950,25 @@ impl Editor {
         } else if let Some(ui) = project.ui.as_object_mut() {
             ui.remove("preview_pinned");
         }
-        match project.save(&repo_root().join(file)) {
+        let saved = match project.save(&path) {
             Ok(()) => {
+                let path = std::fs::canonicalize(&path).unwrap_or(path);
                 self.project.ui = project.ui;
                 self.project.preview = project.preview;
                 self.history.mark_saved();
                 self.error = None;
+                self.recent.add(&path);
+                self.project_panel.update(cx, |panel, _| panel.forget(&path));
+                self.project_path = Some(path);
+                true
             }
-            Err(e) => self.error = Some(format!("save failed: {e}")),
-        }
+            Err(e) => {
+                self.error = Some(format!("Couldn't save: {e}"));
+                false
+            }
+        };
         cx.notify();
+        saved
     }
 
     fn saved_pin(&self) -> bool {
@@ -1639,6 +1839,12 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = (format!("{} — OpenTerrain", self.project_label()), self.is_modified());
+        if self.shown_title.as_ref() != Some(&title) {
+            window.set_window_title(&title.0);
+            window.set_window_edited(title.1);
+            self.shown_title = Some(title);
+        }
         self.water_controls.sync(self.project.water_appearance, window, cx);
         let p = ui::palette(cx);
         let preferences = self.preferences.read(cx).values;
@@ -1822,21 +2028,6 @@ impl Render for Editor {
             .child(self.render_nav_gizmo(p, cx))
             .children(self.render_shading_popover(p, cx));
 
-        let mut projects = div().flex().flex_col().gap_0p5();
-        for (i, (label, _)) in PROJECTS.iter().enumerate() {
-            let button = ui::button(("project", i))
-                .ghost()
-                .w_full()
-                .accessibility_label(*label)
-                .child(div().w_full().text_ellipsis().child(*label))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_project(i, false, cx)));
-            projects = projects.child(ui::choice(button, i == self.project_index));
-        }
-        let modified = self.history.is_modified()
-            || self.preview_pinned != self.saved_pin()
-            || (self.preview_pinned
-                && self.viewed.as_deref() != self.project.ui.get("viewed_node").and_then(|value| value.as_str()));
-
         let settings_button = || {
             ui::button("open-settings")
                 .ghost()
@@ -1847,61 +2038,6 @@ impl Render for Editor {
                     preferences_view::open(this.preferences_view.clone(), window, cx);
                 }))
         };
-
-        let sidebar = div()
-            .id("sidebar")
-            .w_full()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .overflow_y_scroll()
-            .text_color(rgb(p.text))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(ui::section("Project", p))
-                    .child(
-                        div().flex().gap_1()
-                            .child(settings_button())
-                            .child(self.pane_toggle(Pane::Projects, cx)),
-                    ),
-            )
-            .child(projects)
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        ui::button("save")
-                            .when(modified, |button| button.primary())
-                            .label(if modified { "Save •" } else { "Save" })
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    )
-                    .child(
-                        ui::button("undo")
-                            .disabled(!self.history.can_undo())
-                            .label("Undo")
-                            .on_click(cx.listener(|this, _, _, cx| this.undo(false, cx))),
-                    )
-                    .child(
-                        ui::button("redo")
-                            .disabled(!self.history.can_redo())
-                            .label("Redo")
-                            .on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))),
-                    ),
-            )
-            .children(preferences.appearance.shortcut_hints.then(|| {
-                div().text_xs().text_color(rgb(p.muted)).child(
-                    "Numbers: drag to scrub, hold Shift for fine control, click to type. \
-                     Viewport: drag to orbit, right-drag to pan, scroll to zoom. \
-                     Graph: Shift+A, Tab or double-click to add a node, drag between ports to connect, Delete to remove, F to fit.",
-                )
-            }))
-            .children(self.error.clone().map(|e| div().text_xs().text_color(rgb(p.error)).child(e)));
 
         let project_side = ui::pane(p)
             .flex_shrink_0()
@@ -1918,7 +2054,7 @@ impl Render for Editor {
                     .child(settings_button())
                     .into_any_element()
             } else {
-                sidebar.into_any_element()
+                self.project_panel.clone().into_any_element()
             });
 
         let inspector_side = ui::pane(p)
@@ -2088,6 +2224,24 @@ impl Render for Editor {
     }
 }
 
+/// Run `call` on the editor when action `A` is dispatched (from the menu
+/// bar or a shortcut), after the current event.
+fn on_editor_action<A: Action>(
+    cx: &mut App,
+    window: AnyWindowHandle,
+    editor: &WeakEntity<Editor>,
+    call: fn(&mut Editor, &mut Window, &mut Context<Editor>),
+) {
+    let editor = editor.clone();
+    cx.on_action(move |_: &A, cx| {
+        let editor = editor.clone();
+        cx.defer(move |cx| {
+            let Some(editor) = editor.upgrade() else { return };
+            let _ = window.update(cx, |_, window, cx| editor.update(cx, |e, cx| call(e, window, cx)));
+        });
+    });
+}
+
 fn main() {
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
@@ -2098,6 +2252,32 @@ fn main() {
             KeyBinding::new(key, gpui_node_graph::actions::OpenCatalog, Some("NodeGraph && !text_entry"))
         }));
         cx.bind_keys([KeyBinding::new(SETTINGS_KEY, OpenPreferences, None)]);
+        // Global: text fields and the graph bind their own undo, which wins
+        // while they have focus.
+        cx.bind_keys([
+            KeyBinding::new("cmd-n", NewProject, None),
+            KeyBinding::new("cmd-o", OpenProject, None),
+            KeyBinding::new("cmd-s", SaveProject, None),
+            KeyBinding::new("cmd-shift-s", SaveProjectAs, None),
+            KeyBinding::new("cmd-z", Undo, None),
+            KeyBinding::new("cmd-shift-z", Redo, None),
+            KeyBinding::new("cmd-q", Quit, None),
+        ]);
+        cx.set_menus([
+            Menu::new("OpenTerrain").items([
+                MenuItem::action("Settings…", OpenPreferences),
+                MenuItem::separator(),
+                MenuItem::action("Quit OpenTerrain", Quit),
+            ]),
+            Menu::new("File").items([
+                MenuItem::action("New project", NewProject),
+                MenuItem::action("Open…", OpenProject),
+                MenuItem::separator(),
+                MenuItem::action("Save", SaveProject),
+                MenuItem::action("Save as…", SaveProjectAs),
+            ]),
+            Menu::new("Edit").items([MenuItem::action("Undo", Undo), MenuItem::action("Redo", Redo)]),
+        ]);
         let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2112,6 +2292,15 @@ fn main() {
         })
         .expect("open window");
         let editor = editor.downgrade();
+        on_editor_action::<NewProject>(cx, window, &editor, Editor::new_project);
+        on_editor_action::<OpenProject>(cx, window, &editor, Editor::open_dialog);
+        on_editor_action::<SaveProject>(cx, window, &editor, Editor::save);
+        on_editor_action::<SaveProjectAs>(cx, window, &editor, Editor::save_as);
+        on_editor_action::<Undo>(cx, window, &editor, |e, _, cx| e.undo(false, cx));
+        on_editor_action::<Redo>(cx, window, &editor, |e, _, cx| e.undo(true, cx));
+        on_editor_action::<Quit>(cx, window, &editor, |e, window, cx| {
+            e.confirm_discard(window, cx, Box::new(|_, _, cx| cx.quit()));
+        });
         cx.on_action(move |_: &OpenPreferences, cx| {
             let editor = editor.clone();
             cx.defer(move |cx| {

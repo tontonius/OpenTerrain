@@ -133,19 +133,9 @@ impl PreferencesView {
             p,
             cx,
         );
-        let shortcuts = Switch::new("show-shortcuts")
-            .accessibility_label("Editor shortcut hints")
-            .color(rgb(p.accent))
-            .checked(values.appearance.shortcut_hints)
-            .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                this.change(|preferences| preferences.appearance.shortcut_hints = *checked, cx);
-            }));
-        div().child(row("Theme", "Set the editor palette or follow macOS appearance.", theme, p)).child(row(
-            "Editor shortcut hints",
-            "Show viewport and graph controls in the project sidebar.",
-            shortcuts,
-            p,
-        ))
+        // `appearance.shortcut_hints` stays in the file for compatibility;
+        // the hints move to a hover help panel later.
+        div().child(row("Theme", "Set the editor palette or follow macOS appearance.", theme, p))
     }
 
     fn viewport(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {

@@ -4,8 +4,8 @@
 //! into four groups:
 //!
 //! - discovery: `nodes` lists the node catalogue, `info` shows a project;
-//! - editing: `new`, `add`, `connect`, `disconnect`, `set`, `remove` and
-//!   `export` change a project file in place, through the engine's own graph
+//! - editing: `new`, `add`, `connect`, `disconnect`, `set`, `remove`,
+//!   `export` and `preview` change a project file in place, through the engine's own graph
 //!   API, so the result is always a graph the editor can open;
 //! - checking: `validate` reports what the loader would otherwise repair or
 //!   drop silently, and `stats` measures an output (heights, slopes, change);
@@ -41,6 +41,7 @@ const USAGE: &str = "usage:
     openterrain set      <project> <NODE.PARAM=VALUE> ...
     openterrain remove   <project> <NODE> ...
     openterrain export   <project> <NODE[.PORT]> [--format png16|exr32] [--off]
+    openterrain preview  <project> [--node ID] [--res N] [--cpu] [--off]
   check
     openterrain validate <project> [--json]
     openterrain stats    <project> [--node ID] [--port KEY] [--res N] [--diff NODE[.PORT]] [--cpu] [--set NODE.PARAM=VALUE ...] [--json]
@@ -51,6 +52,10 @@ const USAGE: &str = "usage:
                          [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1] [--bounce X]
                          [--no-shadows] [--no-water] [--no-reflections] [--no-fog] [--no-shafts] [--no-sky-occlusion]
                          [--set NODE.PARAM=VALUE ...]
+
+preview stores the small picture of the terrain the editor shows while a project opens
+(and in its project lists): the heightfield of --node (default: the node the editor shows,
+else the last one), evaluated at --res (1024 default). --off removes it.
 
 render picks the image by output type: heightfield = hillshade (--png16: heights over the
 world's range), mask = grey 0..1, scalar = grey min..max, colour map = colours.
@@ -89,6 +94,7 @@ fn main() -> ExitCode {
         Some("set") if args.len() >= 3 => edit::set(&args[1], &args[2..]),
         Some("remove") if args.len() >= 3 => edit::remove(&args[1], &args[2..]),
         Some("export") if args.len() >= 3 => edit::export(&args[1], &args[2], &args[3..]),
+        Some("preview") if args.len() >= 2 => edit::preview(&args[1], &args[2..]),
         Some("validate") if args.len() >= 2 => return validate::run(&args[1], &args[2..]),
         Some("stats") if args.len() >= 2 => stats::run(&args[1], &args[2..]),
         Some("render") if args.len() >= 3 => render(&args[1], &args[2], &args[3..]),
@@ -396,7 +402,7 @@ pub(crate) fn resolve_output(
     Ok((node, Some(port), Some(ty)))
 }
 
-fn open_gpu() -> Result<terrain_core::Gpu, String> {
+pub(crate) fn open_gpu() -> Result<terrain_core::Gpu, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,

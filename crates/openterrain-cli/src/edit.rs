@@ -389,3 +389,55 @@ pub fn export(path: &str, target: &str, flags: &[String]) -> Result<(), String> 
     println!("{} {node}.{port} ({format})", if on { "exporting" } else { "no longer exporting" });
     Ok(())
 }
+
+/// Store a preview of the terrain in the project (or remove it with `--off`):
+/// what the editor shows while the project opens and in its project lists.
+pub fn preview(path: &str, flags: &[String]) -> Result<(), String> {
+    let mut p = crate::load(path)?;
+    let (mut node, mut res, mut gpu, mut off) = (None, 1024u32, true, false);
+    let mut it = flags.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--node" => node = Some(value()?),
+            "--res" => res = value()?.parse().map_err(|_| "--res must be a number".to_string())?,
+            "--cpu" => gpu = false,
+            "--off" => off = true,
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    if off {
+        p.preview = None;
+        save(&p, path)?;
+        println!("removed the preview from {path}");
+        return Ok(());
+    }
+    let base = terrain_nodes::registry();
+    let reg = crate::registry_for(&base, &p);
+    // The node the editor shows, as the editor saves it.
+    let node = node
+        .or_else(|| p.ui.get("viewed_node").and_then(|v| v.as_str()).map(String::from))
+        .filter(|id| p.graph.node(id).is_some())
+        .or_else(|| p.graph.nodes().last().map(|n| n.id.clone()))
+        .ok_or("the project has no nodes")?;
+    let (height_node, port) = p
+        .graph
+        .base_heightfield(&reg, &node)
+        .ok_or_else(|| format!("{node} shows no terrain"))?;
+    let spec = terrain_core::GridSpec::full_world(&p.world, res).map_err(|e| e.to_string())?;
+    let device = if gpu {
+        crate::open_gpu().inspect_err(|e| eprintln!("warning: {e}; evaluating on the CPU")).ok()
+    } else {
+        None
+    };
+    let opts = terrain_core::EvalOptions { gpu: device.as_ref(), ..Default::default() };
+    let outputs = terrain_core::evaluate_node(&p.graph, &reg, &p.world, spec, &height_node, &opts)
+        .map_err(|e| e.to_string())?;
+    let value = outputs.get(&port).ok_or_else(|| format!("{height_node} has no output {port}"))?;
+    let preview = terrain_core::ProjectPreview::new(&node, value.grid()).map_err(|e| e.to_string())?;
+    let size = preview.png.len();
+    p.preview = Some(preview);
+    save(&p, path)?;
+    println!("stored a preview of {node} in {path} ({} KB)", size.div_ceil(1024));
+    Ok(())
+}

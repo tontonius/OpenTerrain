@@ -103,6 +103,9 @@ than requiring it before they can.
 - **Interactive recipes:** small challenges that teach a concept.
 - **Beautiful defaults:** every node looks good immediately.
 - **Temporary audition:** try an operation without adding it.
+- **Hover help panel:** a small panel in the lower left that explains
+  whatever is under the pointer (a node, parameter, port or control) and its
+  shortcuts, instead of tooltips and hint text in the sidebars.
 
 ## 4. Parameters and controls
 
