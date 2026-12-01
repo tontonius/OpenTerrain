@@ -11,15 +11,26 @@
 //! memory are written there instead of dropped, up to a disk budget, and read
 //! back on the next request. Files are written and read outside the lock, so
 //! other jobs never wait on the disk.
+//!
+//! A persistent store ([`EvalCache::open_store`]) is a spill folder that
+//! outlives the session: the files already there are reused, nothing is
+//! deleted when the cache is dropped, and results that took long to compute
+//! are written as soon as they are made (GPU ones read back first), so they
+//! survive a restart even if they never left memory. Because keys hash every
+//! input, a stored result is only ever found by the exact same computation;
+//! the caller keeps a separate folder per engine build, so results made by
+//! older node code are never served.
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use crate::error::{CoreError, Result};
 use crate::grid::{ColorGrid, Grid, GridSpec};
-use crate::node::{Outputs, Value};
+use crate::node::{Outputs, PortType, Value};
 use crate::points::{PlantAttributes, PointSet};
 use crate::seed::{fnv1a64, mix64};
 use terrain_field::{FieldUnit, ScalarGrid};
@@ -74,6 +85,12 @@ struct Spill {
     budget: u64,
     /// Size and last use of each spilled result.
     files: HashMap<CacheKey, (u64, u64)>,
+    /// A store kept across sessions ([`EvalCache::open_store`]): files stay
+    /// when read back and when the cache is dropped.
+    persistent: bool,
+    /// Results that took at least this long are written right away
+    /// (persistent stores only).
+    keep_after: Duration,
 }
 
 impl Spill {
@@ -120,8 +137,9 @@ impl EvalCache {
 
     /// Look up a result (counts a hit if found), in memory or on disk.
     pub fn get(&self, key: CacheKey) -> Option<Outputs> {
-        let path = {
+        let (path, persistent) = {
             let mut inner = self.lock();
+            let inner = &mut *inner;
             inner.tick += 1;
             let tick = inner.tick;
             if let Some(e) = inner.map.get_mut(&key) {
@@ -130,16 +148,43 @@ impl EvalCache {
                 inner.stats.hits += 1;
                 return Some(found);
             }
-            // On disk: take it out of the index (it comes back to memory).
             let spill = inner.spill.as_mut()?;
-            let (size, _) = spill.files.remove(&key)?;
             let path = spill.path(key);
-            inner.stats.disk_bytes -= size;
-            path
+            if spill.persistent {
+                // Stays on disk: it is only copied back into memory.
+                spill.files.get_mut(&key)?.1 = tick;
+            } else {
+                // Taken out of the index: it moves back to memory.
+                let (size, _) = spill.files.remove(&key)?;
+                inner.stats.disk_bytes -= size;
+            }
+            (path, spill.persistent)
         };
         let read = read_outputs(&path);
-        let _ = std::fs::remove_file(&path);
-        let outputs = read.ok()?;
+        if persistent && read.is_ok() {
+            // Last use for the next session's least-recently-used order.
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(SystemTime::now()));
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+        let outputs = match read {
+            Ok(outputs) => outputs,
+            Err(_) => {
+                // Unreadable (or deleted by another session): forget it.
+                let mut inner = self.lock();
+                let inner = &mut *inner;
+                if persistent
+                    && let Some(spill) = inner.spill.as_mut()
+                    && let Some((size, _)) = spill.files.remove(&key)
+                {
+                    inner.stats.disk_bytes -= size;
+                }
+                return None;
+            }
+        };
         {
             let mut inner = self.lock();
             inner.stats.hits += 1;
@@ -153,8 +198,34 @@ impl EvalCache {
     /// recently used entries if over budget. Results bigger than the whole
     /// budget are not stored.
     pub fn insert(&self, key: CacheKey, outputs: &Outputs) {
-        self.lock().stats.misses += 1;
+        self.insert_timed(key, outputs, Duration::ZERO);
+    }
+
+    /// [`insert`](Self::insert) a result that took `took` to compute. With a
+    /// persistent store, one that took long enough is also written to disk
+    /// right away. (A GPU node only queues its work, so its time is what
+    /// queuing took: GPU results are rarely written through.)
+    pub fn insert_timed(&self, key: CacheKey, outputs: &Outputs, took: Duration) {
+        let write_through = {
+            let mut inner = self.lock();
+            inner.stats.misses += 1;
+            inner
+                .spill
+                .as_ref()
+                .filter(|s| s.persistent && took >= s.keep_after && !s.files.contains_key(&key))
+                .map(|s| s.dir.clone())
+        };
         self.store(key, outputs);
+        if let Some(dir) = write_through
+            && let Some(outputs) = on_cpu(outputs)
+        {
+            let tick = {
+                let mut inner = self.lock();
+                inner.tick += 1;
+                inner.tick
+            };
+            self.write_to_disk(&dir, key, &outputs, tick);
+        }
     }
 
     fn store(&self, key: CacheKey, outputs: &Outputs) {
@@ -202,38 +273,46 @@ impl EvalCache {
             {
                 continue;
             }
-            let path = spill_path(&dir, key);
-            let size = match write_outputs(&path, &outputs) {
-                Ok(size) => size,
-                Err(_) => {
-                    let _ = std::fs::remove_file(&path);
+            // Already in a persistent store: just note the use.
+            {
+                let mut inner = self.lock();
+                if let Some(spill) = inner.spill.as_mut().filter(|s| s.dir == dir)
+                    && let Some(entry) = spill.files.get_mut(&key)
+                {
+                    entry.1 = entry.1.max(last_used);
                     continue;
                 }
-            };
-            let mut inner = self.lock();
-            let inner = &mut *inner;
-            let Some(spill) = inner.spill.as_mut().filter(|s| s.dir == dir) else {
-                let _ = std::fs::remove_file(&path);
+            }
+            if !self.write_to_disk(&dir, key, &outputs, last_used) {
                 return;
-            };
-            if size > spill.budget {
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-            if let Some((old, _)) = spill.files.insert(key, (size, last_used)) {
-                inner.stats.disk_bytes -= old;
-            }
-            inner.stats.disk_bytes += size;
-            while inner.stats.disk_bytes > spill.budget {
-                let Some(oldest) = spill.files.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| *k) else {
-                    break;
-                };
-                if let Some((s, _)) = spill.files.remove(&oldest) {
-                    let _ = std::fs::remove_file(spill.path(oldest));
-                    inner.stats.disk_bytes -= s;
-                }
             }
         }
+    }
+
+    /// Write one result into the spill folder `dir` and list it, keeping the
+    /// folder within its budget. False if the folder is no longer in use.
+    fn write_to_disk(&self, dir: &Path, key: CacheKey, outputs: &Outputs, last_used: u64) -> bool {
+        let path = spill_path(dir, key);
+        let size = match write_outputs_atomic(&path, outputs) {
+            Ok(size) => size,
+            Err(_) => return true,
+        };
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(spill) = inner.spill.as_mut().filter(|s| s.dir == dir) else {
+            let _ = std::fs::remove_file(&path);
+            return false;
+        };
+        if size > spill.budget {
+            let _ = std::fs::remove_file(&path);
+            return true;
+        }
+        if let Some((old, _)) = spill.files.insert(key, (size, last_used)) {
+            inner.stats.disk_bytes -= old;
+        }
+        inner.stats.disk_bytes += size;
+        inner.trim_disk();
+        true
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -257,7 +336,8 @@ impl EvalCache {
 
     /// Spill results pushed out of memory into `dir` (created if needed),
     /// keeping at most `budget_bytes` there; `None` turns spilling off.
-    /// Results already spilled elsewhere are deleted.
+    /// Results already spilled elsewhere are deleted (unless that was a
+    /// persistent store, which is left as it is).
     pub fn set_spill(&self, dir: Option<PathBuf>, budget_bytes: u64) -> Result<()> {
         if let Some(d) = &dir {
             std::fs::create_dir_all(d)
@@ -266,6 +346,7 @@ impl EvalCache {
         let mut inner = self.lock();
         if let (Some(old), Some(new)) = (&mut inner.spill, &dir)
             && old.dir == *new
+            && !old.persistent
         {
             old.budget = budget_bytes;
         } else {
@@ -277,21 +358,69 @@ impl EvalCache {
                 dir,
                 budget: budget_bytes,
                 files: HashMap::new(),
+                persistent: false,
+                keep_after: Duration::MAX,
             });
         }
-        // Trim to the new budget.
-        let inner = &mut *inner;
-        if let Some(spill) = inner.spill.as_mut() {
-            while inner.stats.disk_bytes > spill.budget {
-                let Some(oldest) = spill.files.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| *k) else {
-                    break;
-                };
-                if let Some((s, _)) = spill.files.remove(&oldest) {
-                    let _ = std::fs::remove_file(spill.path(oldest));
-                    inner.stats.disk_bytes -= s;
+        inner.trim_disk();
+        Ok(())
+    }
+
+    /// Keep results in `dir` across sessions (created if needed): a spill
+    /// folder whose files are reused when opened again and kept when the
+    /// cache is dropped, holding at most `budget_bytes` (least recently
+    /// used go first). Results that took at least `keep_after` to compute
+    /// are written as soon as they are inserted, the rest only when pushed
+    /// out of memory. `dir` must hold results of this engine build only:
+    /// keys don't change when node code does.
+    pub fn open_store(&self, dir: PathBuf, budget_bytes: u64, keep_after: Duration) -> Result<()> {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| CoreError::Project(format!("cache folder {}: {e}", dir.display())))?;
+        // List what an earlier session left, oldest first.
+        let mut found: Vec<(SystemTime, CacheKey, u64)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let hour = Duration::from_secs(3600);
+            for e in entries.flatten() {
+                let path = e.path();
+                let Ok(meta) = e.metadata() else { continue };
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if let Some(stem) = name.strip_suffix(".otc")
+                    && stem.len() == 32
+                    && let Ok(key) = CacheKey::from_str_radix(stem, 16)
+                {
+                    found.push((modified, key, meta.len()));
+                } else if name.contains(".otc.tmp") && modified.elapsed().is_ok_and(|age| age > hour) {
+                    // Left by a session that stopped mid-write.
+                    let _ = std::fs::remove_file(path);
                 }
             }
         }
+        found.sort();
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let reopened = inner.spill.as_ref().is_some_and(|s| s.persistent && s.dir == dir);
+        if !reopened {
+            inner.drop_spill();
+            let mut files = HashMap::with_capacity(found.len());
+            for (i, (_, key, size)) in found.into_iter().enumerate() {
+                files.insert(key, (size, i as u64 + 1));
+                inner.stats.disk_bytes += size;
+            }
+            inner.tick = inner.tick.max(files.len() as u64);
+            inner.spill = Some(Spill {
+                dir,
+                budget: budget_bytes,
+                files,
+                persistent: true,
+                keep_after,
+            });
+        } else if let Some(spill) = inner.spill.as_mut() {
+            spill.budget = budget_bytes;
+            spill.keep_after = keep_after;
+        }
+        inner.trim_disk();
         Ok(())
     }
 
@@ -332,9 +461,27 @@ impl Inner {
         out
     }
 
-    /// Delete every spilled result and stop spilling.
+    /// Delete the least recently used spilled results until the folder is
+    /// within its budget.
+    fn trim_disk(&mut self) {
+        let Some(spill) = self.spill.as_mut() else { return };
+        while self.stats.disk_bytes > spill.budget {
+            let Some(oldest) = spill.files.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| *k) else {
+                break;
+            };
+            if let Some((s, _)) = spill.files.remove(&oldest) {
+                let _ = std::fs::remove_file(spill.path(oldest));
+                self.stats.disk_bytes -= s;
+            }
+        }
+    }
+
+    /// Stop spilling, deleting every spilled result unless the folder is a
+    /// persistent store.
     fn drop_spill(&mut self) {
-        if let Some(spill) = self.spill.take() {
+        if let Some(spill) = self.spill.take()
+            && !spill.persistent
+        {
             for key in spill.files.keys() {
                 let _ = std::fs::remove_file(spill.path(*key));
             }
@@ -354,6 +501,37 @@ impl Default for EvalCache {
     fn default() -> Self {
         Self::new(1 << 30)
     }
+}
+
+/// `outputs` with GPU results read back, for writing to disk; `None` if one
+/// can't be (a tile of a larger build, or a GPU result of a kind kept only
+/// on the CPU).
+fn on_cpu(outputs: &Outputs) -> Option<Outputs> {
+    let mut out = Outputs::new();
+    for (port, value) in outputs {
+        if value.spec().window.is_some() {
+            return None;
+        }
+        let value = match value {
+            Value::Gpu(ty, g) => {
+                // Read the buffer directly: going through the grid's own
+                // read-back would keep a CPU copy in memory as well.
+                let data = g.buffer.download().ok()?;
+                if data.len() != g.spec.len() {
+                    return None;
+                }
+                let grid = Arc::new(Grid { spec: g.spec, data });
+                match ty {
+                    PortType::Heightfield => Value::Heightfield(grid),
+                    PortType::Mask => Value::Mask(grid),
+                    _ => return None,
+                }
+            }
+            other => other.clone(),
+        };
+        out.insert(port.clone(), value);
+    }
+    Some(out)
 }
 
 // ---- spill files ------------------------------------------------------------
@@ -379,6 +557,24 @@ fn remove_stale(dir: &Path) {
 }
 
 const MAGIC: &[u8; 8] = b"LTCACHE1";
+
+/// [`write_outputs`] to a temporary name, then rename, so another session
+/// sharing the folder never reads a half-written file.
+fn write_outputs_atomic(path: &Path, outputs: &Outputs) -> Result<u64> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tmp{}-{n}", std::process::id()));
+    let tmp = path.with_file_name(name);
+    let written = write_outputs(&tmp, outputs).and_then(|size| {
+        std::fs::rename(&tmp, path)?;
+        Ok(size)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
 
 /// Write `outputs` to `path`; returns the file size.
 fn write_outputs(path: &Path, outputs: &Outputs) -> Result<u64> {
@@ -696,5 +892,63 @@ mod tests {
             .collect();
         assert!(left.is_empty(), "spill files left behind: {left:?}");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_persistent_store_outlives_the_cache() {
+        let dir = std::env::temp_dir().join(format!("lt-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let slow = Duration::from_millis(500);
+        {
+            let cache = EvalCache::new(1 << 20);
+            cache.open_store(dir.clone(), 1 << 20, slow).unwrap();
+            // Slow results are written at once, quick ones stay in memory.
+            cache.insert_timed(1, &grid_outputs(64, 1.0), Duration::from_secs(2));
+            cache.insert_timed(2, &grid_outputs(64, 2.0), Duration::from_millis(10));
+            assert!(spill_path(&dir, 1).exists());
+            assert!(!spill_path(&dir, 2).exists());
+            assert_eq!(cache.stats().disk_entries, 1);
+            // A half-written file from a crashed session is never listed.
+            std::fs::write(dir.join("ffff.otc.tmp1-0"), b"partial").unwrap();
+        }
+        // Dropping the cache keeps the store.
+        assert!(spill_path(&dir, 1).exists());
+
+        let cache = EvalCache::new(1 << 20);
+        cache.open_store(dir.clone(), 1 << 20, slow).unwrap();
+        let s = cache.stats();
+        assert_eq!((s.entries, s.disk_entries), (0, 1));
+        let back = cache.get(1).expect("found in the store");
+        assert_eq!(back["out"].samples()[0], 1.0);
+        assert_eq!(cache.stats().disk_hits, 1);
+        // Read back but still on disk for the next session.
+        assert!(spill_path(&dir, 1).exists());
+        assert!(cache.get(2).is_none());
+
+        // Pushed out of memory: kept once, not written again.
+        cache.set_budget(0);
+        assert_eq!(cache.stats().disk_entries, 1);
+
+        // A corrupt file is dropped and recomputed, not served.
+        std::fs::write(spill_path(&dir, 1), b"garbage").unwrap();
+        assert!(cache.get(1).is_none());
+        assert!(!spill_path(&dir, 1).exists());
+        assert_eq!(cache.stats().disk_bytes, 0);
+
+        // Switching to an ordinary spill folder leaves the store alone.
+        cache.insert_timed(3, &grid_outputs(64, 3.0), Duration::from_secs(2));
+        let other = dir.join("spill");
+        cache.set_spill(Some(other.clone()), 1 << 20).unwrap();
+        assert!(spill_path(&dir, 3).exists());
+
+        // Reopening with a smaller budget drops the least recently used.
+        drop(cache);
+        let cache = EvalCache::new(1 << 20);
+        cache.open_store(dir.clone(), 1 << 20, slow).unwrap();
+        cache.insert_timed(4, &grid_outputs(64, 4.0), Duration::from_secs(2));
+        cache.open_store(dir.clone(), 20_000, slow).unwrap();
+        assert!(!spill_path(&dir, 3).exists() && spill_path(&dir, 4).exists());
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

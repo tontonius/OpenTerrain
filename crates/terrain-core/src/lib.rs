@@ -23,6 +23,7 @@ pub mod node;
 pub mod params;
 pub mod plant_export;
 pub mod preset;
+pub mod preview;
 pub mod project;
 pub mod search;
 pub mod session;
@@ -46,6 +47,7 @@ pub use node::{
 };
 pub use params::{Curve, Gradient, ParamDef, ParamKind, ParamValue, Polygon, Polygons};
 pub use points::{PlantAttributes, Point, PointSet};
+pub use preview::ProjectPreview;
 pub use project::Project;
 pub use session::ProjectSession;
 pub use tiled::evaluate_analysis_tiled;

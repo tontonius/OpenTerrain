@@ -28,6 +28,7 @@ mod renderer;
 mod satmap_browser;
 mod satmap_range;
 mod settings;
+mod store;
 mod ui;
 mod viewport_toolbar;
 mod water_appearance_view;
@@ -110,6 +111,8 @@ struct Loaded {
     on_gpu: bool,
     /// The result stayed on the GPU and went to the viewport directly.
     zero_copy: bool,
+    /// The heightfield shown, for the preview saved with the project.
+    heights: terrain_core::Value,
 }
 
 /// Hand an evaluation to the viewport (main thread): the heightfield, if it
@@ -145,6 +148,7 @@ fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<
                 took: e.took,
                 on_gpu: matches!(value, terrain_core::Value::Gpu(..)),
                 zero_copy,
+                heights: value.clone(),
             })
         }
         None => None,
@@ -559,6 +563,9 @@ impl Editor {
             chip_running: false,
             error: None,
         };
+        if editor.bench.is_none() {
+            store::open(&editor.cache);
+        }
         editor.open_project(0, true, cx);
         editor
     }
@@ -672,7 +679,8 @@ impl Editor {
         });
         self.rebuild_controls(cx);
 
-        if first && let Some(target) = self.target(false, cx) {
+        let from_preview = self.show_saved_preview();
+        if first && !from_preview && let Some(target) = self.target(false, cx) {
             let engine = self.engine();
             let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None, None)
                 .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
@@ -698,9 +706,58 @@ impl Editor {
         cx.notify();
     }
 
+    /// Show the preview saved with the project, if it is of the viewed
+    /// node, until the evaluation replaces it. False if there is none.
+    fn show_saved_preview(&mut self) -> bool {
+        let Some(preview) = self.project.preview.as_ref().filter(|p| Some(&p.node) == self.viewed.as_ref()) else {
+            return false;
+        };
+        let heights = match preview.heights() {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("{e}");
+                return false;
+            }
+        };
+        let info = viewport::TerrainInfo {
+            res: preview.res,
+            size_m: self.project.world.size_m[0] as f32,
+            height_range_m: self.project.world.height_range_m,
+        };
+        let mut r = self.renderer.borrow_mut();
+        r.viewport.set_water(None);
+        r.viewport.set_heightfield(&heights, info);
+        r.viewport.set_albedo(None);
+        r.viewport.set_albedo_flat(false);
+        self.loaded = None;
+        if std::env::var_os("OT_DEBUG").is_some() {
+            eprintln!("showing the saved preview of {} ({}²)", preview.node, preview.res);
+        }
+        true
+    }
+
+    /// A preview of the terrain shown now, to save with the project; the
+    /// one already saved if nothing (or another node) is shown.
+    fn current_preview(&self) -> Option<terrain_core::ProjectPreview> {
+        let loaded = self.loaded.as_ref().filter(|l| Some(&l.node) == self.viewed.as_ref());
+        let Some(loaded) = loaded else {
+            return self.project.preview.clone().filter(|p| Some(&p.node) == self.viewed.as_ref());
+        };
+        let made = match &loaded.heights {
+            // Read the buffer directly: the grid's own read-back would keep
+            // a CPU copy in memory as long as the result is cached.
+            terrain_core::Value::Gpu(_, grid) => grid.buffer.download().map_err(anyhow::Error::from).and_then(|h| {
+                Ok(terrain_core::ProjectPreview::from_heights(&loaded.node, &h, grid.spec.width, grid.spec.height)?)
+            }),
+            value => terrain_core::ProjectPreview::new(&loaded.node, value.grid()).map_err(anyhow::Error::from),
+        };
+        made.inspect_err(|e| eprintln!("no preview saved: {e:#}")).ok()
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let (_, file) = PROJECTS[self.project_index];
         let mut project = self.project.clone();
+        project.preview = self.current_preview();
         if !project.ui.is_object() {
             project.ui = serde_json::json!({});
         }
@@ -713,6 +770,7 @@ impl Editor {
         match project.save(&repo_root().join(file)) {
             Ok(()) => {
                 self.project.ui = project.ui;
+                self.project.preview = project.preview;
                 self.history.mark_saved();
                 self.error = None;
             }
@@ -1262,6 +1320,15 @@ impl Editor {
             let mut r = self.renderer.borrow_mut();
             match result.and_then(|e| job::catching(|| upload(&mut r, &node, &e))) {
                 Ok(loaded) => {
+                    if let Some(l) = &loaded
+                        && std::env::var_os("OT_DEBUG").is_some()
+                    {
+                        let s = self.cache.stats();
+                        eprintln!(
+                            "evaluated {} at {}² in {:?}: cache {} hits ({} from disk), {} computed, {} on disk ({} MB)",
+                            l.node, l.res, l.took, s.hits, s.disk_hits, s.misses, s.disk_entries, s.disk_bytes >> 20
+                        );
+                    }
                     if loaded.is_some() {
                         self.loaded = loaded;
                     }

@@ -286,6 +286,7 @@ impl<'g> NodeStep<'g> {
         if let Some(outputs) = opts.cache.and_then(|c| c.get(key)) {
             return Ok((outputs, key));
         }
+        let started = std::time::Instant::now();
         let node_progress = |fraction: f32| {
             progress(fraction);
             if let Some(on_node) = opts.on_node {
@@ -365,7 +366,7 @@ impl<'g> NodeStep<'g> {
             return Err(CoreError::Cancelled);
         }
         if let Some(c) = opts.cache {
-            c.insert(key, &outputs);
+            c.insert_timed(key, &outputs, started.elapsed());
         }
         Ok((outputs, key))
     }

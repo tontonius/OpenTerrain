@@ -1,4 +1,5 @@
-//! Project files, versioned from day one, with no computed data inside them.
+//! Project files, versioned from day one, with no computed data inside them
+//! except an optional small preview of the terrain ([`ProjectPreview`]).
 //!
 //! - `.lterrain` (the default): binary. An 8-byte magic, a little-endian `u32`
 //!   container version, then the project as deflated MessagePack.
@@ -19,6 +20,7 @@ use crate::error::{CoreError, Result};
 use crate::graph::{Frame, Graph, Link, NodeInstance, Tab};
 use crate::node::NodeRegistry;
 use crate::params::ParamValue;
+use crate::preview::ProjectPreview;
 use crate::water::WaterAppearance;
 use crate::world::World;
 
@@ -142,6 +144,8 @@ pub struct Project {
     /// Definitions of the custom nodes this project uses, by key (see
     /// [`crate::custom`]).
     pub custom_nodes: BTreeMap<String, CustomNodeDef>,
+    /// The terrain last shown, for a first look while the project opens.
+    pub preview: Option<ProjectPreview>,
 }
 
 impl Project {
@@ -193,6 +197,7 @@ impl Default for Project {
             water_appearance: WaterAppearance::default(),
             ui: serde_json::json!({}),
             custom_nodes: BTreeMap::new(),
+            preview: None,
         }
     }
 }
@@ -226,6 +231,10 @@ struct ProjectFile {
     water_appearance: WaterAppearance,
     #[serde(default)]
     ui: serde_json::Value,
+    /// Last so the rest of a JSON project reads first; omitted when there
+    /// is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<ProjectPreview>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,6 +328,7 @@ impl Project {
             build: self.build.clone(),
             water_appearance: self.water_appearance,
             ui: self.ui.clone(),
+            preview: self.preview.clone(),
         }
     }
 
@@ -501,6 +511,7 @@ impl Project {
                     file.ui
                 },
                 custom_nodes,
+                preview: file.preview,
             },
             warnings,
         ))
