@@ -42,6 +42,8 @@ from rasterio.warp import reproject, transform as warp_transform
 import rasterio.crs
 import rasterio.transform
 
+from colour_bands import build_bands
+
 os.environ.setdefault("AWS_NO_SIGN_REQUEST", "YES")  # public AWS Open Data buckets
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +75,87 @@ SITES = [
     ("mauna_kea", "Mauna Kea, Hawaii", "Volcanic", 19.82, -155.47, [5, 6, 7, 8, 9], 12),
     ("brooks_range", "Brooks Range, Alaska", "Tundra", 68.10, -150.40, [7, 8], 12),
     ("tibet", "Tibetan plateau", "Tundra", 31.10, 85.30, [7, 8, 9, 10], 12),
+    ("wadi_rum", "Wadi Rum, Jordan", "Desert", 29.54, 35.45, [3, 4, 10, 11], 12),
+    ("erg_chebbi", "Erg Chebbi, Morocco", "Desert", 31.17, -4.01, [3, 4, 9, 10], 12),
+    ("bardenas", "Bardenas Reales, Spain", "Desert", 42.21, -1.49, [5, 6, 9, 10], 12),
+    ("badlands", "Badlands, South Dakota", "Desert", 43.76, -102.13, [6, 7, 8, 9], 12),
+    ("white_sands", "White Sands, New Mexico", "Desert", 32.80, -106.30, [4, 5, 9, 10], 12),
+    ("yoho", "Yoho, Canadian Rockies", "Alpine", 51.47, -116.54, [7, 8, 9], 12),
+    ("high_tatras", "High Tatras, Slovakia", "Alpine", 49.17, 20.14, [7, 8, 9], 12),
+    ("kazbegi", "Kazbegi, Georgia", "Alpine", 42.66, 44.56, [7, 8, 9], 12),
+    ("rainier", "Mount Rainier, Washington", "Alpine", 46.85, -121.76, [7, 8, 9], 12),
+    ("hunza", "Hunza, Karakoram", "Alpine", 36.32, 74.67, [7, 8, 9, 10], 12),
+    ("fulufjallet", "Fulufjället, Sweden", "Temperate", 61.62, 12.62, [6, 7, 8, 9], 12),
+    ("jura", "Jura Mountains, France", "Temperate", 46.38, 6.03, [5, 6, 8, 9], 12),
+    ("blue_ridge", "Blue Ridge, North Carolina", "Temperate", 35.72, -82.31, [5, 6, 9, 10], 12),
+    ("picos", "Picos de Europa, Spain", "Temperate", 43.20, -4.82, [6, 7, 8, 9], 12),
+    ("coromandel", "Coromandel Range, New Zealand", "Temperate", -37.07, 175.58, [1, 2, 3], 12),
+    ("fagaras", "Făgăraș foothills, Romania", "Temperate", 45.62, 24.62, [6, 7, 8, 9], 12),
+    ("teide", "Teide, Tenerife", "Volcanic", 28.27, -16.62, [5, 6, 7, 8], 12),
+    ("etna", "Etna, Sicily", "Volcanic", 37.75, 15.00, [6, 7, 8, 9], 12),
+    ("mauna_loa", "Mauna Loa, Hawaiʻi", "Volcanic", 19.48, -155.60, [5, 6, 7, 8, 9], 12),
+    ("lanzarote", "Lanzarote, Canary Islands", "Volcanic", 29.07, -13.64, [3, 4, 5, 9], 12),
+    ("bromo", "Bromo, Java", "Volcanic", -7.94, 112.95, [6, 7, 8, 9], 12),
+    ("dovrefjell", "Dovrefjell, Norway", "Tundra", 62.31, 9.28, [7, 8, 9], 12),
+    ("sarek", "Sarek, Sweden", "Tundra", 67.27, 17.70, [7, 8, 9], 12),
+    ("kangerlussuaq", "Kangerlussuaq uplands, Greenland", "Tundra", 67.09, -50.46, [6, 7, 8], 12),
+    ("wrangell", "Wrangell foothills, Alaska", "Tundra", 61.76, -143.67, [7, 8, 9], 12),
+    ("nyungwe", "Nyungwe Forest, Rwanda", "Tropical", -2.47, 29.20, [6, 7, 8], 12),
+    ("cameron_highlands", "Cameron Highlands, Malaysia", "Tropical", 4.52, 101.44, [1, 2, 6, 7, 8], 12),
+    ("serra_do_mar", "Serra do Mar, Brazil", "Tropical", -23.36, -45.17, [5, 6, 7, 8], 12),
+    ("pico_duarte", "Pico Duarte, Dominican Republic", "Tropical", 19.03, -71.00, [1, 2, 3, 4], 12),
+    ("atherton", "Atherton Tablelands, Australia", "Tropical", -17.32, 145.53, [6, 7, 8, 9], 12),
+    ("munnar", "Munnar, Kerala", "Tropical", 10.11, 77.08, [1, 2, 3], 12),
+]
+
+# Surface studies reuse the parent crop and select pixels before making the ramps.
+# key, display name, parent site, appearance filter
+SURFACE_STUDIES = [
+    ("wadi_rum_copper", "Wadi Rum · Copper sandstone", "wadi_rum", "copper"),
+    ("erg_chebbi_copper", "Erg Chebbi · Orange dunes", "erg_chebbi", "copper"),
+    ("grand_canyon_copper", "Grand Canyon · Terracotta", "grand_canyon", "copper"),
+    ("landmannalaugar_ochre", "Landmannalaugar · Golden ochre", "landmannalaugar", "ochre"),
+    ("bardenas_ochre", "Bardenas Reales · Honey clay", "bardenas", "ochre"),
+    ("sossusvlei_ochre", "Sossusvlei · Gold sand", "sossusvlei", "ochre"),
+    ("zhangye_rose", "Zhangye · Dusky rose", "zhangye", "rose"),
+    ("atacama_rose", "Atacama · Pink-grey rock", "atacama", "rose"),
+    ("painted_desert_rose", "Painted Desert · Rose bands", "painted_desert", "rose"),
+    ("white_sands_chalk", "White Sands · Porcelain dunes", "white_sands", "chalk"),
+    ("death_valley_chalk", "Death Valley · Ivory flats", "death_valley", "chalk"),
+    ("dolomites_chalk", "Dolomites · Pale stone", "dolomites", "chalk"),
+    ("etna_charcoal", "Etna · Charcoal slopes", "etna", "charcoal"),
+    ("bromo_charcoal", "Bromo · Smoky ash", "bromo", "charcoal"),
+    ("mauna_loa_charcoal", "Mauna Loa · Black lava", "mauna_loa", "charcoal"),
+    ("lanzarote_charcoal", "Lanzarote · Brown-black rock", "lanzarote", "charcoal"),
+    ("southern_alps_slate", "Southern Alps · Blue-grey cliffs", "southern_alps", "slate"),
+    ("wrangell_slate", "Wrangell · Glacier slate", "wrangell", "slate"),
+    ("high_tatras_slate", "High Tatras · Deep teal stone", "high_tatras", "slate"),
+    ("kangerlussuaq_slate", "Kangerlussuaq · Steel blue", "kangerlussuaq", "slate"),
+    ("munnar_moss", "Munnar · Emerald slopes", "munnar", "moss"),
+    ("cameron_highlands_moss", "Cameron Highlands · Forest green", "cameron_highlands", "moss"),
+    ("glencoe_moss", "Glencoe · Olive heather", "glencoe", "moss"),
+    ("landmannalaugar_moss", "Landmannalaugar · Moss green", "landmannalaugar", "moss"),
+    ("southern_alps_snow", "Southern Alps · Cold snow", "southern_alps", "snow"),
+    ("kazbegi_snow", "Kazbegi · Dusty snow", "kazbegi", "snow"),
+    ("picos_rock_mix", "Picos de Europa · Blue and tan rock", "picos", "rock_mix"),
+    ("hunza_rock_mix", "Hunza · Copper and slate", "hunza", "rock_mix"),
+    ("rainier_alpine_mix", "Mount Rainier · Treeline to snow", "rainier", "alpine_mix"),
+    ("sarek_alpine_mix", "Sarek · Moss and snow", "sarek", "alpine_mix"),
+]
+
+# key, display name, parent site, number of bands, optional grading targets in low-to-high order
+BAND_STUDIES = [
+    ("picos_colour_bands", "Picos de Europa · 4 colour bands", "picos", 4, ()),
+    ("hunza_colour_bands", "Hunza · 5 colour bands", "hunza", 5, ()),
+    ("zhangye_colour_bands", "Zhangye · 5 colour bands", "zhangye", 5, ()),
+    ("sarek_colour_bands", "Sarek · 3 colour bands", "sarek", 3, ()),
+    ("landmannalaugar_colour_bands", "Landmannalaugar · 4 colour bands", "landmannalaugar", 4, ()),
+    ("zhangye_violet_bands", "Zhangye · Copper and violet", "zhangye", 5,
+     ("#454350", "#ad5b38", "#d0a774", "#76598e", "#c5aebc")),
+    ("sarek_lime_bands", "Sarek · Lime and ice", "sarek", 3,
+     ("#435c40", "#abc740", "#cddfdc")),
+    ("landmannalaugar_chroma_bands", "Landmannalaugar · Sulphur and plum", "landmannalaugar", 4,
+     ("#405960", "#a9b747", "#c28449", "#70557f")),
 ]
 
 GOOD_SCL = {2, 4, 5, 7, 11}  # dark areas, vegetation, bare soil, unclassified, snow
@@ -263,7 +346,51 @@ def smooth_1d(vals, sigma=0.8):
     return np.stack([np.convolve(pad[:, c], k, mode="valid") for c in range(vals.shape[1])], -1)
 
 
-def extract(data):
+def focus_pixels(colors, classes, surface):
+    """Select a surface by appearance or scene class, within one real crop."""
+    red, green, blue = colors.T
+    light = colors @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    span = colors.max(axis=1) - colors.min(axis=1)
+    bare = classes != 4
+    match surface:
+        case "copper":
+            return bare & (red - green > 0.065) & (red - blue > 0.09)
+        case "ochre":
+            return bare & (green - blue > 0.06) & (red - green < 0.095)
+        case "rose":
+            return bare & (red - green > 0.045) & (blue > green - 0.04)
+        case "chalk":
+            return bare & (span < 0.12) & (light >= np.quantile(light, 0.72))
+        case "charcoal":
+            return bare & (span < 0.09) & (light <= np.quantile(light, 0.36))
+        case "slate":
+            return bare & (blue - red > 0.012) & (light < 0.65)
+        case "moss":
+            return (classes == 4) & (green - blue > 0.065)
+        case "snow":
+            return classes == 11
+        case "rock_mix":
+            warm = (red - green > 0.045) & (red - blue > 0.075)
+            cool = (blue - red > 0.008) & (light < 0.65)
+            return bare & (warm | cool)
+        case "alpine_mix":
+            return (classes == 11) | ((classes == 4) & (green - blue > 0.06))
+        case _:
+            raise ValueError(f"unknown surface: {surface}")
+
+
+def grade_surface(colors):
+    """Modest contrast and chroma lift in sRGB for the focused candidates."""
+    light = colors @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    pivot = np.median(light)
+    graded = np.clip(
+        pivot + (light - pivot)[:, None] * 1.18 + (colors - light[:, None]) * 1.2,
+        0.0, 1.0,
+    )
+    return np.where(graded <= 0.04045, graded / 12.92, ((graded + 0.055) / 1.055) ** 2.4)
+
+
+def extract(data, surface=None, bands=None, anchors=()):
     rgb, scl, dem, meta = data["rgb"], data["scl"], data["dem"], data["meta"]
     gy, gx = np.gradient(dem, RES)
     slope = np.degrees(np.arctan(np.hypot(gx, gy)))
@@ -285,9 +412,33 @@ def extract(data):
         cc = max(cc, 0.2)
         rgb[..., c] = rgb[..., c] * (math.cos(zen) + cc) / (cos_i + cc)
 
+    if surface is not None:
+        colors = srgb(rgb[valid])
+        selected = focus_pixels(colors, scl[valid], surface)
+        if selected.sum() < 1024:
+            raise ValueError(f"too few {surface} pixels ({selected.sum()})")
+        valid[valid] = selected
+        rgb[valid] = grade_surface(colors[selected])
+
     e_lo, e_hi = np.nanpercentile(dem[valid], [1, 99])
     e = np.clip((dem - e_lo) / max(e_hi - e_lo, 1.0), 0, 1)
     px, pe, ps = rgb[valid], e[valid], slope[valid]
+
+    if bands is not None:
+        result = build_bands(px, pe, ps, bands, anchors)
+        rows, cols, slope_max, table = result["table"]
+        return {
+            "elevation_m": [round(float(e_lo)), round(float(e_hi))],
+            **{key: [to_hex(srgb(v)) for v in result[key]]
+               for key in ("ramp", "brightness", "ramp_sampled", "brightness_sampled")},
+            "table": {
+                "rows": rows, "cols": cols, "slope_max_deg": slope_max,
+                "colours": [[to_hex(srgb(v)) for v in row] for row in table],
+            },
+            "band_centres": [to_hex(srgb(v)) for v in result["centers"]],
+            "_preview": srgb(rgb),
+            "_usable": float(valid.mean()),
+        }
 
     def median_bins(t, n, min_count=30):
         b = np.minimum((t * n).astype(int), n - 1)
@@ -401,18 +552,30 @@ def main():
     lib = json.loads(LIBRARY.read_text()) if LIBRARY.exists() else {"maps": []}
     existing = {m["key"]: m for m in lib["maps"]}
     entries = []
-    for site in SITES:
-        key, name, cat, lat, lon, _months, size_km = site
+    sources = {site[0]: site for site in SITES}
+    recipes = [(site[0], site[1], site[2], site, {}) for site in SITES]
+    recipes.extend(
+        (key, name, "Surface Studies", sources[parent], {"surface": surface})
+        for key, name, parent, surface in SURFACE_STUDIES
+    )
+    recipes.extend(
+        (key, name, "Graded Bands" if anchors else "Colour Bands", sources[parent],
+         {"bands": count, "anchors": anchors})
+        for key, name, parent, count, anchors in BAND_STUDIES
+    )
+    for key, name, cat, site, options in recipes:
         if only and key not in only:
             continue
+        parent, _, _, lat, lon, _, size_km = site
         print(key, flush=True)
         try:
             data = fetch(site)
+            ex = extract(data, **options)
         except Exception as e:  # keep going; report at the end
             print(f"  FAILED: {e}", flush=True)
             continue
-        ex = extract(data)
-        print(f"  usable {ex['_usable']:.0%}, {ex['elevation_m']}", flush=True)
+        coverage = "selected" if "surface" in options else "usable"
+        print(f"  {coverage} {ex['_usable']:.1%}, {ex['elevation_m']}", flush=True)
         entry = {
             "key": key,
             "name": name,
@@ -423,9 +586,15 @@ def main():
             "scene": data["meta"]["scene"],
             "date": data["meta"]["date"],
         } | {k: v for k, v in ex.items() if not k.startswith("_")}
+        if options:
+            entry["source_site"] = parent
+        if "surface" in options:
+            entry["surface_focus"] = options["surface"]
+        if options.get("anchors"):
+            entry["grade_targets"] = options["anchors"]
         existing[key] = entry
         entries.append((entry, ex["_preview"]))
-    order = [s[0] for s in SITES]
+    order = {recipe[0]: i for i, recipe in enumerate(recipes)}
     lib = {
         "version": 1,
         "attribution": (
@@ -433,7 +602,7 @@ def main():
             "Open Data) and Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 and © Airbus Defence and "
             "Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA)."
         ),
-        "maps": sorted(existing.values(), key=lambda m: order.index(m["key"]) if m["key"] in order else 999),
+        "maps": sorted(existing.values(), key=lambda m: order.get(m["key"], len(order))),
     }
     LIBRARY.parent.mkdir(parents=True, exist_ok=True)
     LIBRARY.write_text(json.dumps(lib, indent=1) + "\n")
