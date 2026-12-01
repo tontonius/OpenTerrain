@@ -4,6 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use objc2_app_kit::NSCursor;
 
@@ -197,8 +198,11 @@ impl NumberField {
     }
 
     fn end_scrub(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some_and(|drag| drag.changed) {
-            cx.emit(NumberEdit { value: self.value, released: true, starts_scrub: false });
+        if let Some(drag) = self.drag.take() {
+            if drag.changed {
+                cx.emit(NumberEdit { value: self.value, released: true, starts_scrub: false });
+            }
+            cx.notify();
         }
     }
 
@@ -253,7 +257,7 @@ impl NumberField {
 }
 
 impl Render for NumberField {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let border = if self.invalid { p.error } else { p.border };
         let reset_slot = div().w(px(28.0)).flex_shrink_0();
@@ -306,13 +310,14 @@ impl Render for NumberField {
         let increment = cx.weak_entity();
         let decrement = cx.weak_entity();
         let set_value = cx.weak_entity();
-        let focused = self.focus.is_focused(window);
+        let pressed = self.drag.is_some();
+        let track = if pressed { p.scrub_track_pressed } else { p.scrub_track };
         let fill = self.range.fraction(self.value);
         // Coincident color stops create the hard edge while the field keeps its rounded corners.
         let background = linear_gradient(
             90.0,
             linear_color_stop(rgb(p.scrub_fill), fill),
-            linear_color_stop(rgb(p.scrub_track), fill),
+            linear_color_stop(rgb(track), fill),
         );
         let reset = (self.value != self.default_value).then(|| {
             let label = format!("Reset {} to default", self.label);
@@ -341,13 +346,16 @@ impl Render for NumberField {
                 .tab_index(0)
                 .cursor_col_resize()
                 .bg(background)
-                .border_color(rgb(if focused { p.accent } else { p.border }))
-                .hover(|style| style.border_color(rgb(p.muted)))
+                .when(!pressed, |control| {
+                    control
+                        .hover(|style| style.border_color(rgb(p.muted)))
+                        .focus_visible(|style| style.border_color(rgb(p.accent)))
+                })
                 .child(
                     div()
                         .flex()
                         .size_full()
-                        .px_2()
+                        .px_1p5()
                         .items_center()
                         .justify_between()
                         .gap_2()
@@ -374,6 +382,7 @@ impl Render for NumberField {
                             changed: false,
                             _activation: activation,
                         });
+                        cx.notify();
                     }),
                 )
                 .on_drag(ScrubDrag(id), move |_, _, window, cx| {
