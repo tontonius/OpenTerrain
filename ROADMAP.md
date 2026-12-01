@@ -125,14 +125,14 @@ the right, projects and render controls on the left.
   colour node recolour at full resolution with the heightfield taken from
   the cache, so gradient drags update live.
 - **To do:**
-  - editors for text and polygon parameters (file settings have a picker);
+  - an editor for text parameters (file settings have a picker; polygons are drawn in the Map tab);
   - open/save dialogs and new projects (only the samples now), export;
   - drag previews of multiscale now match full resolution (see "Scale
     and previews" in M4); fluvial and transport previews still erode
     differently from 2048²;
   - double-clicking empty graph space can create the first menu entry
     straight away (seen with synthetic clicks);
-  - node thumbnails, a 2D map view, a value readout under the cursor,
+  - node thumbnails, a value readout under the cursor,
     keyboard shortcuts for save/undo outside the graph.
 - **Done when:** alpine_range can be rebuilt from scratch in the UI, and
   dragging a slider takes under 50 ms at preview resolution.

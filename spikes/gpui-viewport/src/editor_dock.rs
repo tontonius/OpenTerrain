@@ -6,7 +6,7 @@ use gpui_kit::base::{LayoutDirection, ResizeHandleContext};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{
     BasePanel, DockArea, DockAreaRenderer, DockAreaState, DockContext, DockLayout, DockPlacement,
-    DockSkin, DropIndicator, NodeId, Panel, PanelEvent, PanelInfo, PanelState, TabGroupContext, TabGroupRenderer,
+    DockSkin, DropIndicator, NodeId, Panel, PanelId, PanelEvent, PanelInfo, PanelState, TabGroupContext, TabGroupRenderer,
     panel_handle, register_panel,
 };
 use gpui_kit::*;
@@ -14,7 +14,7 @@ use gpui_kit::*;
 use crate::{Editor, project_panel::ProjectPanel, ui};
 
 /// Bump this when the set of panels changes. Panel names are saved keys.
-const LAYOUT_VERSION: usize = 1;
+const LAYOUT_VERSION: usize = 2;
 
 const PANEL_GUTTER: Pixels = px(2.0);
 const PANEL_BORDER: Pixels = px(1.0);
@@ -22,16 +22,18 @@ const PANEL_BORDER: Pixels = px(1.0);
 #[derive(Clone, Copy)]
 enum PaneKind {
     Preview,
+    Map,
     Graph,
     Inspector,
 }
 
 impl PaneKind {
-    const ALL: [Self; 3] = [Self::Preview, Self::Graph, Self::Inspector];
+    const ALL: [Self; 4] = [Self::Preview, Self::Map, Self::Graph, Self::Inspector];
 
     fn name(self) -> &'static str {
         match self {
             Self::Preview => "Preview",
+            Self::Map => "Map",
             Self::Graph => "NodeGraph",
             Self::Inspector => "Inspector",
         }
@@ -54,6 +56,9 @@ struct EditorPane {
 
 impl EditorPane {
     fn new(editor: &Entity<Editor>, kind: PaneKind, cx: &mut Context<Self>) -> Self {
+        if matches!(kind, PaneKind::Map) {
+            MAP_PANE.set(Some(cx.entity_id()));
+        }
         Self {
             editor: editor.downgrade(),
             kind,
@@ -101,7 +106,7 @@ impl Panel for EditorPane {
         self.editor
             .update(cx, |editor, cx| match self.kind {
                 PaneKind::Preview => Some(editor.preview_controls(cx).into_any_element()),
-                PaneKind::Graph | PaneKind::Inspector => None,
+                PaneKind::Map | PaneKind::Graph | PaneKind::Inspector => None,
             })
             .ok()
             .flatten()
@@ -111,7 +116,7 @@ impl Panel for EditorPane {
         self.editor
             .update(cx, |editor, cx| match self.kind {
                 PaneKind::Preview => Some(editor.preview_buttons(cx)),
-                PaneKind::Graph | PaneKind::Inspector => None,
+                PaneKind::Map | PaneKind::Graph | PaneKind::Inspector => None,
             })
             .ok()
             .flatten()
@@ -127,6 +132,7 @@ impl Render for EditorPane {
         self.editor
             .update(cx, |editor, cx| match self.kind {
                 PaneKind::Preview => editor.render_preview(cx).into_any_element(),
+                PaneKind::Map => editor.map.clone().into_any_element(),
                 PaneKind::Graph => editor.render_graph(cx).into_any_element(),
                 PaneKind::Inspector => editor.render_inspector(window, cx).into_any_element(),
             })
@@ -240,6 +246,18 @@ impl TabGroupRenderer for EditorTabBar {
     }
 }
 
+thread_local! {
+    /// The Map pane, for [`show_map`].
+    static MAP_PANE: std::cell::Cell<Option<EntityId>> = const { std::cell::Cell::new(None) };
+}
+
+/// Bring the Map tab to the front, wherever it is docked.
+pub fn show_map(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
+    if let Some(id) = MAP_PANE.get() {
+        area.update(cx, |area, cx| area.select_panel(PanelId::from(id), window, cx));
+    }
+}
+
 fn layout_file() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Library/Application Support/OpenTerrain/dock.json"))
 }
@@ -295,7 +313,7 @@ fn valid_layout(state: &DockAreaState) -> bool {
         }
     }
     panels.sort_unstable();
-    panels == ["Inspector", "NodeGraph", "Preview", "Project"]
+    panels == ["Inspector", "Map", "NodeGraph", "Preview", "Project"]
 }
 
 pub fn save(area: &Entity<DockArea>, cx: &App) {
@@ -350,7 +368,8 @@ pub fn build(
         let pane = |kind, cx: &mut App| panel_handle(cx.new(|cx| EditorPane::new(editor, kind, cx)));
         area.update(cx, |area, cx| {
             let tabs = |panel, cx: &App| DockLayout::tabs().panel_view(panel, cx);
-            area.set_center(tabs(pane(PaneKind::Preview, cx), cx), window, cx);
+            let center = tabs(pane(PaneKind::Preview, cx), cx).panel_view(pane(PaneKind::Map, cx), cx).active_index(0);
+            area.set_center(center, window, cx);
             for (placement, panel, size) in [
                 (DockPlacement::Left, panel_handle(project.clone()), 260.0),
                 (DockPlacement::Right, pane(PaneKind::Inspector, cx), 320.0),

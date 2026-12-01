@@ -19,6 +19,8 @@ mod curve_edit;
 mod cursor;
 mod editor_dock;
 mod file_param;
+mod map_view;
+mod polygon_edit;
 mod graph_view;
 mod job;
 mod mask_view;
@@ -357,6 +359,10 @@ struct Editor {
     history: History,
     clock: Instant,
     graph_view: Entity<NodeGraph<Kind>>,
+    /// The Map pane: polygons of the selected Polygons node.
+    map: Entity<map_view::MapView>,
+    /// Orders terrain pictures sent to the map (they finish out of order).
+    backdrop_generation: u64,
     node_categories: Rc<BTreeMap<String, Vec<(String, String)>>>,
     /// Node whose settings are shown.
     selected: Option<String>,
@@ -562,6 +568,12 @@ impl Editor {
         })
         .detach();
 
+        let map = cx.new(map_view::MapView::new);
+        cx.subscribe_in(&map, window, |this: &mut Self, _, event: &map_view::MapEvent, window, cx| {
+            this.on_map_event(event, window, cx)
+        })
+        .detach();
+
         let bench = Bench::from_env();
         let camera = renderer.viewport.default_camera();
         let water_controls = WaterAppearanceControls::new(window, cx);
@@ -608,6 +620,8 @@ impl Editor {
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
             clock: Instant::now(),
             graph_view,
+            map,
+            backdrop_generation: 0,
             node_categories: Rc::new(node_categories),
             selected: None,
             viewed: None,
@@ -761,7 +775,10 @@ impl Editor {
             let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None, None)
                 .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
             match shown {
-                Ok(l) => self.loaded = l,
+                Ok(l) => {
+                    self.loaded = l;
+                    self.refresh_backdrop(cx);
+                }
                 Err(e) => self.error = Some(format!("{e:#}")),
             }
         }
@@ -1338,11 +1355,58 @@ impl Editor {
         cx.notify();
     }
 
+    // ---- map pane ------------------------------------------------------
+
+    /// Hand the map the selected node's polygons (or none).
+    fn sync_map(&mut self, cx: &mut Context<Self>) {
+        let target = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).and_then(|node| {
+            let schema = self.registry.schema(&node.type_id)?;
+            let def = schema.params.iter().find(|d| matches!(d.kind, ParamKind::Polygons))?;
+            let value = node.params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
+            Some((node.id.clone(), def.key.clone(), value))
+        });
+        let world = self.project.world.size_m;
+        self.map.update(cx, |map, cx| map.sync(target, world, cx));
+    }
+
+    fn on_map_event(&mut self, event: &map_view::MapEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use map_view::MapEvent;
+        match event {
+            MapEvent::GestureStarted(label) => self.history.begin_group(label),
+            MapEvent::Changed { key, value, released } => {
+                let kind = if *released { JobKind::Full } else { JobKind::Drag };
+                self.set_param(key, value.clone(), kind, cx);
+            }
+            MapEvent::GestureEnded => self.history.end_group(),
+            MapEvent::Show => {
+                let dock = self.dock.clone();
+                window.defer(cx, move |window, cx| editor_dock::show_map(&dock, window, cx));
+            }
+        }
+    }
+
+    /// Draw the shown terrain under the map's shapes (off the main thread).
+    fn refresh_backdrop(&mut self, cx: &mut Context<Self>) {
+        let Some(loaded) = &self.loaded else { return };
+        self.backdrop_generation += 1;
+        let generation = self.backdrop_generation;
+        let (value, world) = (loaded.heights.clone(), self.project.world.clone());
+        let map = self.map.downgrade();
+        let picture = cx.background_executor().spawn(async move { map_view::backdrop(&value, &world) });
+        cx.spawn(async move |_, cx| {
+            if let Some(image) = picture.await {
+                let _ = map.update(cx, |map, cx| map.set_backdrop(generation, image, cx));
+            }
+        })
+        .detach();
+    }
+
     // ---- settings panel --------------------------------------------------
 
     fn rebuild_controls(&mut self, cx: &mut Context<Self>) {
         self.history.end_group();
         self.controls.clear();
+        self.sync_map(cx);
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)) else { return };
         let Some(schema) = self.registry.schema(&node.type_id) else { return };
         let params = node.params.clone();
@@ -1640,6 +1704,7 @@ impl Editor {
         let ready = job.take_results();
         let node = job.node.clone();
         let mut changed = !ready.is_empty();
+        let mut new_terrain = false;
         for result in ready {
             let mut r = self.renderer.borrow_mut();
             match result.and_then(|e| job::catching(|| upload(&mut r, &node, &e))) {
@@ -1655,12 +1720,16 @@ impl Editor {
                     }
                     if loaded.is_some() {
                         self.loaded = loaded;
+                        new_terrain = true;
                     }
                     self.error = None;
                 }
                 Err(e) if e.to_string().to_lowercase().contains("cancel") => {}
                 Err(e) => self.error = Some(format!("{e:#}")),
             }
+        }
+        if new_terrain {
+            self.refresh_backdrop(cx);
         }
         let percent = (self.job.as_ref().map_or(0.0, |(j, _)| j.progress()) * 100.0) as u32;
         if self.shown_percent != Some(percent) {
@@ -1778,6 +1847,7 @@ impl Editor {
                         .child(switch)
                         .into_any_element()
                 }
+                (ParamKind::Polygons, _) => self.map.update(cx, |map, cx| map.render_inspector(cx)),
                 (ParamKind::File { filters }, _) => {
                     let stored = value.as_str().unwrap_or("").to_string();
                     let missing = file_param::resolve(&stored, self.project_path.as_deref())
