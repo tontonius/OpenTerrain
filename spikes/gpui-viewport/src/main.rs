@@ -26,6 +26,7 @@ mod preferences;
 mod preferences_view;
 mod renderer;
 mod satmap_browser;
+mod satmap_range;
 mod settings;
 mod ui;
 mod viewport_toolbar;
@@ -922,7 +923,13 @@ impl Editor {
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)) else { return };
         let Some(schema) = self.registry.schema(&node.type_id) else { return };
         let params = node.params.clone();
+        let is_satmap = node.type_id == "colour.satmap";
         for def in schema.params.clone() {
+            if is_satmap
+                && matches!(def.key.as_str(), terrain_nodes::satmap::PALETTE_START | terrain_nodes::satmap::PALETTE_END)
+            {
+                continue;
+            }
             let value = params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
             let number = settings::number_range(&def).map(|range| {
                 let state = cx.new(|cx| {
@@ -1214,6 +1221,9 @@ impl Editor {
                     ui::choice(b, on).toggled(on).into_any_element()
                 }
                 (ParamKind::Enum { .. }, _) if node.type_id == "colour.satmap" && c.def.key == "map" => {
+                    use satmap_range::RangeEdit;
+                    use terrain_nodes::satmap::{PALETTE_END, PALETTE_START};
+
                     let current = match &value {
                         ParamValue::Text(t) => t.clone(),
                         _ => String::new(),
@@ -1223,6 +1233,11 @@ impl Editor {
                         _ => default.to_string(),
                     };
                     let (mode, style) = (text("mode", "elevation"), text("style", "sampled"));
+                    let preview_mode = if mode == "slope" && self.project.graph.link_into(&node.id, "terrain").is_none() {
+                        "elevation"
+                    } else {
+                        &mode
+                    };
                     let editor = cx.entity().downgrade();
                     let node_id = node.id.clone();
                     let key = c.def.key.clone();
@@ -1233,15 +1248,48 @@ impl Editor {
                             }
                         });
                     });
-                    satmap_browser::browser(
+                    let view = satmap_browser::View::new(preview_mode, &style);
+                    let browser = satmap_browser::browser(
                         &node.id,
                         &current,
-                        satmap_browser::View::new(&mode, &style),
+                        view,
                         p,
                         pick,
                         window,
                         cx,
-                    )
+                    );
+                    let range = terrain_nodes::satmap::library().get(&current).map(|map| {
+                        let number = |key, default| {
+                            node.params.get(key).and_then(ParamValue::as_f64).unwrap_or(default)
+                        };
+                        let interval = [number(PALETTE_START, 0.0), number(PALETTE_END, 1.0)];
+                        let editor = cx.entity().downgrade();
+                        let node_id = node.id.clone();
+                        let edit: satmap_range::OnEdit = Rc::new(move |edit, cx| {
+                            let _ = editor.update(cx, |this, cx| {
+                                if this.selected.as_ref() != Some(&node_id) {
+                                    return;
+                                }
+                                match edit {
+                                    RangeEdit::Drag { key, value, first } => {
+                                        if first {
+                                            this.history.begin_group("Adjust SatMap range");
+                                        }
+                                        this.set_param(key, ParamValue::Float(value), JobKind::Drag, cx);
+                                    }
+                                    RangeEdit::Set { key, value } => {
+                                        this.set_param(key, ParamValue::Float(value), JobKind::Full, cx);
+                                    }
+                                    RangeEdit::Finish => {
+                                        this.history.end_group();
+                                        this.evaluate(JobKind::Full, cx);
+                                    }
+                                }
+                            });
+                        });
+                        satmap_range::palette_range(&node.id, view.strip(map), interval, p, edit, window, cx)
+                    });
+                    div().flex().flex_col().gap_1().child(browser).children(range).into_any_element()
                 }
                 (ParamKind::Enum { options }, _) => {
                     let current = match &value {

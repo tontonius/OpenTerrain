@@ -22,6 +22,9 @@ use terrain_core::{ColorGrid, EvalContext, NodeKind, NodeSchema, Outputs, ParamD
 
 const LIBRARY_JSON: &str = include_str!("../../../assets/satmaps/library.json");
 
+pub const PALETTE_START: &str = "palette_start";
+pub const PALETTE_END: &str = "palette_end";
+
 /// One SatMap: a site's ground colours (sRGB 0..1).
 #[derive(Clone, Debug)]
 pub struct SatMap {
@@ -244,6 +247,10 @@ impl Default for SatMapNode {
                          of real ground. Smooth: the average colour at each step, for clean \
                          gradients. Elevation and slope is always smooth.",
                     ),
+                    ParamDef::float(PALETTE_START, "Palette start", 0.0, 0.0, 1.0)
+                        .describe("Start of the selected interval in the source palette."),
+                    ParamDef::float(PALETTE_END, "Palette end", 1.0, 0.0, 1.0)
+                        .describe("End of the selected interval in the source palette."),
                     ParamDef::float("roughness", "Roughness", 0.0, 0.0, 1.0)
                         .describe("Scatters where each point reads the ramp, for more chaotic colour.")
                         .drivable(),
@@ -294,6 +301,10 @@ impl NodeKind for SatMapNode {
         let adjust = Adjust { hue: ctx.f32("hue"), saturation: ctx.f32("saturation"), lightness: ctx.f32("lightness") };
         let (lo, hi) = (ctx.f32("low"), ctx.f32("high"));
         let span = hi - lo;
+        let start = ctx.f32(PALETTE_START);
+        let end = ctx.f32(PALETTE_END);
+        let palette_lo = start.min(end);
+        let palette_span = start.max(end) - palette_lo;
         let gamma = 4f32.powf(-ctx.f32("bias"));
         let reverse = ctx.bool("reverse");
         let roughness = ctx.field("roughness");
@@ -309,7 +320,8 @@ impl NodeKind for SatMapNode {
                 let n = fbm(Basis::Simplex, x / rough_m, y / rough_m, rough_seed, 2, 2.0, 0.5) as f32;
                 t = (t + 0.25 * r * n).clamp(0.0, 1.0);
             }
-            if reverse { 1.0 - t } else { t }
+            let t = if reverse { 1.0 - t } else { t };
+            palette_lo + palette_span * t
         };
         let contrast = 1.0 + ctx.f32("contrast");
         // Contrast around the average of the whole summary, then HSL.
@@ -396,5 +408,37 @@ mod tests {
         assert_eq!(sample(&cs, 0.0), [0.0; 3]);
         assert_eq!(sample(&cs, 1.0), [1.0; 3]);
         assert!((sample(&cs, 0.5)[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn palette_range_remaps_the_lookup_for_each_mode() {
+        use terrain_core::{Grid, GridSpec, ParamValue, World};
+
+        let world = World::default();
+        let spec = GridSpec::full_world(&world, 3).unwrap();
+        let node = SatMapNode::default();
+        for mode in ["elevation", "brightness", "slope"] {
+            let evaluate = |mask: [f32; 3], range: Option<[f64; 2]>, reverse| {
+                let mut params = std::collections::BTreeMap::from([
+                    ("mode".into(), ParamValue::Text(mode.into())),
+                    ("reverse".into(), ParamValue::Bool(reverse)),
+                ]);
+                if let Some([start, end]) = range {
+                    params.insert(PALETTE_START.into(), ParamValue::Float(start));
+                    params.insert(PALETTE_END.into(), ParamValue::Float(end));
+                }
+                let inputs = [
+                    ("in".into(), Value::Mask(Arc::new(Grid::from_fn_indexed(spec, |i, _, _| mask[i % 3])))),
+                    ("terrain".into(), Value::Heightfield(Arc::new(Grid::filled(spec, 0.0)))),
+                ].into();
+                let ctx = EvalContext::new(&world, spec, 0, "satmap", node.schema(), &params, inputs);
+                node.evaluate(&ctx).unwrap()["out"].color().unwrap().data.clone()
+            };
+            let mask = [0.0, 0.5, 1.0];
+            assert_ne!(evaluate(mask, None, false), evaluate(mask, Some([0.25, 0.75]), false), "{mode}");
+            assert_eq!(evaluate(mask, Some([0.25, 0.75]), false), evaluate([0.25, 0.5, 0.75], None, false), "{mode}");
+            assert_eq!(evaluate(mask, Some([0.75, 0.25]), true), evaluate([0.75, 0.5, 0.25], None, false), "{mode}");
+            assert_eq!(evaluate(mask, Some([0.25, 0.25]), false), evaluate([0.25; 3], None, false), "{mode}");
+        }
     }
 }

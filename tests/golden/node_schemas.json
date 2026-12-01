@@ -877,6 +877,20 @@
           "slope"
         ]
       },
+      "palette_end": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "palette_start": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
       "reverse": {
         "default": false,
         "drivable": false,

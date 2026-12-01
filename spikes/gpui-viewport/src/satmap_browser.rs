@@ -37,7 +37,7 @@ impl View {
     }
 
     /// For elevation and slope, show the smooth, slope-independent ramp.
-    fn strip(self, map: &SatMap) -> &[[f32; 3]] {
+    pub fn strip(self, map: &SatMap) -> &[[f32; 3]] {
         match (self.brightness, self.sampled) {
             (true, true) => &map.brightness_sampled,
             (true, false) => &map.brightness,
@@ -106,19 +106,16 @@ pub fn browser(
     let name = selected.map_or("Unknown palette", |map| map.name.as_str());
     let trigger = ui::button("satmap-palette")
         .w_full()
-        .h(px(48.0))
         .ghost()
         .accessibility_label(format!("Palette: {name}"))
         .child(
             div()
-                .flex()
-                .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap_1()
                 .text_left()
-                .child(div().text_xs().truncate().child(name.to_owned()))
-                .children(selected.map(|map| swatch(view.strip(map), 12.0))),
+                .text_xs()
+                .truncate()
+                .child(name.to_owned()),
         )
         .icon(IconName::ChevronDown);
 
