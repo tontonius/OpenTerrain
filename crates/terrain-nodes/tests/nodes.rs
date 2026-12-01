@@ -63,6 +63,18 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         "colour.texture" => (0.01, 0.08),
         // Rocks gather below a slope threshold, spread by a blur.
         "vegetation.debris" => (0.01, 0.08),
+        // Anti-aliased: each sample is the mean of the lines across its own
+        // cell, so 30 m lines are averaged over 16 m cells at 513² but
+        // resolved at 2049². A low-res sample is exactly the mean of the
+        // high-res profile over its cell (unit test
+        // `a_wide_footprint_is_the_mean_of_its_parts`), but point samples
+        // differ near line edges (mean 0.039, p99 0.18).
+        "noise.lines" => (0.05, 0.22),
+        // The highest point within a 60 m disk: the low-res kernel (3 cells)
+        // takes the max over fewer, coarser samples and its radius rounds
+        // down to whole cells, so it reads slightly low on slopes (mean
+        // 0.00225, p99 0.009 at 513² vs 2049²).
+        "adjust.aperture" => (0.003, 0.012),
         // Distances are exact to about one low-res cell (16 m of a 500 m fade).
         "data.distance" => (0.01, 0.05),
         // The first output compared is Debris: thin deposits spread to all

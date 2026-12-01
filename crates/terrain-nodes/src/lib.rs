@@ -16,6 +16,7 @@
 //! by nodes and simulations belong in `terrain_field`.
 
 pub mod adjust;
+pub mod aperture;
 pub mod basic;
 pub mod biome;
 pub mod bomber;
@@ -33,6 +34,7 @@ pub mod instances;
 pub mod island;
 pub mod junction;
 pub mod kernels;
+pub mod lines;
 pub mod noise;
 pub mod primitives;
 pub mod rocks;
@@ -84,6 +86,7 @@ pub fn registry() -> NodeRegistry {
     r.register(noise::Billow::default());
     r.register(noise::DomainWarp::default());
     r.register(noise::Voronoi::default());
+    r.register(lines::LineNoise::default());
     // Terrain
     r.register(terrain::Mountain::default());
     r.register(terrain::Ridge::default());
@@ -99,6 +102,7 @@ pub fn registry() -> NodeRegistry {
     r.register(adjust::Terrace::default());
     r.register(stratify::FractalTerraces::default());
     r.register(stratify::Stratify::default());
+    r.register(aperture::Aperture::default());
     // Surface
     r.register(rocks::RockNoise::default());
     r.register(rocky::Rocky::default());

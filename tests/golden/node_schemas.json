@@ -1,4 +1,78 @@
 {
+  "adjust.aperture": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "kernel": {
+        "default": "disk",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "disk",
+          "square",
+          "diamond",
+          "octagon",
+          "cross",
+          "ring"
+        ]
+      },
+      "method": {
+        "default": "expand",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "expand",
+          "contract",
+          "fill",
+          "trim"
+        ]
+      },
+      "passes": {
+        "default": 1,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "radius_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "random": {
+        "default": false,
+        "drivable": false,
+        "kind": "bool"
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "strength": {
+        "default": 1.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "adjust.blur": {
     "inputs": {
       "in": {
@@ -2627,6 +2701,92 @@
         "kind": "int",
         "max": 999999,
         "min": 0
+      }
+    },
+    "type_version": 1
+  },
+  "noise.lines": {
+    "inputs": {},
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {
+      "base_m": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": -10000.0
+      },
+      "direction_deg": {
+        "default": 90.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      },
+      "height_m": {
+        "default": 50.0,
+        "drivable": true,
+        "kind": "float",
+        "max": 20000.0,
+        "min": 0.0
+      },
+      "rounding": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "spread": {
+        "default": "random",
+        "drivable": false,
+        "kind": "enum",
+        "options": [
+          "random",
+          "gaussian",
+          "impulse",
+          "uniform"
+        ]
+      },
+      "warp_m": {
+        "default": 60.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "warp_size_m": {
+        "default": 800.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 10.0
+      },
+      "width_m": {
+        "default": 30.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.5
+      },
+      "width_variation": {
+        "default": 0.7,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
       }
     },
     "type_version": 1

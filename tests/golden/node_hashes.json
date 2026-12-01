@@ -1,4 +1,5 @@
 {
+  "adjust.aperture": "v1:5ed5a6bb658b1611",
   "adjust.blur": "v1:75aeb4dff8a2abef",
   "adjust.clamp": "v1:60db087185000b2e",
   "adjust.curve": "v1:7d0bfdab3858f3ad",
@@ -48,6 +49,7 @@
   "noise.billow": "v1:61488945ca00e696",
   "noise.domain_warp": "v1:916a4e46338ab860",
   "noise.fbm": "v1:f06745c22d79a46b",
+  "noise.lines": "v1:97addccfba8a4482",
   "noise.perlin": "v1:2c7b4c59dc68b749",
   "noise.ridged": "v1:7f71ba8820b429ed",
   "noise.simplex": "v1:db018640849b05d2",
