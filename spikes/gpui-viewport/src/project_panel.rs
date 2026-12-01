@@ -1,4 +1,4 @@
-//! The Project panel: the open project, recent projects and the samples,
+//! The Project panel: the open project and recent projects,
 //! each with a thumbnail made from the preview saved in the project file.
 //!
 //! The editor owns the project, the files and the recent list.
@@ -193,27 +193,6 @@ impl Render for ProjectPanel {
             );
         }
 
-        let mut samples = div().grid().grid_cols(3).gap_2();
-        for (i, (sample_label, file)) in crate::sample_paths().iter().enumerate() {
-            let file = file.clone();
-            let selected = path.as_ref() == Some(&file);
-            let thumb = self.file(&file).thumb.clone();
-            samples = samples.child(
-                div()
-                    .id(("sample", i))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_1()
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .when(selected, |tile| tile.bg(rgb(p.selected)))
-                    .when(!selected, |tile| tile.hover(|style| style.bg(rgb(p.hover))))
-                    .child(thumb_fill(thumb, p))
-                    .child(div().text_xs().text_ellipsis().child(*sample_label))
-                    .on_click(open_on_click(&weak, file)),
-            );
-        }
 
         div()
             .id("project-panel")
@@ -232,8 +211,64 @@ impl Render for ProjectPanel {
                     ),
                 )
             })
-            .child(div().flex().flex_col().gap_1p5().child(ui::section("Samples", p)).child(samples))
             .into_any_element()
+    }
+}
+
+/// Browse bundled terrain recipes as starting points for new projects.
+pub struct RecipesPanel {
+    editor: WeakEntity<Editor>,
+    registry: Arc<NodeRegistry>,
+    focus: FocusHandle,
+    files: HashMap<PathBuf, Option<Arc<Image>>>,
+}
+
+impl RecipesPanel {
+    pub fn new(editor: &Entity<Editor>, registry: Arc<NodeRegistry>, cx: &mut Context<Self>) -> Self {
+        Self { editor: editor.downgrade(), registry, focus: cx.focus_handle(), files: HashMap::new() }
+    }
+}
+
+impl EventEmitter<PanelEvent> for RecipesPanel {}
+impl Focusable for RecipesPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle { self.focus.clone() }
+}
+impl BasePanel for RecipesPanel {
+    fn panel_name(&self) -> &'static str { "Samples" }
+    fn closable(&self, _: &App) -> bool { false }
+}
+impl Panel for RecipesPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().text_xs().child("Samples")
+    }
+    fn inner_padding(&self, _: &App) -> bool { false }
+}
+impl Render for RecipesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette(cx);
+        let mut recipes = div().grid().grid_cols(2).gap_2();
+        for (i, (label, path)) in crate::sample_paths().iter().enumerate() {
+            let thumb = self.files.entry(path.clone()).or_insert_with(|| {
+                Project::load(path, &self.registry).ok().and_then(|(project, _)| {
+                    project.preview.as_ref().and_then(|preview| thumbnail(preview, &project.world))
+                })
+            }).clone();
+            let editor = self.editor.clone();
+            let path = path.clone();
+            recipes = recipes.child(div().id(("recipe", i)).flex().flex_col().gap_1().p_1()
+                .rounded(px(6.0)).cursor_pointer().hover(|style| style.bg(rgb(p.hover)))
+                .child(thumb_fill(thumb, p))
+                .child(div().text_sm().text_ellipsis().child(*label))
+                .on_click(move |_, window, cx| {
+                    let path = path.clone();
+                    let _ = editor.update(cx, |editor, cx| editor.request_recipe(path, window, cx));
+                }));
+        }
+        div().id("recipes-panel").size_full().flex().flex_col().gap_3().p_4().overflow_y_scroll()
+            .text_color(rgb(p.text))
+            .child(ui::section("Starting point recipes", p))
+            .child(div().text_xs().text_color(rgb(p.muted)).child("Start a new project from a terrain recipe."))
+            .child(recipes)
     }
 }
 

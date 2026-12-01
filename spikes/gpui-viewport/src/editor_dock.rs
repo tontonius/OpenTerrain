@@ -1,6 +1,6 @@
 //! The editor's dock panels and their saved layout.
 
-use std::{fs, path::PathBuf, rc::Rc};
+use std::{fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::base::{LayoutDirection, ResizeHandleContext};
 use gpui_kit::component::button::Button;
@@ -11,10 +11,10 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::*;
 
-use crate::{Editor, project_panel::ProjectPanel, ui};
+use crate::{Editor, project_panel::{ProjectPanel, RecipesPanel}, ui};
 
 /// Bump this when the set of panels changes. Panel names are saved keys.
-const LAYOUT_VERSION: usize = 2;
+const LAYOUT_VERSION: usize = 4;
 
 const PANEL_GUTTER: Pixels = px(2.0);
 const PANEL_BORDER: Pixels = px(1.0);
@@ -313,7 +313,7 @@ fn valid_layout(state: &DockAreaState) -> bool {
         }
     }
     panels.sort_unstable();
-    panels == ["Inspector", "Map", "NodeGraph", "Preview", "Project"]
+    panels == ["Inspector", "Map", "NodeGraph", "Preview", "Project", "Samples"]
 }
 
 pub fn save(area: &Entity<DockArea>, cx: &App) {
@@ -334,6 +334,7 @@ pub fn save(area: &Entity<DockArea>, cx: &App) {
 pub fn build(
     editor: &Entity<Editor>,
     project: &Entity<ProjectPanel>,
+    registry: Arc<terrain_core::NodeRegistry>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockArea> {
@@ -347,6 +348,12 @@ pub fn build(
     let project_panel = project.downgrade();
     register_panel(cx, project.read(cx).panel_name(), move |_, _, _| {
         panel_handle(project_panel.upgrade().expect("editor retains its project panel"))
+    });
+
+    let recipes = cx.new(|cx| RecipesPanel::new(editor, registry, cx));
+    let recipes_panel = recipes.clone();
+    register_panel(cx, "Samples", move |_, _, _| {
+        panel_handle(recipes_panel.clone())
     });
 
     let editor_handle = editor.downgrade();
@@ -370,9 +377,11 @@ pub fn build(
             let tabs = |panel, cx: &App| DockLayout::tabs().panel_view(panel, cx);
             let center = tabs(pane(PaneKind::Preview, cx), cx).panel_view(pane(PaneKind::Map, cx), cx).active_index(0);
             area.set_center(center, window, cx);
+            let left = tabs(panel_handle(project.clone()), cx).panel_view(panel_handle(recipes.clone()), cx).active_index(0);
+            area.set_dock(DockPlacement::Left, left, window, cx);
+            area.set_dock_size(DockPlacement::Left, px(260.0), window, cx);
             for (placement, panel, size) in [
-                (DockPlacement::Left, panel_handle(project.clone()), 260.0),
-                (DockPlacement::Right, pane(PaneKind::Inspector, cx), 320.0),
+                                (DockPlacement::Right, pane(PaneKind::Inspector, cx), 320.0),
                 (DockPlacement::Bottom, pane(PaneKind::Graph, cx), 320.0),
             ] {
                 area.set_dock(placement, tabs(panel, cx), window, cx);

@@ -88,7 +88,7 @@ actions!(openterrain, [
 /// Work to do once unsaved changes are dealt with (see `Editor::confirm_discard`).
 type AfterSave = Box<dyn FnOnce(&mut Editor, &mut Window, &mut Context<Editor>)>;
 
-/// Sample projects, shown in the Project panel: (label, file relative to
+/// Bundled terrain recipes: (label, file relative to
 /// the repository).
 const SAMPLES: &[(&str, &str)] = &[
     ("Mesa", "assets/samples/mesa.jlterrain"),
@@ -514,7 +514,7 @@ impl Editor {
         let registry = Arc::new(terrain_nodes::registry());
         let editor_handle = cx.entity();
         let project_panel = cx.new(|cx| project_panel::ProjectPanel::new(&editor_handle, registry.clone(), cx));
-        let dock = editor_dock::build(&editor_handle, &project_panel, window, cx);
+        let dock = editor_dock::build(&editor_handle, &project_panel, registry.clone(), window, cx);
         cx.subscribe(&dock, |this, _, event: &DockEvent, cx| {
             if matches!(event, DockEvent::LayoutChanged) {
                 this.layout_save = Some(cx.spawn(async move |editor, cx| {
@@ -897,6 +897,19 @@ impl Editor {
         }
         self.confirm_discard(window, cx, Box::new(move |this, _, cx| {
             this.open_path(path, false, cx);
+        }));
+    }
+
+    /// Start an unsaved project from a bundled recipe.
+    fn request_recipe(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_discard(window, cx, Box::new(move |this, _, cx| {
+            match Project::load(&path, &this.registry) {
+                Ok((project, _)) => this.show_project(project, None, false, cx),
+                Err(error) => {
+                    this.error = Some(format!("Couldn't open recipe: {error}"));
+                    cx.notify();
+                }
+            }
         }));
     }
 
