@@ -96,6 +96,8 @@ the right, projects and render controls on the left.
   - scalar ports only connect when their units match;
   - shake a node while dragging it to lift it out of its chain (its
     neighbours reconnect);
+  - right-clicking a port opens a context menu (the app's own menus):
+    disconnect one or all of its links, or the junction commands;
   - junctions: "Gather into junction" on an output's right-click menu, or
     "Insert junction" on an input's; drop another output onto the pill to
     swap the source of everything downstream at once.

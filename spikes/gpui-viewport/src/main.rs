@@ -45,11 +45,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::AllAssets as AppAssets;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_node_graph::{AnchorMenuBuilder, NodeGraph, RoutingChanged};
+use gpui_node_graph::{NodeGraph, RoutingChanged};
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
@@ -326,8 +326,6 @@ struct Editor {
     /// `None` shows its heightfield (or colour map, or mask).
     viewed_output: Option<String>,
     preview_pinned: bool,
-    /// Ports offering junction commands, shared with the graph view's port menu.
-    junction_menu: Rc<RefCell<graph_view::JunctionMenu>>,
     controls: Vec<Control>,
 
     loaded: Option<Loaded>,
@@ -471,17 +469,13 @@ impl Editor {
         for nodes in node_categories.values_mut() {
             nodes.sort_by_cached_key(|(label, _)| label.to_lowercase());
         }
-        let junction_menu = Rc::new(RefCell::new(graph_view::JunctionMenu::default()));
         let graph_view = cx.new(|cx| {
-            let menu = junction_menu.clone();
             let mut view = NodeGraph::new(GraphState::default(), cx)
                 .with_catalog(catalog)
                 .with_port_type_style(graph_view::port_style)
                 .with_wire_drop_filter(graph_view::can_insert_on_wire)
-                .with_catalog_matcher(graph_view::catalog_score)
-                .with_anchor_menu_extras(AnchorMenuBuilder::new(move |port, direction| {
-                    menu.borrow().items(port, direction)
-                }));
+                .with_catalog_matcher(graph_view::catalog_score);
+            view.config.host_port_menu = true;
             view.config.compact_node_types = graph_view::compact_types(&registry);
             graph_view::configure(&mut view, defaults.graph);
             view
@@ -552,7 +546,6 @@ impl Editor {
             viewed: None,
             viewed_output: None,
             preview_pinned: false,
-            junction_menu,
             controls: Vec::new(),
             loaded: None,
             job: None,
@@ -665,7 +658,6 @@ impl Editor {
         self.viewed_output = None;
         self.selected = viewed.clone();
 
-        self.junction_menu.borrow_mut().update(&self.project.graph, &self.registry);
         let mut state = GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &self.registry))
             .unwrap_or_default();
         state.viewport = fit_graph(&self.project, (1000.0, 300.0));
@@ -791,7 +783,6 @@ impl Editor {
 
     /// Show the engine graph's current state in the graph pane.
     fn sync_graph(&mut self, cx: &mut Context<Self>) {
-        self.junction_menu.borrow_mut().update(&self.project.graph, &self.registry);
         let snap = graph_view::snapshot(&self.project.graph, &self.registry);
         self.graph_view.update(cx, |v, cx| {
             if let Err(e) = v.reconcile(snap, cx) {
@@ -856,7 +847,6 @@ impl Editor {
                 }
                 cx.notify();
             }
-            GraphEvent::AnchorCommand { port, command } => self.junction_command(port, command, cx),
             GraphEvent::NodeShaken { node } => {
                 let before = EditState::of(&self.project);
                 if self.project.graph.lift_out(&self.registry, node).unwrap_or(false) {
@@ -949,6 +939,85 @@ impl Editor {
             GraphEvent::Redo => self.undo(true, cx),
             _ => {}
         }
+    }
+
+    /// A port's right-click menu: what it is, the junction commands, and its
+    /// links to disconnect.
+    fn port_menu(&self, port: &str, mut menu: PopupMenu, editor: WeakEntity<Self>) -> PopupMenu {
+        let Some((node, direction, key)) = graph_view::parse_port(port) else { return menu };
+        let graph = &self.project.graph;
+        let title = |id: &str| {
+            graph.node(id).and_then(|n| self.registry.schema(&n.type_id)).map_or_else(|| id.to_string(), |s| s.label.clone())
+        };
+        let port_label = |id: &str, direction, key: &str| {
+            let ports = match direction {
+                PortDirection::Input => graph.input_ports(&self.registry, id).unwrap_or_default(),
+                PortDirection::Output => graph
+                    .node(id)
+                    .and_then(|n| self.registry.schema(&n.type_id))
+                    .map(|s| s.outputs.clone())
+                    .unwrap_or_default(),
+            };
+            ports.into_iter().find(|p| p.key == key).map_or_else(|| key.to_string(), |p| p.label)
+        };
+        menu = menu.label(format!("{} · {}", title(&node), port_label(&node, direction, &key)));
+
+        let commands = graph_view::junction_commands(graph, &self.registry, port);
+        for (label, command) in &commands {
+            let (editor, port, command) = (editor.clone(), port.to_string(), *command);
+            menu = menu.item(PopupMenuItem::new(*label).on_click(move |_, _, cx| {
+                let _ = editor.update(cx, |this, cx| this.junction_command(&port, command, cx));
+            }));
+        }
+
+        // Links as (target node, target port, row label).
+        let links: Vec<(String, String, String)> = match direction {
+            PortDirection::Input => graph
+                .link_into(&node, &key)
+                .map(|l| {
+                    let from = format!("Disconnect from {} · {}", title(&l.from.0), port_label(&l.from.0, PortDirection::Output, &l.from.1));
+                    (node.clone(), key.clone(), from)
+                })
+                .into_iter()
+                .collect(),
+            PortDirection::Output => graph
+                .links()
+                .iter()
+                .filter(|l| l.from.0 == node && l.from.1 == key)
+                .map(|l| {
+                    let to = format!("Disconnect {} · {}", title(&l.to.0), port_label(&l.to.0, PortDirection::Input, &l.to.1));
+                    (l.to.0.clone(), l.to.1.clone(), to)
+                })
+                .collect(),
+        };
+        if !links.is_empty() && !commands.is_empty() {
+            menu = menu.separator();
+        }
+        if links.len() > 1 {
+            let (editor, all) = (editor.clone(), links.iter().map(|(n, k, _)| (n.clone(), k.clone())).collect::<Vec<_>>());
+            menu = menu.item(PopupMenuItem::new("Disconnect all").on_click(move |_, _, cx| {
+                let _ = editor.update(cx, |this, cx| this.disconnect_inputs(&all, cx));
+            }));
+        }
+        for (to, to_port, label) in links {
+            let editor = editor.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let _ = editor.update(cx, |this, cx| this.disconnect_inputs(&[(to.clone(), to_port.clone())], cx));
+            }));
+        }
+        menu
+    }
+
+    /// Remove the links into these inputs, as one undo step.
+    fn disconnect_inputs(&mut self, inputs: &[(String, String)], cx: &mut Context<Self>) {
+        let before = EditState::of(&self.project);
+        for (node, key) in inputs {
+            self.project.graph.disconnect(node, key);
+        }
+        self.record("Disconnect", None, before);
+        self.sync_graph(cx);
+        self.evaluate(JobKind::Full, cx);
+        cx.notify();
     }
 
     /// "Gather into junction" on an output, "Insert junction" on an input.
@@ -1914,6 +1983,17 @@ impl Render for Editor {
                     .pb_1()
                     .child(self.graph_view.clone())
                     .children(self.render_eval_chip(p))
+                    .context_menu({
+                        let editor = cx.entity().downgrade();
+                        move |menu, _, cx| {
+                            let Some(editor) = editor.upgrade() else { return menu };
+                            let port = editor.read(cx).graph_view.read(cx).context_port();
+                            match port {
+                                Some(port) => editor.read(cx).port_menu(&port, menu, editor.downgrade()),
+                                None => menu,
+                            }
+                        }
+                    })
             }));
         let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
         // Output chips: which output of the viewed node is shown, when it

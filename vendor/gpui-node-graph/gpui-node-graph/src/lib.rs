@@ -325,8 +325,6 @@ pub enum AnchorMenuAction {
     RemoveConnection,
     RemoveBrokenConnections,
     Custom(Rc<dyn Fn()>),
-    /// Emit `GraphEvent::AnchorCommand` with this command for the menu's port.
-    Command(String),
 }
 
 impl std::fmt::Debug for AnchorMenuAction {
@@ -336,7 +334,6 @@ impl std::fmt::Debug for AnchorMenuAction {
             Self::RemoveConnection => formatter.write_str("RemoveConnection"),
             Self::RemoveBrokenConnections => formatter.write_str("RemoveBrokenConnections"),
             Self::Custom(_) => formatter.write_str("Custom(..)"),
-            Self::Command(command) => write!(formatter, "Command({command:?})"),
         }
     }
 }
@@ -349,15 +346,6 @@ pub struct AnchorMenuItem {
 }
 
 impl AnchorMenuItem {
-    /// A row that emits `GraphEvent::AnchorCommand { command, .. }` when chosen.
-    pub fn command(label: impl Into<String>, command: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            action: AnchorMenuAction::Command(command.into()),
-            enabled: true,
-        }
-    }
-
     pub fn action(label: impl Into<String>, on_select: impl Fn() + 'static) -> Self {
         Self {
             label: label.into(),
@@ -1186,6 +1174,10 @@ pub struct EditorConfig {
     pub catalog_descriptions: bool,
     pub catalog_on_port_drop: bool,
     pub wire_drop_insertion: bool,
+    /// The host shows port menus itself (e.g. with a context menu around the
+    /// view): a right-click on a port records it ([`NodeGraph::context_port`])
+    /// and lets the click through instead of opening the built-in menu.
+    pub host_port_menu: bool,
     /// Shaking a single dragged node emits `NodeShaken` (uncontrolled mode).
     pub shake_to_disconnect: bool,
     /// Node types drawn as a small pill: title only, no header or port labels,
@@ -1220,6 +1212,7 @@ impl Default for EditorConfig {
             catalog_descriptions: true,
             catalog_on_port_drop: false,
             wire_drop_insertion: false,
+            host_port_menu: false,
             shake_to_disconnect: false,
             compact_node_types: HashSet::new(),
             tint_port_types: false,
@@ -2175,6 +2168,10 @@ pub struct NodeGraph<
     /// The node being computed by the host and its progress 0..1: drawn with
     /// a moving shine and a progress line along its bottom edge.
     busy: Option<(N, f32)>,
+    /// With `host_port_menu`: the port under the last right-click, and where
+    /// that click was (so outer handlers of the same click keep it).
+    context_port: Option<P>,
+    context_click: Option<gpui::Point<Pixels>>,
     wire_drop_routes: Option<HashMap<C, Vec<core::Point>>>,
     resize: Option<ResizeDrag<N, P>>,
     panning: Option<core::Point>,
@@ -2193,7 +2190,6 @@ pub struct NodeGraph<
     node_type_registry_error: Option<RegistryError>,
     catalog_menu: Option<CatalogMenu<P>>,
     anchor_menu_builder: Option<AnchorMenuBuilder<P>>,
-    anchor_menu_extras: Option<AnchorMenuBuilder<P>>,
     anchor_menu: Option<ActiveAnchorMenu<P, C>>,
     catalog_scroll_handle: ScrollHandle,
     node_body_renderer: Option<Box<dyn NodeBodyRenderer<T, N, P, C>>>,
@@ -2283,6 +2279,8 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             catalog_matcher: None,
             wire_drop_target: None,
             busy: None,
+            context_port: None,
+            context_click: None,
             wire_drop_routes: None,
             resize: None,
             panning: None,
@@ -2301,7 +2299,6 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             node_type_registry_error: None,
             catalog_menu: None,
             anchor_menu_builder: None,
-            anchor_menu_extras: None,
             anchor_menu: None,
             catalog_scroll_handle: ScrollHandle::new(),
             node_body_renderer: None,
@@ -2436,18 +2433,31 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         self
     }
 
+    /// With `host_port_menu`: the port under the last right-click, if any.
+    pub fn context_port(&self) -> Option<P> {
+        self.context_port.clone()
+    }
+
+    /// With `host_port_menu`, record the port a right-click at `position` hit
+    /// (or none) and return true: the caller then lets the click through. An
+    /// inner handler's port wins over outer handlers of the same click.
+    fn record_context_port(&mut self, port: Option<P>, position: gpui::Point<Pixels>) -> bool {
+        if !self.config.host_port_menu {
+            return false;
+        }
+        if self.context_click != Some(position) || port.is_some() {
+            self.context_port = port;
+        }
+        self.context_click = Some(position);
+        true
+    }
+
     /// Mark the node the host is computing (and its progress 0..1), or none.
     pub fn set_busy_node(&mut self, busy: Option<(N, f32)>, cx: &mut Context<Self>) {
         if self.busy != busy {
             self.busy = busy;
             cx.notify();
         }
-    }
-
-    /// Rows put at the top of the built-in anchor menu, above its disconnect rows.
-    pub fn with_anchor_menu_extras(mut self, extras: AnchorMenuBuilder<P>) -> Self {
-        self.anchor_menu_extras = Some(extras);
-        self
     }
 
     pub fn set_anchor_menu_builder(
@@ -2523,25 +2533,17 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             .dangling_connections
             .iter()
             .any(|connection| connection.source == *port_id || connection.target == *port_id);
-        let mut items: Vec<_> = self
-            .anchor_menu_extras
-            .as_ref()
-            .map(|extras| extras.build(port_id, port.direction))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|item| (item, None))
-            .collect();
         if live.is_empty() && !has_broken {
-            return items;
+            return Vec::new();
         }
-        items.push((
+        let mut items = vec![(
             AnchorMenuItem {
                 label: "Disconnect all".into(),
                 action: AnchorMenuAction::RemoveConnections,
                 enabled: true,
             },
             None,
-        ));
+        )];
         if live.len() > 1 {
             items.extend(live.into_iter().map(|(label, connection_id)| {
                 (
@@ -5383,11 +5385,6 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         let specific_connection = match item.action {
             AnchorMenuAction::Custom(callback) => {
                 callback();
-                cx.notify();
-                return;
-            }
-            AnchorMenuAction::Command(command) => {
-                cx.emit(core::GraphEvent::AnchorCommand { port: menu.port, command });
                 cx.notify();
                 return;
             }
@@ -8277,6 +8274,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if this.record_context_port(Some(label_right_id.clone()), event.position) {
+                            return;
+                        }
                         cx.stop_propagation();
                         window.prevent_default();
                         this.focus(window, cx);
@@ -8341,6 +8341,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         cx.listener({
                             let id = id.clone();
                             move |this, event: &MouseDownEvent, window, cx| {
+                                if this.record_context_port(Some(id.clone()), event.position) {
+                                    return;
+                                }
                                 cx.stop_propagation();
                                 window.prevent_default();
                                 this.focus(window, cx);
@@ -8439,6 +8442,13 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if this.config.host_port_menu {
+                    let local = this.local_screen(event.position);
+                    let radius = this.graph.viewport.scale_length(world_right_theme.anchor.dot_size * 0.5);
+                    let port = this.port_at_screen(local, radius);
+                    this.record_context_port(port, event.position);
+                    return;
+                }
                             cx.stop_propagation();
                             window.prevent_default();
                             this.focus(window, cx);
@@ -9479,6 +9489,13 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if this.config.host_port_menu {
+                    let local = this.local_screen(event.position);
+                    let radius = this.graph.viewport.scale_length(root_right_theme.anchor.dot_size * 0.5);
+                    let port = this.port_at_screen(local, radius);
+                    this.record_context_port(port, event.position);
+                    return;
+                }
                 cx.stop_propagation();
                 window.prevent_default();
                 this.focus(window, cx);

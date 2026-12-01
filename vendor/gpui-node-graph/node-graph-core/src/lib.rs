@@ -342,11 +342,6 @@ pub enum GraphEvent<N: Eq + Hash, P, C: Eq + Hash, T> {
         source: P,
         target: P,
     },
-    /// A host-supplied anchor menu row (`AnchorMenuAction::Command`) was chosen.
-    AnchorCommand {
-        port: P,
-        command: String,
-    },
     ConnectionRemoved {
         id: C,
     },

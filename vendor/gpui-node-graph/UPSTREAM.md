@@ -46,8 +46,9 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
 - `compact_node_types`: node types drawn as pills (title only, no header
   accent or port labels, ports centred on the edges, the snapshot's size).
   Dropping a wire anywhere on a pill connects to its compatible port.
-- `with_anchor_menu_extras` and `AnchorMenuAction::Command`: host rows at the
-  top of the built-in port menu; choosing one emits `AnchorCommand`.
+- `host_port_menu`: a right-click on a port records it (`context_port`)
+  and lets the click through, so the host can show its own context menu
+  instead of the built-in anchor menu.
 - `set_busy_node`: the host marks the node it is computing; it gets a moving
   shine and a progress line along its bottom edge.
 

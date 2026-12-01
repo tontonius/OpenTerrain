@@ -13,7 +13,7 @@ use gpui_node_graph::core::{
     Connection, GraphSnapshot, GraphState, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
 };
 use gpui_node_graph::style::{Color, DotShape, NodeGraphTheme};
-use gpui_node_graph::{AnchorMenuItem, CatalogPort, NodeCatalogItem, NodeGraph, PortTypeStyle, RoutingMode};
+use gpui_node_graph::{CatalogPort, NodeCatalogItem, NodeGraph, PortTypeStyle, RoutingMode};
 use terrain_core::node::PortDef;
 use terrain_core::node::PortType;
 use terrain_core::{FieldUnit, Graph, NodeRegistry};
@@ -201,45 +201,28 @@ pub fn compact_types(registry: &NodeRegistry) -> HashSet<String> {
 pub const GATHER_INTO_JUNCTION: &str = "gather-into-junction";
 pub const INSERT_JUNCTION: &str = "insert-junction";
 
-/// Which ports offer the junction commands in their right-click menu,
-/// refreshed whenever the graph is synced.
-#[derive(Default)]
-pub struct JunctionMenu {
-    gather: HashSet<String>,
-    insert: HashSet<String>,
-}
-
-impl JunctionMenu {
-    pub fn update(&mut self, graph: &Graph, registry: &NodeRegistry) {
-        self.gather.clear();
-        self.insert.clear();
-        for n in graph.nodes().filter(|n| !is_junction(&n.type_id)) {
-            let Some(schema) = registry.schema(&n.type_id) else { continue };
-            for port in &schema.outputs {
-                if terrain_core::graph::junction_type(port.ty, port.unit).is_some() {
-                    self.gather.insert(port_id(&n.id, PortDirection::Output, &port.key));
-                }
-            }
-        }
-        for link in graph.links() {
-            let into_junction = graph.node(&link.to.0).is_some_and(|n| is_junction(&n.type_id));
-            let from_junction = graph.node(&link.from.0).is_some_and(|n| is_junction(&n.type_id));
-            if !into_junction && !from_junction {
-                self.insert.insert(port_id(&link.to.0, PortDirection::Input, &link.to.1));
-            }
-        }
+/// The junction commands a port's menu offers, as (label, command):
+/// gathering on an output whose type has a junction, inserting on a linked
+/// input; neither on or next to a junction.
+pub fn junction_commands(graph: &Graph, registry: &NodeRegistry, port: &str) -> Vec<(&'static str, &'static str)> {
+    let Some((node, direction, key)) = parse_port(port) else { return Vec::new() };
+    let junction = |id: &str| graph.node(id).is_some_and(|n| is_junction(&n.type_id));
+    if junction(&node) {
+        return Vec::new();
     }
-
-    pub fn items(&self, port: &String, direction: PortDirection) -> Vec<AnchorMenuItem> {
-        match direction {
-            PortDirection::Output if self.gather.contains(port) => {
-                vec![AnchorMenuItem::command("Gather into junction", GATHER_INTO_JUNCTION)]
-            }
-            PortDirection::Input if self.insert.contains(port) => {
-                vec![AnchorMenuItem::command("Insert junction", INSERT_JUNCTION)]
-            }
-            _ => Vec::new(),
+    match direction {
+        PortDirection::Output => {
+            let gatherable = graph
+                .node(&node)
+                .and_then(|n| registry.schema(&n.type_id))
+                .and_then(|s| s.output(&key))
+                .is_some_and(|p| terrain_core::graph::junction_type(p.ty, p.unit).is_some());
+            if gatherable { vec![("Gather into junction", GATHER_INTO_JUNCTION)] } else { Vec::new() }
         }
+        PortDirection::Input => match graph.link_into(&node, &key) {
+            Some(link) if !junction(&link.from.0) => vec![("Insert junction", INSERT_JUNCTION)],
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -545,9 +528,9 @@ mod tests {
         assert_eq!((input.position.x, output.position.x), (200.0, 200.0 + PILL.width));
         assert_eq!(input.position.y, PILL.height * 0.5);
 
-        let mut menu = JunctionMenu::default();
-        menu.update(&graph, &registry);
-        let has = |node: &str, direction, key: &str| !menu.items(&port_id(node, direction, key), direction).is_empty();
+        let has = |node: &str, direction, key: &str| {
+            !junction_commands(&graph, &registry, &port_id(node, direction, key)).is_empty()
+        };
         assert!(has(&source, PortDirection::Output, "out"));
         assert!(!has(&junction, PortDirection::Output, "out"), "no junction on a junction");
         assert!(!has(&target, PortDirection::Input, "in"), "already fed by a junction");
