@@ -16,6 +16,7 @@
 //! evaluation device.
 
 mod curve_edit;
+mod editor_dock;
 mod cursor;
 mod graph_view;
 mod job;
@@ -348,6 +349,10 @@ struct Editor {
     project_panel: Entity<project_panel::ProjectPanel>,
     /// Window title and edited mark last set.
     shown_title: Option<(String, bool)>,
+    /// A dock panel is being dragged (the viewport stands aside).
+    panel_drag: bool,
+    /// Spike: the panes in a dock (`OT_DOCK=1`).
+    dock: Option<(Entity<gpui_kit::component::dock::DockArea>, Rc<gpui_kit::component::dock::DockSkin>)>,
     history: History,
     clock: Instant,
     graph_view: Entity<NodeGraph<Kind>>,
@@ -585,6 +590,8 @@ impl Editor {
             recent: recent::Recent::load(),
             project_panel,
             shown_title: None,
+            dock: None,
+            panel_drag: false,
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
             clock: Instant::now(),
             graph_view,
@@ -605,6 +612,9 @@ impl Editor {
         };
         if editor.bench.is_none() {
             store::open(&editor.cache);
+        }
+        if std::env::var_os("OT_DOCK").is_some() {
+            editor.dock = Some(editor_dock::build(&cx.entity(), window, cx));
         }
         // The last project worked on, else the first sample.
         let last = editor.recent.projects.first().map(|r| r.path.clone()).filter(|p| p.exists());
@@ -1837,31 +1847,16 @@ impl Editor {
     }
 }
 
-impl Render for Editor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = (format!("{} — OpenTerrain", self.project_label()), self.is_modified());
-        if self.shown_title.as_ref() != Some(&title) {
-            window.set_window_title(&title.0);
-            window.set_window_edited(title.1);
-            self.shown_title = Some(title);
-        }
-        self.water_controls.sync(self.project.water_appearance, window, cx);
+impl Editor {
+    /// A pane collapsed in the classic layout (the dock collapses its own).
+    fn pane_hidden(&self, pane: Pane) -> bool {
+        self.dock.is_none() && self.workspace.hidden(pane)
+    }
+
+    /// The editor's panes, each filling whatever holds it.
+    fn render_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Panes {
         let p = ui::palette(cx);
         let preferences = self.preferences.read(cx).values;
-        let window_size = window.viewport_size();
-        let docks = self.workspace.sizes(f32::from(window_size.width), f32::from(window_size.height));
-        if self.spinning {
-            let now = Instant::now();
-            if let Some(last) = self.last_spin {
-                self.camera.yaw += (now - last).as_secs_f32() * 0.3;
-            }
-            self.last_spin = Some(now);
-            window.request_animation_frame();
-        } else {
-            self.last_spin = None;
-        }
-        self.step_snap(window);
-
         let mut lighting = self.lighting(cx);
         // OT_BENCH_SUN=1: sweep the sun every frame (recomputes the shadow map).
         if let Some(started) = self.bench.as_ref().and_then(|b| b.started)
@@ -1871,25 +1866,6 @@ impl Render for Editor {
         }
         let camera = self.camera;
         let stats = self.renderer.borrow().stats;
-        let interval_ms = stats.interval.as_secs_f32() * 1000.0;
-        if interval_ms > 0.0 && interval_ms < 200.0 {
-            self.avg_interval =
-                if self.avg_interval == 0.0 { interval_ms } else { self.avg_interval * 0.9 + interval_ms * 0.1 };
-        }
-        if let Some(bench) = &mut self.bench {
-            let now = Instant::now();
-            let started = *bench.started.get_or_insert(now);
-            // Skip the first half second while the window settles.
-            if (now - started).as_secs_f32() > 0.5 && interval_ms > 0.0 {
-                bench.intervals_ms.push(interval_ms);
-                bench.cpu_ms.push(stats.cpu.as_secs_f32() * 1000.0);
-            }
-            if (now - started).as_secs_f32() > bench.seconds + 0.5 && !bench.intervals_ms.is_empty() {
-                bench.report(stats.size, self.res, stats.render.triangles);
-                self.bench = None;
-                cx.quit();
-            }
-        }
         let fps = if self.spinning && self.avg_interval > 0.0 { 1000.0 / self.avg_interval } else { 0.0 };
         let title = |id: &str| {
             self.project
@@ -1941,13 +1917,27 @@ impl Render for Editor {
 
         let renderer = self.renderer.clone();
         let editor = cx.entity().downgrade();
+        // While a dock panel is dragged, the native view (which takes every
+        // mouse press and release over it) stands aside so the dock can take
+        // the drop; the drag is noticed by type, so scrubbing a number keeps
+        // the terrain on screen.
+        if !cx.has_active_drag() {
+            self.panel_drag = false;
+        }
         let viewport = div()
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .child(self.native.clone())
+            .bg(rgb(p.canvas))
+            .on_drag_move::<gpui_kit::component::dock::DragPanel>(cx.listener(|this, _, _, cx| {
+                if !this.panel_drag {
+                    this.panel_drag = true;
+                    cx.notify();
+                }
+            }))
+            .children((!self.panel_drag).then(|| self.native.clone()))
             .child(
                 div()
                     .id("viewport-input")
@@ -2040,10 +2030,8 @@ impl Render for Editor {
         };
 
         let project_side = ui::pane(p)
-            .flex_shrink_0()
-            .w(px(docks.project))
-            .h_full()
-            .child(if self.workspace.hidden(Pane::Projects) {
+            .size_full()
+            .child(if self.pane_hidden(Pane::Projects) {
                 div()
                     .flex()
                     .flex_col()
@@ -2058,10 +2046,8 @@ impl Render for Editor {
             });
 
         let inspector_side = ui::pane(p)
-            .flex_shrink_0()
-            .w(px(docks.inspector))
-            .h_full()
-            .child(if self.workspace.hidden(Pane::Inspector) {
+            .size_full()
+            .child(if self.pane_hidden(Pane::Inspector) {
                 div().flex().justify_center().pt_2().child(self.pane_toggle(Pane::Inspector, cx)).into_any_element()
             } else {
                 self.render_settings(window, cx).into_any_element()
@@ -2070,9 +2056,7 @@ impl Render for Editor {
         let graph = ui::pane(p)
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .h(px(docks.graph))
-            .w_full()
+            .size_full()
             .child(
                 div()
                     .h(px(workspace::GRAPH_RAIL - 2.0))
@@ -2088,14 +2072,14 @@ impl Render for Editor {
                             .min_w_0()
                             .gap_2()
                             .child(ui::section("Node Graph", p).text_ellipsis())
-                            .children((!self.workspace.hidden(Pane::Graph)).then(|| self.browse_nodes())),
+                            .children((!self.pane_hidden(Pane::Graph)).then(|| self.browse_nodes())),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
-                            .children((!self.workspace.hidden(Pane::Graph)).then(|| {
+                            .children((!self.pane_hidden(Pane::Graph)).then(|| {
                                 ui::button("add-node")
                                     .ghost()
                                     .icon(IconName::Plus)
@@ -2108,7 +2092,7 @@ impl Render for Editor {
                             .child(self.pane_toggle(Pane::Graph, cx)),
                     ),
             )
-            .children((!self.workspace.hidden(Pane::Graph)).then(|| {
+            .children((!self.pane_hidden(Pane::Graph)).then(|| {
                 div()
                     .relative()
                     .flex()
@@ -2194,33 +2178,101 @@ impl Render for Editor {
                 self.preview_pinned,
             ));
         let preview = ui::pane(p)
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
             .child(preview_bar)
             // The AppKit surface has a rectangular clip. Keep it inside the card's rounded corners.
             .child(div().flex().flex_col().flex_1().min_h_0().px_1().pb_1().child(viewport));
+        Panes { project: project_side, inspector: inspector_side, graph, preview }
+    }
+
+    /// One pane, for the dock.
+    fn pane_element(&mut self, kind: editor_dock::PaneKind, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let panes = self.render_panes(window, cx);
+        match kind {
+            editor_dock::PaneKind::Preview => panes.preview,
+            editor_dock::PaneKind::Graph => panes.graph,
+            editor_dock::PaneKind::Project => panes.project,
+            editor_dock::PaneKind::Inspector => panes.inspector,
+        }
+        .into_any_element()
+    }
+}
+
+/// The editor's four panes.
+struct Panes {
+    project: Div,
+    inspector: Div,
+    graph: Div,
+    preview: Div,
+}
+
+impl Render for Editor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = (format!("{} — OpenTerrain", self.project_label()), self.is_modified());
+        if self.shown_title.as_ref() != Some(&title) {
+            window.set_window_title(&title.0);
+            window.set_window_edited(title.1);
+            self.shown_title = Some(title);
+        }
+        self.water_controls.sync(self.project.water_appearance, window, cx);
+        let window_size = window.viewport_size();
+        let docks = self.workspace.sizes(f32::from(window_size.width), f32::from(window_size.height));
+        if self.spinning {
+            let now = Instant::now();
+            if let Some(last) = self.last_spin {
+                self.camera.yaw += (now - last).as_secs_f32() * 0.3;
+            }
+            self.last_spin = Some(now);
+            window.request_animation_frame();
+        } else {
+            self.last_spin = None;
+        }
+        self.step_snap(window);
+
+        let stats = self.renderer.borrow().stats;
+        let interval_ms = stats.interval.as_secs_f32() * 1000.0;
+        if interval_ms > 0.0 && interval_ms < 200.0 {
+            self.avg_interval =
+                if self.avg_interval == 0.0 { interval_ms } else { self.avg_interval * 0.9 + interval_ms * 0.1 };
+        }
+        if let Some(bench) = &mut self.bench {
+            let now = Instant::now();
+            let started = *bench.started.get_or_insert(now);
+            // Skip the first half second while the window settles.
+            if (now - started).as_secs_f32() > 0.5 && interval_ms > 0.0 {
+                bench.intervals_ms.push(interval_ms);
+                bench.cpu_ms.push(stats.cpu.as_secs_f32() * 1000.0);
+            }
+            if (now - started).as_secs_f32() > bench.seconds + 0.5 && !bench.intervals_ms.is_empty() {
+                bench.report(stats.size, self.res, stats.render.triangles);
+                self.bench = None;
+                cx.quit();
+            }
+        }
+        let p = ui::palette(cx);
+        let frame = div().size_full().p(px(workspace::WORKSPACE_INSET)).bg(rgb(p.workspace));
+        if let Some((dock, _)) = &self.dock {
+            return frame.child(dock.clone());
+        }
+        let panes = self.render_panes(window, cx);
         let centre = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .child(preview)
+            .child(div().flex_1().min_h_0().child(panes.preview))
             .child(self.pane_handle(Pane::Graph, docks.graph, cx))
-            .child(graph);
-
-        div()
+            .child(div().flex_shrink_0().h(px(docks.graph)).w_full().child(panes.graph));
+        frame
             .flex()
-            .size_full()
-            .p(px(workspace::WORKSPACE_INSET))
-            .bg(rgb(p.workspace))
-            .child(project_side)
+            .child(div().flex_shrink_0().w(px(docks.project)).h_full().child(panes.project))
             .child(self.pane_handle(Pane::Projects, docks.project, cx))
             .child(centre)
             .child(self.pane_handle(Pane::Inspector, docks.inspector, cx))
-            .child(inspector_side)
+            .child(div().flex_shrink_0().w(px(docks.inspector)).h_full().child(panes.inspector))
     }
 }
 
