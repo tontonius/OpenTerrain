@@ -1,9 +1,7 @@
 //! The Project panel: the open project, recent projects and the samples,
 //! each with a thumbnail made from the preview saved in the project file.
 //!
-//! A view of its own (so it can become a dock panel later) that reads the
-//! editor's state and calls back into it; the editor owns the project, the
-//! files and the recent list.
+//! The editor owns the project, the files and the recent list.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,14 +9,14 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use terrain_core::{NodeRegistry, Project, ProjectPreview, World};
 
 use crate::Editor;
 use crate::ui::{self, Palette};
-use crate::workspace::Pane;
 
 /// Thumbnail sizes, in points.
 const CURRENT_THUMB: f32 = 56.0;
@@ -32,14 +30,23 @@ struct FileInfo {
 pub struct ProjectPanel {
     editor: WeakEntity<Editor>,
     registry: Arc<NodeRegistry>,
+    focus: FocusHandle,
+    _observe: Subscription,
     files: HashMap<PathBuf, FileInfo>,
     /// The open project's thumbnail, made from its preview in memory.
     current: Option<(ProjectPreview, Option<Arc<Image>>)>,
 }
 
 impl ProjectPanel {
-    pub fn new(editor: WeakEntity<Editor>, registry: Arc<NodeRegistry>) -> Self {
-        Self { editor, registry, files: HashMap::new(), current: None }
+    pub fn new(editor: &Entity<Editor>, registry: Arc<NodeRegistry>, cx: &mut Context<Self>) -> Self {
+        Self {
+            editor: editor.downgrade(),
+            registry,
+            focus: cx.focus_handle(),
+            _observe: cx.observe(editor, |_, _, cx| cx.notify()),
+            files: HashMap::new(),
+            current: None,
+        }
     }
 
     /// Read `path` again next time it is shown (it was just saved).
@@ -66,6 +73,45 @@ impl ProjectPanel {
     }
 }
 
+impl EventEmitter<PanelEvent> for ProjectPanel {}
+
+impl Focusable for ProjectPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for ProjectPanel {
+    fn panel_name(&self) -> &'static str {
+        "Project"
+    }
+
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Panel for ProjectPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().text_xs().child("Project")
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+
+    fn toolbar_buttons(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<Vec<Button>> {
+        let editor = &self.editor;
+        Some(vec![
+            icon_button("new-project", IconName::Plus, "New project (⌘N)", editor, Editor::new_project),
+            icon_button("open-project", IconName::FolderOpen, "Open project (⌘O)", editor, Editor::open_dialog),
+            icon_button("open-settings", IconName::Settings, "Settings (⌘,)", editor, |e, window, cx| {
+                crate::preferences_view::open(e.preferences_view.clone(), window, cx);
+            }),
+        ])
+    }
+}
+
 impl Render for ProjectPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
@@ -83,40 +129,6 @@ impl Render for ProjectPanel {
         };
         let current_thumb = self.current_thumb(preview.as_ref(), &world);
         let weak = self.editor.clone();
-
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(ui::section("Project", p))
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(icon_button("new-project", IconName::Plus, "New project (⌘N)", &weak, |e, window, cx| {
-                        e.new_project(window, cx)
-                    }))
-                    .child(icon_button(
-                        "open-project",
-                        IconName::FolderOpen,
-                        "Open project (⌘O)",
-                        &weak,
-                        |e, window, cx| e.open_dialog(window, cx),
-                    ))
-                    .child(icon_button("open-settings", IconName::Settings, "Settings (⌘,)", &weak, |e, window, cx| {
-                        crate::preferences_view::open(e.preferences_view.clone(), window, cx)
-                    }))
-                    .child(icon_button(
-                        "hide-projects",
-                        IconName::PanelLeftClose,
-                        "Hide Project sidebar",
-                        &weak,
-                        |e, _, cx| {
-                            e.workspace.toggle(Pane::Projects);
-                            e.save_workspace(cx);
-                        },
-                    )),
-            );
 
         let location = path.as_deref().and_then(Path::parent).map(short_folder);
         let file_name = path
@@ -212,7 +224,6 @@ impl Render for ProjectPanel {
             .p_4()
             .overflow_y_scroll()
             .text_color(rgb(p.text))
-            .child(header)
             .child(current)
             .when(!recent_rows.is_empty(), |panel| {
                 panel.child(
@@ -228,7 +239,7 @@ impl Render for ProjectPanel {
 
 type EditorCall = fn(&mut Editor, &mut Window, &mut Context<Editor>);
 
-fn icon_button(id: &'static str, icon: IconName, tip: &'static str, editor: &WeakEntity<Editor>, call: EditorCall) -> impl IntoElement {
+fn icon_button(id: &'static str, icon: IconName, tip: &'static str, editor: &WeakEntity<Editor>, call: EditorCall) -> Button {
     let editor = editor.clone();
     ui::button(id).ghost().icon(icon).accessibility_label(tip).tooltip(tip).on_click(move |_, window, cx| {
         let _ = editor.update(cx, |e, cx| call(e, window, cx));

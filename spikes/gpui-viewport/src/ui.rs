@@ -24,7 +24,7 @@ pub struct Palette {
     pub scrub_track: u32,
     pub scrub_track_pressed: u32,
     pub scrub_fill: u32,
-    pane_border: u32,
+    pub scrub_value: u32,
     popup_hover: u32,
     control: u32,
     pub hover: u32,
@@ -35,37 +35,36 @@ pub struct Palette {
     primary_active: u32,
 }
 
-// Neutral surfaces and foreground roles follow the shadcn Neutral palette,
-// with separate surface levels for the terrain editor and its graph.
+// Keep the panel, graph and editing surfaces on nearby neutral levels.
 const DARK: Palette = Palette {
-    panel: 0x171717,
-    canvas: 0x0f0f0f,
-    workspace: 0x101010,
-    border: 0x333333,
-    popup: 0x282828,
-    popup_border: 0x454545,
-    text: 0xfafafa,
-    muted: 0xa3a3a3,
-    accent: 0xe5e5e5,
+    panel: 0x2d2d2d,
+    canvas: 0x242424,
+    workspace: 0x191919,
+    border: 0x414141,
+    popup: 0x363636,
+    popup_border: 0x515151,
+    text: 0xe9e9e9,
+    muted: 0xb1b1b1,
+    accent: 0xd0d0d0,
     error: 0xff9992,
-    scrub_track: 0x383838,
-    scrub_track_pressed: 0x262626,
-    scrub_fill: 0x41679d,
-    pane_border: 0x292929,
-    popup_hover: 0x3a3a3a,
-    control: 0x202020,
-    hover: 0x262626,
-    selected: 0x363636,
-    selected_text: 0xfafafa,
-    primary_text: 0x171717,
-    primary_hover: 0xf5f5f5,
-    primary_active: 0xd4d4d4,
+    scrub_track: 0x494949,
+    scrub_track_pressed: 0x3f3f3f,
+    scrub_fill: 0x3e5e87,
+    scrub_value: 0xdadada,
+    popup_hover: 0x484848,
+    control: 0x353535,
+    hover: 0x3c3c3c,
+    selected: 0x4a4a4a,
+    selected_text: 0xe9e9e9,
+    primary_text: 0x252525,
+    primary_hover: 0xe1e1e1,
+    primary_active: 0xbdbdbd,
 };
 
 const LIGHT: Palette = Palette {
     panel: 0xfafafa,
     canvas: 0xf0f0f0,
-    workspace: 0xececec,
+    workspace: 0xe7e7e7,
     border: 0xe0e0e0,
     popup: 0xffffff,
     popup_border: 0xe0e0e0,
@@ -76,7 +75,7 @@ const LIGHT: Palette = Palette {
     scrub_track: 0xe5e5e5,
     scrub_track_pressed: 0xcdcdcd,
     scrub_fill: 0xa8c6f2,
-    pane_border: 0xd9d9d9,
+    scrub_value: 0x353535,
     popup_hover: 0xebebeb,
     control: 0xf5f5f5,
     hover: 0xebebeb,
@@ -89,10 +88,6 @@ const LIGHT: Palette = Palette {
 
 pub fn palette(cx: &App) -> Palette {
     if cx.theme().is_dark() { DARK } else { LIGHT }
-}
-
-pub fn pane(p: Palette) -> Div {
-    div().bg(rgb(p.panel)).rounded(px(12.0)).border_1().border_color(rgb(p.pane_border)).overflow_hidden()
 }
 
 fn appearance_mode(appearance: ThemePreference, window: &Window) -> ThemeMode {
@@ -135,6 +130,10 @@ pub fn apply_appearance(appearance: ThemePreference, window: &Window, cx: &mut A
         colors.accent_foreground = rgb(p.text).into();
         colors.muted_foreground = rgb(p.muted).into();
         colors.border = rgb(p.border).into();
+        colors.tab_bar = rgb(p.panel).into();
+        colors.tab_active = rgb(p.selected).into();
+        colors.tab_active_foreground = rgb(p.text).into();
+        colors.tab_foreground = rgb(p.muted).into();
         colors.input = rgb(p.border).into();
         colors.ring = rgb(p.accent).into();
         colors.button = rgb(p.control).into();

@@ -10,6 +10,7 @@ use objc2_app_kit::NSCursor;
 
 use crate::ui;
 
+const CONTROL_HEIGHT: Pixels = px(19.0);
 const SCRUB_PIXELS: f64 = 240.0;
 const FINE_SPEED: f64 = 0.1;
 
@@ -263,7 +264,7 @@ impl Render for NumberField {
         let reset_slot = div().w(px(28.0)).flex_shrink_0();
         let row = div().flex().w_full().items_center().gap_1();
         let control = div()
-            .h(px(30.0))
+            .h(CONTROL_HEIGHT)
             .flex_1()
             .min_w_0()
             .rounded_md()
@@ -289,7 +290,7 @@ impl Render for NumberField {
                             .child(
                                 Input::new(input)
                                     .appearance(false)
-                                    .small()
+                                    .xsmall()
                                     .w_full()
                                     .aria_label(self.label.clone())
                                     .suffix(div().text_xs().text_color(rgb(p.muted)).child(self.unit.clone())),
@@ -323,7 +324,7 @@ impl Render for NumberField {
             let label = format!("Reset {} to default", self.label);
             ui::button("reset-number")
                 .ghost()
-                .size(px(28.0))
+                .size(CONTROL_HEIGHT)
                 .icon(IconName::RotateCcw)
                 .accessibility_label(label.clone())
                 .tooltip(label)
@@ -359,9 +360,10 @@ impl Render for NumberField {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .text_sm()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
                         .child(div().min_w_0().text_ellipsis().child(self.label.clone()))
-                        .child(div().flex_shrink_0().font_family("Menlo").text_xs().child(value_text)),
+                        .child(div().flex_shrink_0().text_color(rgb(p.scrub_value)).child(value_text)),
                 )
                 .on_mouse_down(
                     MouseButton::Left,

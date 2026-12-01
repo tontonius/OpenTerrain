@@ -16,8 +16,8 @@
 //! evaluation device.
 
 mod curve_edit;
-mod editor_dock;
 mod cursor;
+mod editor_dock;
 mod graph_view;
 mod job;
 mod mask_view;
@@ -35,8 +35,6 @@ mod store;
 mod ui;
 mod viewport_toolbar;
 mod water_appearance_view;
-mod workspace;
-mod workspace_ui;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -47,9 +45,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::AllAssets as AppAssets;
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, DragPanel};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, IconName};
+use gpui_kit::component::{Disableable as _, Icon, IconName, TitleBar};
 use gpui_kit::*;
 use gpui_node_graph::{NodeGraph, RoutingChanged};
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
@@ -69,16 +68,18 @@ use preferences_view::{OpenPreferences, PreferencesView};
 use number_field::{NumberEdit, NumberField, NumberRange};
 use renderer::Renderer;
 use water_appearance_view::WaterAppearanceControls;
-use workspace::{Pane, WorkspaceLayout};
-use workspace_ui::PaneResize;
 
 const ADD_NODE_KEYS: [&str; 2] = ["shift-a", "tab"];
 const SETTINGS_KEY: &str = "cmd-,";
+const EDITOR_TITLE_BAR_HEIGHT: Pixels = px(32.0);
 /// How long an evaluation runs before the graph's status chip shows it, so
 /// quick ones don't flicker.
 const CHIP_DELAY: Duration = Duration::from_millis(150);
 
-actions!(openterrain, [NewProject, OpenProject, SaveProject, SaveProjectAs, Undo, Redo, Quit]);
+actions!(openterrain, [
+    NewProject, OpenProject, SaveProject, SaveProjectAs, Undo, Redo, Quit,
+    ToggleLeftDock, ToggleRightDock, ToggleBottomDock,
+]);
 
 /// Work to do once unsaved changes are dealt with (see `Editor::confirm_discard`).
 type AfterSave = Box<dyn FnOnce(&mut Editor, &mut Window, &mut Context<Editor>)>;
@@ -303,8 +304,6 @@ enum JobKind {
 struct Editor {
     preferences: Entity<PreferenceStore>,
     preferences_view: Entity<PreferencesView>,
-    workspace: WorkspaceLayout,
-    workspace_resize: Option<PaneResize>,
     renderer: Rc<RefCell<Renderer>>,
     native: NativeView,
     _ns_view: Retained<NSView>,
@@ -351,8 +350,8 @@ struct Editor {
     shown_title: Option<(String, bool)>,
     /// A dock panel is being dragged (the viewport stands aside).
     panel_drag: bool,
-    /// Spike: the panes in a dock (`OT_DOCK=1`).
-    dock: Option<(Entity<gpui_kit::component::dock::DockArea>, Rc<gpui_kit::component::dock::DockSkin>)>,
+    dock: Entity<DockArea>,
+    layout_save: Option<Task<()>>,
     history: History,
     clock: Instant,
     graph_view: Entity<NodeGraph<Kind>>,
@@ -482,12 +481,6 @@ impl Editor {
             ui::sync_appearance(this.preferences.read(cx).values.appearance.theme, window, cx);
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() {
-                this.finish_workspace_resize(cx);
-            }
-        })
-        .detach();
         // SAFETY: the view is live and in no other view hierarchy.
         let native = unsafe { NativeView::new(ptr, window, cx) }.expect("native views need macOS");
         native.set_background(rgb(0xb8cce4), cx);
@@ -500,6 +493,9 @@ impl Editor {
         native.reserve_action::<Undo>();
         native.reserve_action::<Redo>();
         native.reserve_action::<Quit>();
+        native.reserve_action::<ToggleLeftDock>();
+        native.reserve_action::<ToggleRightDock>();
+        native.reserve_action::<ToggleBottomDock>();
 
         let number = |label, unit, range, default, cx: &mut Context<Self>| {
             let field = cx.new(|cx| NumberField::new(label, unit, range, default, default, cx));
@@ -508,8 +504,24 @@ impl Editor {
         };
 
         let registry = Arc::new(terrain_nodes::registry());
-        let editor_handle = cx.entity().downgrade();
-        let project_panel = cx.new(|_| project_panel::ProjectPanel::new(editor_handle, registry.clone()));
+        let editor_handle = cx.entity();
+        let project_panel = cx.new(|cx| project_panel::ProjectPanel::new(&editor_handle, registry.clone(), cx));
+        let dock = editor_dock::build(&editor_handle, &project_panel, window, cx);
+        cx.subscribe(&dock, |this, _, event: &DockEvent, cx| {
+            if matches!(event, DockEvent::LayoutChanged) {
+                this.layout_save = Some(cx.spawn(async move |editor, cx| {
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    let _ = editor.update(cx, |editor, cx| editor_dock::save(&editor.dock, cx));
+                }));
+            }
+        })
+        .detach();
+        cx.on_app_quit(|this, cx| {
+            this.layout_save = None;
+            editor_dock::save(&this.dock, cx);
+            std::future::ready(())
+        })
+        .detach();
         let catalog = graph_view::catalog(&registry);
         let mut node_categories = BTreeMap::<_, Vec<_>>::new();
         for item in &catalog {
@@ -554,8 +566,6 @@ impl Editor {
         let mut editor = Self {
             preferences,
             preferences_view,
-            workspace: defaults.workspace,
-            workspace_resize: None,
             spinning: bench.is_some(),
             bench,
             renderer: Rc::new(RefCell::new(renderer)),
@@ -590,7 +600,8 @@ impl Editor {
             recent: recent::Recent::load(),
             project_panel,
             shown_title: None,
-            dock: None,
+            dock,
+            layout_save: None,
             panel_drag: false,
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
             clock: Instant::now(),
@@ -612,9 +623,6 @@ impl Editor {
         };
         if editor.bench.is_none() {
             store::open(&editor.cache);
-        }
-        if std::env::var_os("OT_DOCK").is_some() {
-            editor.dock = Some(editor_dock::build(&cx.entity(), window, cx));
         }
         // The last project worked on, else the first sample.
         let last = editor.recent.projects.first().map(|r| r.path.clone()).filter(|p| p.exists());
@@ -1652,7 +1660,7 @@ impl Editor {
 }
 
 impl Editor {
-    fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let mut panel = div()
             .id("settings")
@@ -1666,16 +1674,7 @@ impl Editor {
             .overflow_y_scroll()
             .text_color(rgb(p.text));
         let Some(node) = self.selected.as_ref().and_then(|id| self.project.graph.node(id)).cloned() else {
-            return panel
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(ui::section("Inspector", p))
-                        .child(self.pane_toggle(Pane::Inspector, cx)),
-                )
-                .child(ui::section("Select a node to edit its settings.", p));
+            return panel.child(div().text_sm().text_color(rgb(p.muted)).child("Select a node to edit its settings."));
         };
         let schema = self.registry.schema(&node.type_id);
         panel = panel
@@ -1686,18 +1685,10 @@ impl Editor {
                     .gap_1()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(schema.map_or(node.type_id.clone(), |s| s.label.clone())),
-                            )
-                            .child(self.pane_toggle(Pane::Inspector, cx)),
+                            .min_w_0()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(schema.map_or(node.type_id.clone(), |s| s.label.clone())),
                     )
                     .child(
                         div()
@@ -1712,6 +1703,7 @@ impl Editor {
                     .map(|s| div().text_xs().text_color(rgb(p.muted)).child(s.description.clone())),
             )
             .child(ui::divider(p));
+        let mut controls = div().flex().flex_col().gap_1p5();
         for (i, c) in self.controls.iter().enumerate() {
             let value = node.params.get(&c.def.key).cloned().unwrap_or_else(|| c.def.default.clone());
             let label = c.def.label.clone();
@@ -1841,20 +1833,22 @@ impl Editor {
                     .child(div().text_xs().text_color(rgb(p.muted)).child("not editable yet"))
                     .into_any_element(),
             };
-            panel = panel.child(element);
+            controls = controls.child(element);
         }
-        panel
+        panel.child(controls)
     }
 }
 
 impl Editor {
-    /// A pane collapsed in the classic layout (the dock collapses its own).
-    fn pane_hidden(&self, pane: Pane) -> bool {
-        self.dock.is_none() && self.workspace.hidden(pane)
+    fn node_label(&self, id: &str) -> String {
+        self.project
+            .graph
+            .node(id)
+            .and_then(|node| self.registry.schema(&node.type_id))
+            .map_or_else(|| id.to_string(), |schema| format!("{} ({id})", schema.label))
     }
 
-    /// The editor's panes, each filling whatever holds it.
-    fn render_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Panes {
+    fn render_preview(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette(cx);
         let preferences = self.preferences.read(cx).values;
         let mut lighting = self.lighting(cx);
@@ -1867,17 +1861,10 @@ impl Editor {
         let camera = self.camera;
         let stats = self.renderer.borrow().stats;
         let fps = if self.spinning && self.avg_interval > 0.0 { 1000.0 / self.avg_interval } else { 0.0 };
-        let title = |id: &str| {
-            self.project
-                .graph
-                .node(id)
-                .and_then(|n| self.registry.schema(&n.type_id))
-                .map_or(id.to_string(), |s| format!("{} ({id})", s.label))
-        };
         let shown = match &self.loaded {
             Some(l) => format!(
                 "{} at {}² in {} ms on the {}{}",
-                title(&l.node),
+                self.node_label(&l.node),
                 l.res,
                 l.took.as_millis(),
                 if l.on_gpu { "GPU" } else { "CPU" },
@@ -1885,7 +1872,6 @@ impl Editor {
             ),
             None => "nothing shown".into(),
         };
-        let preview_title = self.viewed.as_ref().map(|id| title(id)).unwrap_or_else(|| "No preview".into());
         let status = match &self.job {
             Some((job, kind)) => format!(
                 "{} {}… {:.0}% ({:.1} s)  ·  showing {}",
@@ -1924,14 +1910,12 @@ impl Editor {
         if !cx.has_active_drag() {
             self.panel_drag = false;
         }
-        let viewport = div()
+        div()
             .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
             .overflow_hidden()
             .bg(rgb(p.canvas))
-            .on_drag_move::<gpui_kit::component::dock::DragPanel>(cx.listener(|this, _, _, cx| {
+            .on_drag_move::<DragPanel>(cx.listener(|this, _, _, cx| {
                 if !this.panel_drag {
                     this.panel_drag = true;
                     cx.notify();
@@ -2016,106 +2000,48 @@ impl Editor {
                     })),
             )
             .child(self.render_nav_gizmo(p, cx))
-            .children(self.render_shading_popover(p, cx));
+            .children(self.render_shading_popover(p, cx))
+    }
 
-        let settings_button = || {
-            ui::button("open-settings")
-                .ghost()
-                .icon(gpui_kit::component::IconName::Settings)
-                .accessibility_label("Settings")
-                .tooltip("Settings (⌘,)")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    preferences_view::open(this.preferences_view.clone(), window, cx);
-                }))
-        };
-
-        let project_side = ui::pane(p)
+    fn render_graph(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
             .size_full()
-            .child(if self.pane_hidden(Pane::Projects) {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_1()
-                    .pt_2()
-                    .child(self.pane_toggle(Pane::Projects, cx))
-                    .child(settings_button())
-                    .into_any_element()
-            } else {
-                self.project_panel.clone().into_any_element()
-            });
+            .child(self.graph_view.clone())
+            .children(self.render_eval_chip(ui::palette(cx)))
+            .context_menu({
+                let editor = cx.entity().downgrade();
+                move |menu, _, cx| {
+                    let Some(editor) = editor.upgrade() else { return menu };
+                    let port = editor.read(cx).graph_view.read(cx).context_port();
+                    match port {
+                        Some(port) => editor.read(cx).port_menu(&port, menu, editor.downgrade()),
+                        None => menu,
+                    }
+                }
+            })
+    }
 
-        let inspector_side = ui::pane(p)
-            .size_full()
-            .child(if self.pane_hidden(Pane::Inspector) {
-                div().flex().justify_center().pt_2().child(self.pane_toggle(Pane::Inspector, cx)).into_any_element()
-            } else {
-                self.render_settings(window, cx).into_any_element()
-            });
-
-        let graph = ui::pane(p)
+    fn render_graph_toolbar(&self, cx: &Context<Self>) -> Div {
+        div()
             .flex()
-            .flex_col()
-            .size_full()
+            .items_center()
+            .gap_1()
+            .child(self.browse_nodes())
             .child(
-                div()
-                    .h(px(workspace::GRAPH_RAIL - 2.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .gap_2()
-                            .child(ui::section("Node Graph", p).text_ellipsis())
-                            .children((!self.pane_hidden(Pane::Graph)).then(|| self.browse_nodes())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .children((!self.pane_hidden(Pane::Graph)).then(|| {
-                                ui::button("add-node")
-                                    .ghost()
-                                    .icon(IconName::Plus)
-                                    .label("Add Node")
-                                    .tooltip("Add Node (⇧A or Tab)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.graph_view.update(cx, |view, cx| view.show_catalog(window, cx));
-                                    }))
-                            }))
-                            .child(self.pane_toggle(Pane::Graph, cx)),
-                    ),
+                ui::button("add-node")
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label("Add Node")
+                    .tooltip("Add Node (⇧A or Tab)")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.graph_view.update(cx, |view, cx| view.show_catalog(window, cx));
+                    })),
             )
-            .children((!self.pane_hidden(Pane::Graph)).then(|| {
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .px_1()
-                    .pb_1()
-                    .child(self.graph_view.clone())
-                    .children(self.render_eval_chip(p))
-                    .context_menu({
-                        let editor = cx.entity().downgrade();
-                        move |menu, _, cx| {
-                            let Some(editor) = editor.upgrade() else { return menu };
-                            let port = editor.read(cx).graph_view.read(cx).context_port();
-                            match port {
-                                Some(port) => editor.read(cx).port_menu(&port, menu, editor.downgrade()),
-                                None => menu,
-                            }
-                        }
-                    })
-            }));
-        let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
+    }
+
+    fn preview_controls(&self, cx: &Context<Self>) -> Div {
+        let p = ui::palette(cx);
         // Output chips: which output of the viewed node is shown, when it
         // has more than one to show (an erosion node's Height, Flow, Wear…).
         let output_chips = self.viewed.as_ref().and_then(|viewed| {
@@ -2137,20 +2063,18 @@ impl Editor {
                 ui::choice(b, selected)
             })))
         });
-        let preview_bar = div()
-            .h(px(workspace::GRAPH_RAIL))
-            .flex_shrink_0()
+        div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_3()
-            .child(ui::section("Preview", p))
-            .child(
-                div().flex_1().min_w_0().text_ellipsis().text_size(px(12.0)).text_color(rgb(p.text)).child(preview_title),
-            )
+            .gap_1()
             .children(output_chips)
             .child(self.render_viewport_toolbar(p, cx))
-            .children(self.viewable_selection().filter(|id| Some(*id) != self.viewed.as_ref()).map(|_| {
+    }
+
+    fn preview_buttons(&self, cx: &Context<Self>) -> Vec<Button> {
+        let mut buttons = Vec::new();
+        if self.viewable_selection().is_some_and(|id| Some(id) != self.viewed.as_ref()) {
+            buttons.push(
                 ui::button("preview-selection")
                     .ghost()
                     .label("View selected")
@@ -2159,53 +2083,32 @@ impl Editor {
                             this.evaluate(JobKind::Full, cx);
                             cx.notify();
                         }
-                    }))
-            }))
-            .child(ui::choice(
-                ui::button("pin-preview")
-                    .ghost()
-                    .label(pin_label)
-                    .disabled(self.viewed.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.viewed.is_some() {
-                            this.preview_pinned = !this.preview_pinned;
-                            if this.follow_selected(this.preferences.read(cx).values.viewport.follow_selection) {
-                                this.evaluate(JobKind::Full, cx);
-                            }
-                            cx.notify();
-                        }
                     })),
-                self.preview_pinned,
-            ));
-        let preview = ui::pane(p)
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(preview_bar)
-            // The AppKit surface has a rectangular clip. Keep it inside the card's rounded corners.
-            .child(div().flex().flex_col().flex_1().min_h_0().px_1().pb_1().child(viewport));
-        Panes { project: project_side, inspector: inspector_side, graph, preview }
-    }
-
-    /// One pane, for the dock.
-    fn pane_element(&mut self, kind: editor_dock::PaneKind, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let panes = self.render_panes(window, cx);
-        match kind {
-            editor_dock::PaneKind::Preview => panes.preview,
-            editor_dock::PaneKind::Graph => panes.graph,
-            editor_dock::PaneKind::Project => panes.project,
-            editor_dock::PaneKind::Inspector => panes.inspector,
+            );
         }
-        .into_any_element()
+        let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
+        buttons.push(ui::choice(
+            ui::button("pin-preview")
+                .ghost()
+                .label(pin_label)
+                .disabled(self.viewed.is_none())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.viewed.is_some() {
+                        this.preview_pinned = !this.preview_pinned;
+                        if this.follow_selected(this.preferences.read(cx).values.viewport.follow_selection) {
+                            this.evaluate(JobKind::Full, cx);
+                        }
+                        cx.notify();
+                    }
+                })),
+            self.preview_pinned,
+        ));
+        buttons
     }
-}
 
-/// The editor's four panes.
-struct Panes {
-    project: Div,
-    inspector: Div,
-    graph: Div,
-    preview: Div,
+    fn toggle_dock(&self, placement: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| dock.toggle_dock(placement, window, cx));
+    }
 }
 
 impl Render for Editor {
@@ -2214,11 +2117,9 @@ impl Render for Editor {
         if self.shown_title.as_ref() != Some(&title) {
             window.set_window_title(&title.0);
             window.set_window_edited(title.1);
-            self.shown_title = Some(title);
+            self.shown_title = Some(title.clone());
         }
         self.water_controls.sync(self.project.water_appearance, window, cx);
-        let window_size = window.viewport_size();
-        let docks = self.workspace.sizes(f32::from(window_size.width), f32::from(window_size.height));
         if self.spinning {
             let now = Instant::now();
             if let Some(last) = self.last_spin {
@@ -2252,27 +2153,19 @@ impl Render for Editor {
             }
         }
         let p = ui::palette(cx);
-        let frame = div().size_full().p(px(workspace::WORKSPACE_INSET)).bg(rgb(p.workspace));
-        if let Some((dock, _)) = &self.dock {
-            return frame.child(dock.clone());
-        }
-        let panes = self.render_panes(window, cx);
-        let centre = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+        div()
+            .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().child(panes.preview))
-            .child(self.pane_handle(Pane::Graph, docks.graph, cx))
-            .child(div().flex_shrink_0().h(px(docks.graph)).w_full().child(panes.graph));
-        frame
-            .flex()
-            .child(div().flex_shrink_0().w(px(docks.project)).h_full().child(panes.project))
-            .child(self.pane_handle(Pane::Projects, docks.project, cx))
-            .child(centre)
-            .child(self.pane_handle(Pane::Inspector, docks.inspector, cx))
-            .child(div().flex_shrink_0().w(px(docks.inspector)).h_full().child(panes.inspector))
+            .bg(rgb(p.workspace))
+            .children((!window.is_fullscreen()).then(|| {
+                TitleBar::new()
+                    .h(EDITOR_TITLE_BAR_HEIGHT)
+                    .bg(transparent_black())
+                    .border_b_0()
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(title.0))
+            }))
+            .child(div().flex_1().min_h_0().p(px(2.0)).child(self.dock.clone()))
     }
 }
 
@@ -2314,6 +2207,9 @@ fn main() {
             KeyBinding::new("cmd-z", Undo, None),
             KeyBinding::new("cmd-shift-z", Redo, None),
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-1", ToggleLeftDock, None),
+            KeyBinding::new("cmd-2", ToggleBottomDock, None),
+            KeyBinding::new("cmd-3", ToggleRightDock, None),
         ]);
         cx.set_menus([
             Menu::new("OpenTerrain").items([
@@ -2329,13 +2225,17 @@ fn main() {
                 MenuItem::action("Save as…", SaveProjectAs),
             ]),
             Menu::new("Edit").items([MenuItem::action("Undo", Undo), MenuItem::action("Redo", Redo)]),
+            Menu::new("View").items([
+                MenuItem::action("Toggle Left Dock", ToggleLeftDock),
+                MenuItem::action("Toggle Bottom Dock", ToggleBottomDock),
+                MenuItem::action("Toggle Right Dock", ToggleRightDock),
+            ]),
         ]);
-        let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0) + EDITOR_TITLE_BAR_HEIGHT), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(workspace::MIN_WINDOW_WIDTH), px(workspace::MIN_WINDOW_HEIGHT))),
-            titlebar: Some(TitlebarOptions { title: Some("OpenTerrain".into()), ..Default::default() }),
-            ..Default::default()
+            window_min_size: Some(size(px(760.0), px(480.0) + EDITOR_TITLE_BAR_HEIGHT)),
+            ..TitleBar::window_options()
         };
         let store = PreferenceStore::load();
         ui::set_native_appearance(store.values.appearance.theme, cx);
@@ -2350,6 +2250,15 @@ fn main() {
         on_editor_action::<SaveProjectAs>(cx, window, &editor, Editor::save_as);
         on_editor_action::<Undo>(cx, window, &editor, |e, _, cx| e.undo(false, cx));
         on_editor_action::<Redo>(cx, window, &editor, |e, _, cx| e.undo(true, cx));
+        on_editor_action::<ToggleLeftDock>(cx, window, &editor, |e, window, cx| {
+            e.toggle_dock(DockPlacement::Left, window, cx);
+        });
+        on_editor_action::<ToggleBottomDock>(cx, window, &editor, |e, window, cx| {
+            e.toggle_dock(DockPlacement::Bottom, window, cx);
+        });
+        on_editor_action::<ToggleRightDock>(cx, window, &editor, |e, window, cx| {
+            e.toggle_dock(DockPlacement::Right, window, cx);
+        });
         on_editor_action::<Quit>(cx, window, &editor, |e, window, cx| {
             e.confirm_discard(window, cx, Box::new(|_, _, cx| cx.quit()));
         });

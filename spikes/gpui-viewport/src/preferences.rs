@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::WorkspaceLayout;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
@@ -201,7 +199,6 @@ pub struct Preferences {
     pub viewport: ViewportPreferences,
     pub graph: GraphPreferences,
     pub evaluation: EvaluationPreferences,
-    pub workspace: WorkspaceLayout,
     pub settings_page: SettingsPage,
 }
 
