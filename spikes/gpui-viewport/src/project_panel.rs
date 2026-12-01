@@ -86,9 +86,7 @@ impl BasePanel for ProjectPanel {
         "Project"
     }
 
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
+    fn closable(&self, _: &App) -> bool { true }
 }
 
 impl Panel for ProjectPanel {
@@ -235,7 +233,7 @@ impl Focusable for RecipesPanel {
 }
 impl BasePanel for RecipesPanel {
     fn panel_name(&self) -> &'static str { "Samples" }
-    fn closable(&self, _: &App) -> bool { false }
+    fn closable(&self, _: &App) -> bool { true }
 }
 impl Panel for RecipesPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

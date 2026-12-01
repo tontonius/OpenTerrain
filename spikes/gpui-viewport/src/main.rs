@@ -29,6 +29,7 @@ mod number_field;
 mod preferences;
 mod preferences_view;
 mod project_panel;
+mod info_view;
 mod recent;
 mod renderer;
 mod satmap_browser;
@@ -83,6 +84,7 @@ const CHIP_DELAY: Duration = Duration::from_millis(150);
 actions!(openterrain, [
     NewProject, OpenProject, SaveProject, SaveProjectAs, Undo, Redo, Quit,
     ToggleLeftDock, ToggleRightDock, ToggleBottomDock,
+    ToggleProjectPanel, ToggleSamplesPanel, ToggleInfoPanel, ToggleInspectorPanel, ToggleGraphPanel, ToggleMapPanel, ResetLayout,
 ]);
 
 /// Work to do once unsaved changes are dealt with (see `Editor::confirm_discard`).
@@ -306,6 +308,7 @@ enum JobKind {
 }
 
 struct Editor {
+    info_view: Entity<info_view::InfoView>,
     preferences: Entity<PreferenceStore>,
     preferences_view: Entity<PreferencesView>,
     renderer: Rc<RefCell<Renderer>>,
@@ -355,6 +358,7 @@ struct Editor {
     /// A dock panel is being dragged (the viewport stands aside).
     panel_drag: bool,
     dock: Entity<DockArea>,
+    panels: editor_dock::PanelSet,
     layout_save: Option<Task<()>>,
     history: History,
     clock: Instant,
@@ -514,9 +518,12 @@ impl Editor {
         let registry = Arc::new(terrain_nodes::registry());
         let editor_handle = cx.entity();
         let project_panel = cx.new(|cx| project_panel::ProjectPanel::new(&editor_handle, registry.clone(), cx));
-        let dock = editor_dock::build(&editor_handle, &project_panel, registry.clone(), window, cx);
+        let info_view = cx.new(info_view::InfoView::new);
+        let (dock, panels) = editor_dock::build(&editor_handle, &project_panel, &info_view, registry.clone(), window, cx);
         cx.subscribe(&dock, |this, _, event: &DockEvent, cx| {
             if matches!(event, DockEvent::LayoutChanged) {
+                let (panels, dock) = (this.panels.clone(), this.dock.clone());
+                cx.defer(move |cx| update_menus(&panels, &dock, cx));
                 this.layout_save = Some(cx.spawn(async move |editor, cx| {
                     cx.background_executor().timer(Duration::from_millis(500)).await;
                     let _ = editor.update(cx, |editor, cx| editor_dock::save(&editor.dock, cx));
@@ -612,9 +619,11 @@ impl Editor {
             project: Project::default(),
             project_path: None,
             recent: recent::Recent::load(),
+            info_view,
             project_panel,
             shown_title: None,
             dock,
+            panels,
             layout_save: None,
             panel_drag: false,
             history: History::new(terrain_core::history::DEFAULT_LIMIT),
@@ -1393,7 +1402,13 @@ impl Editor {
             MapEvent::GestureEnded => self.history.end_group(),
             MapEvent::Show => {
                 let dock = self.dock.clone();
-                window.defer(cx, move |window, cx| editor_dock::show_map(&dock, window, cx));
+                let panels = self.panels.clone();
+                window.defer(cx, move |window, cx| {
+                    if !panels.contains(dock.read(cx), "Map") {
+                        panels.toggle(&dock, "Map", window, cx);
+                    }
+                    editor_dock::show_map(&dock, window, cx);
+                });
             }
         }
     }
@@ -1799,6 +1814,17 @@ impl Editor {
         panel = panel
             .child(
                 div()
+                    .id("inspector-node-info")
+                    .on_hover({
+                        let info = self.info_view.clone();
+                        let title = schema.map_or(node.type_id.clone(), |s| s.label.clone());
+                        let description = schema.map_or(String::new(), |s| s.description.clone());
+                        move |hovered, _, cx| {
+                            if *hovered {
+                                info.update(cx, |info, cx| info.show(title.clone(), description.clone(), cx));
+                            }
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -2017,7 +2043,18 @@ impl Editor {
                     .child(div().text_xs().text_color(rgb(p.muted)).child("not editable yet"))
                     .into_any_element(),
             };
-            controls = controls.child(element);
+            let title = c.def.label.clone();
+            let description = if c.def.description.is_empty() {
+                "No description is available for this setting yet.".to_string()
+            } else {
+                c.def.description.clone()
+            };
+            let info = self.info_view.clone();
+            controls = controls.child(div().id(("setting-info", i)).on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    info.update(cx, |info, cx| info.show(title.clone(), description.clone(), cx));
+                }
+            }).child(element));
         }
         panel.child(controls)
     }
@@ -2371,6 +2408,34 @@ fn on_editor_action<A: Action>(
     });
 }
 
+fn update_menus(panels: &editor_dock::PanelSet, dock: &Entity<DockArea>, cx: &mut App) {
+    let area = dock.read(cx);
+    let visible = |name| panels.contains(area, name);
+    let menus = [
+        Menu::new("OpenTerrain").items([MenuItem::action("Settings…", OpenPreferences), MenuItem::separator(), MenuItem::action("Quit OpenTerrain", Quit)]),
+        Menu::new("File").items([MenuItem::action("New project", NewProject), MenuItem::action("Open…", OpenProject), MenuItem::separator(), MenuItem::action("Save", SaveProject), MenuItem::action("Save as…", SaveProjectAs)]),
+        Menu::new("Edit").items([MenuItem::action("Undo", Undo), MenuItem::action("Redo", Redo)]),
+        Menu::new("View").items([
+            MenuItem::submenu(Menu::new("Panels").items([
+                MenuItem::action("Preview", ToggleMapPanel).checked(true).disabled(true),
+                MenuItem::action("Project", ToggleProjectPanel).checked(visible("Project")),
+                MenuItem::action("Samples", ToggleSamplesPanel).checked(visible("Samples")),
+                MenuItem::action("Info View", ToggleInfoPanel).checked(visible("Info View")),
+                MenuItem::action("Inspector", ToggleInspectorPanel).checked(visible("Inspector")),
+                MenuItem::action("Node Graph", ToggleGraphPanel).checked(visible("NodeGraph")),
+                MenuItem::action("Map", ToggleMapPanel).checked(visible("Map")),
+            ])),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Left Dock", ToggleLeftDock),
+            MenuItem::action("Toggle Bottom Dock", ToggleBottomDock),
+            MenuItem::action("Toggle Right Dock", ToggleRightDock),
+            MenuItem::separator(),
+            MenuItem::action("Reset Layout", ResetLayout),
+        ]),
+    ];
+    cx.set_menus(menus);
+}
+
 fn main() {
     gpui_kit::application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
@@ -2395,26 +2460,6 @@ fn main() {
             KeyBinding::new("cmd-2", ToggleBottomDock, None),
             KeyBinding::new("cmd-3", ToggleRightDock, None),
         ]);
-        cx.set_menus([
-            Menu::new("OpenTerrain").items([
-                MenuItem::action("Settings…", OpenPreferences),
-                MenuItem::separator(),
-                MenuItem::action("Quit OpenTerrain", Quit),
-            ]),
-            Menu::new("File").items([
-                MenuItem::action("New project", NewProject),
-                MenuItem::action("Open…", OpenProject),
-                MenuItem::separator(),
-                MenuItem::action("Save", SaveProject),
-                MenuItem::action("Save as…", SaveProjectAs),
-            ]),
-            Menu::new("Edit").items([MenuItem::action("Undo", Undo), MenuItem::action("Redo", Redo)]),
-            Menu::new("View").items([
-                MenuItem::action("Toggle Left Dock", ToggleLeftDock),
-                MenuItem::action("Toggle Bottom Dock", ToggleBottomDock),
-                MenuItem::action("Toggle Right Dock", ToggleRightDock),
-            ]),
-        ]);
         let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0) + EDITOR_TITLE_BAR_HEIGHT), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2427,6 +2472,8 @@ fn main() {
             cx.new(|cx| Editor::new(store, window, cx))
         })
         .expect("open window");
+        let (panels, dock) = (editor.read(cx).panels.clone(), editor.read(cx).dock.clone());
+        update_menus(&panels, &dock, cx);
         let editor = editor.downgrade();
         on_editor_action::<NewProject>(cx, window, &editor, Editor::new_project);
         on_editor_action::<OpenProject>(cx, window, &editor, Editor::open_dialog);
@@ -2443,6 +2490,13 @@ fn main() {
         on_editor_action::<ToggleRightDock>(cx, window, &editor, |e, window, cx| {
             e.toggle_dock(DockPlacement::Right, window, cx);
         });
+        on_editor_action::<ToggleProjectPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Project", w, cx));
+        on_editor_action::<ToggleSamplesPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Samples", w, cx));
+        on_editor_action::<ToggleInfoPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Info View", w, cx));
+        on_editor_action::<ToggleInspectorPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Inspector", w, cx));
+        on_editor_action::<ToggleGraphPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "NodeGraph", w, cx));
+        on_editor_action::<ToggleMapPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Map", w, cx));
+        on_editor_action::<ResetLayout>(cx, window, &editor, |e, w, cx| editor_dock::reset(&e.dock, &e.panels, w, cx));
         on_editor_action::<Quit>(cx, window, &editor, |e, window, cx| {
             e.confirm_discard(window, cx, Box::new(|_, _, cx| cx.quit()));
         });
