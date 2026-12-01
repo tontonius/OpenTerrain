@@ -2141,6 +2141,234 @@
     },
     "type_version": 1
   },
+  "junction.color": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.height": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.mask": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.celsius": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "celsius"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.degree_days": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degree_days"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.degrees": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degrees"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "degrees"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.megajoules_per_square_metre": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.megajoules_per_square_metre_per_year": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "megajoules_per_square_metre_per_year"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.metres": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "metres"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.millimetres_per_year": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "millimetres_per_year"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.unitless_index": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "unitless_index"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.watts_per_square_metre": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "watts_per_square_metre"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
+  "junction.scalar.years": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "scalar_field",
+        "unit": "years"
+      }
+    },
+    "params": {},
+    "type_version": 1
+  },
   "noise.billow": {
     "inputs": {},
     "outputs": {

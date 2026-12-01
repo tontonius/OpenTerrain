@@ -325,6 +325,8 @@ pub enum AnchorMenuAction {
     RemoveConnection,
     RemoveBrokenConnections,
     Custom(Rc<dyn Fn()>),
+    /// Emit `GraphEvent::AnchorCommand` with this command for the menu's port.
+    Command(String),
 }
 
 impl std::fmt::Debug for AnchorMenuAction {
@@ -334,6 +336,7 @@ impl std::fmt::Debug for AnchorMenuAction {
             Self::RemoveConnection => formatter.write_str("RemoveConnection"),
             Self::RemoveBrokenConnections => formatter.write_str("RemoveBrokenConnections"),
             Self::Custom(_) => formatter.write_str("Custom(..)"),
+            Self::Command(command) => write!(formatter, "Command({command:?})"),
         }
     }
 }
@@ -346,6 +349,15 @@ pub struct AnchorMenuItem {
 }
 
 impl AnchorMenuItem {
+    /// A row that emits `GraphEvent::AnchorCommand { command, .. }` when chosen.
+    pub fn command(label: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            action: AnchorMenuAction::Command(command.into()),
+            enabled: true,
+        }
+    }
+
     pub fn action(label: impl Into<String>, on_select: impl Fn() + 'static) -> Self {
         Self {
             label: label.into(),
@@ -1174,6 +1186,11 @@ pub struct EditorConfig {
     pub catalog_descriptions: bool,
     pub catalog_on_port_drop: bool,
     pub wire_drop_insertion: bool,
+    /// Shaking a single dragged node emits `NodeShaken` (uncontrolled mode).
+    pub shake_to_disconnect: bool,
+    /// Node types drawn as a small pill: title only, no header or port labels,
+    /// fully rounded. Dropping a wire anywhere on one connects to its port.
+    pub compact_node_types: HashSet<String>,
     /// Tint default sockets and outgoing wires using the optional port type style.
     pub tint_port_types: bool,
     pub mutation_mode: MutationMode,
@@ -1203,6 +1220,8 @@ impl Default for EditorConfig {
             catalog_descriptions: true,
             catalog_on_port_drop: false,
             wire_drop_insertion: false,
+            shake_to_disconnect: false,
+            compact_node_types: HashSet::new(),
             tint_port_types: false,
             mutation_mode: MutationMode::Uncontrolled,
         }
@@ -1573,6 +1592,54 @@ struct NodeDrag<N> {
     starts: Vec<(N, core::Point)>,
     moved: bool,
     alter_groups: bool,
+    shake: ShakeTracker,
+}
+
+/// Recognises a sideways shake while one node is dragged: enough quick
+/// reversals, each after a real stroke, in screen pixels so zoom doesn't matter.
+#[derive(Clone, Debug, Default)]
+struct ShakeTracker {
+    anchor: Option<f32>,
+    /// -1 or 1 once the first stroke is long enough; 0 before.
+    direction: f32,
+    /// Furthest x reached in the current direction.
+    extreme: f32,
+    reversals: Vec<std::time::Instant>,
+    fired: bool,
+}
+
+impl ShakeTracker {
+    const STROKE: f32 = 24.0;
+    const REVERSALS: usize = 3;
+    const WINDOW: std::time::Duration = std::time::Duration::from_millis(600);
+
+    /// Feed the pointer's screen x. Returns true once, when the shake completes.
+    fn update(&mut self, x: f32, now: std::time::Instant) -> bool {
+        if self.fired {
+            return false;
+        }
+        let anchor = *self.anchor.get_or_insert(x);
+        if self.direction == 0.0 {
+            if (x - anchor).abs() >= Self::STROKE {
+                self.direction = (x - anchor).signum();
+                self.extreme = x;
+            }
+            return false;
+        }
+        if (x - self.extreme) * self.direction > 0.0 {
+            self.extreme = x;
+            return false;
+        }
+        if (self.extreme - x) * self.direction < Self::STROKE {
+            return false;
+        }
+        self.direction = -self.direction;
+        self.extreme = x;
+        self.reversals.retain(|at| now.duration_since(*at) <= Self::WINDOW);
+        self.reversals.push(now);
+        self.fired = self.reversals.len() >= Self::REVERSALS;
+        self.fired
+    }
 }
 
 #[derive(Clone)]
@@ -2105,6 +2172,9 @@ pub struct NodeGraph<
     wire_drop_filter: Option<WireDropFilter<T, N, P, C>>,
     catalog_matcher: Option<CatalogMatcher<T>>,
     wire_drop_target: Option<C>,
+    /// The node being computed by the host and its progress 0..1: drawn with
+    /// a moving shine and a progress line along its bottom edge.
+    busy: Option<(N, f32)>,
     wire_drop_routes: Option<HashMap<C, Vec<core::Point>>>,
     resize: Option<ResizeDrag<N, P>>,
     panning: Option<core::Point>,
@@ -2123,6 +2193,7 @@ pub struct NodeGraph<
     node_type_registry_error: Option<RegistryError>,
     catalog_menu: Option<CatalogMenu<P>>,
     anchor_menu_builder: Option<AnchorMenuBuilder<P>>,
+    anchor_menu_extras: Option<AnchorMenuBuilder<P>>,
     anchor_menu: Option<ActiveAnchorMenu<P, C>>,
     catalog_scroll_handle: ScrollHandle,
     node_body_renderer: Option<Box<dyn NodeBodyRenderer<T, N, P, C>>>,
@@ -2211,6 +2282,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             wire_drop_filter: None,
             catalog_matcher: None,
             wire_drop_target: None,
+            busy: None,
             wire_drop_routes: None,
             resize: None,
             panning: None,
@@ -2229,6 +2301,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             node_type_registry_error: None,
             catalog_menu: None,
             anchor_menu_builder: None,
+            anchor_menu_extras: None,
             anchor_menu: None,
             catalog_scroll_handle: ScrollHandle::new(),
             node_body_renderer: None,
@@ -2363,6 +2436,20 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         self
     }
 
+    /// Mark the node the host is computing (and its progress 0..1), or none.
+    pub fn set_busy_node(&mut self, busy: Option<(N, f32)>, cx: &mut Context<Self>) {
+        if self.busy != busy {
+            self.busy = busy;
+            cx.notify();
+        }
+    }
+
+    /// Rows put at the top of the built-in anchor menu, above its disconnect rows.
+    pub fn with_anchor_menu_extras(mut self, extras: AnchorMenuBuilder<P>) -> Self {
+        self.anchor_menu_extras = Some(extras);
+        self
+    }
+
     pub fn set_anchor_menu_builder(
         &mut self,
         builder: Option<AnchorMenuBuilder<P>>,
@@ -2436,17 +2523,25 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             .dangling_connections
             .iter()
             .any(|connection| connection.source == *port_id || connection.target == *port_id);
+        let mut items: Vec<_> = self
+            .anchor_menu_extras
+            .as_ref()
+            .map(|extras| extras.build(port_id, port.direction))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| (item, None))
+            .collect();
         if live.is_empty() && !has_broken {
-            return Vec::new();
+            return items;
         }
-        let mut items = vec![(
+        items.push((
             AnchorMenuItem {
                 label: "Disconnect all".into(),
                 action: AnchorMenuAction::RemoveConnections,
                 enabled: true,
             },
             None,
-        )];
+        ));
         if live.len() > 1 {
             items.extend(live.into_iter().map(|(label, connection_id)| {
                 (
@@ -3229,6 +3324,22 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         ports.sort_by_cached_key(|port| format!("{:?}", port.id));
         let ids = ports.iter().map(|port| port.id.clone()).collect();
         let directions: Vec<_> = ports.iter().map(|port| port.direction).collect();
+        if self.config.compact_node_types.contains(&node.node_type) {
+            // Pills keep their own size, with ports centred on the left and right edges.
+            let size = node.size;
+            let whole = core::Rect { origin: core::Point::new(0.0, 0.0), size };
+            let port_offsets = directions
+                .iter()
+                .map(|direction| {
+                    let x = if *direction == PortDirection::Input { 0.0 } else { size.width };
+                    core::Point::new(x, size.height * 0.5)
+                })
+                .collect();
+            return Some((
+                layout::DefaultNodeLayout { header: whole, body: whole, ports: whole, size, port_offsets },
+                ids,
+            ));
+        }
         let accent_height = self
             .catalog
             .iter()
@@ -3995,7 +4106,23 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         snapshot: GraphSnapshot<N, P, C, T>,
         cx: &mut Context<Self>,
     ) -> Result<(), GraphValidationError> {
+        // A host edit during a node drag (e.g. after `NodeShaken`) keeps the
+        // drag going, with the dragged nodes where the pointer has them.
+        let dragged: Vec<_> = self
+            .drag
+            .as_ref()
+            .map(|drag| {
+                drag.offsets
+                    .iter()
+                    .filter_map(|(id, _)| Some((id.clone(), self.graph.nodes.get(id)?.position)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let events = self.graph.reconcile(snapshot)?;
+        let keep_drag = !dragged.is_empty() && dragged.iter().all(|(id, _)| self.graph.nodes.contains_key(id));
+        if keep_drag {
+            let _ = self.graph.move_nodes(&dragged);
+        }
         self.pending_port_changes.clear();
         if self
             .draft
@@ -4004,7 +4131,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         {
             self.draft = None;
         }
-        self.drag = None;
+        if !keep_drag {
+            self.drag = None;
+        }
         self.wire_drop_target = None;
         self.wire_drop_routes = None;
         self.box_selection = None;
@@ -4345,6 +4474,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     .collect(),
                 moved: false,
                 alter_groups: alt,
+                shake: ShakeTracker::default(),
             });
         }
         if alt && self.drag.is_some() {
@@ -4386,7 +4516,26 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 nearest = Some((id.clone(), distance));
             }
         }
-        nearest.map(|(id, _)| id)
+        nearest.map(|(id, _)| id).or_else(|| self.compact_node_port_at(origin, cursor))
+    }
+
+    /// A compatible port of the compact node under `cursor`, so a wire can be
+    /// dropped anywhere on the pill rather than on its small port dot.
+    fn compact_node_port_at(&self, origin: &P, cursor: core::Point) -> Option<P> {
+        let node = self.node_at_screen(cursor)?;
+        let node_type = &self.graph.nodes.get(&node)?.node_type;
+        if !self.config.compact_node_types.contains(node_type) {
+            return None;
+        }
+        let mut ports: Vec<_> = self
+            .graph
+            .ports
+            .values()
+            .filter(|port| port.node == node && &port.id != origin)
+            .map(|port| port.id.clone())
+            .collect();
+        ports.sort_by_cached_key(|id| format!("{id:?}"));
+        ports.into_iter().find(|id| self.normalized_connection(origin, id).is_some())
     }
 
     /// Preserve an in-flight click draft when another port is pressed; a compatible
@@ -5237,6 +5386,11 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 cx.notify();
                 return;
             }
+            AnchorMenuAction::Command(command) => {
+                cx.emit(core::GraphEvent::AnchorCommand { port: menu.port, command });
+                cx.notify();
+                return;
+            }
             AnchorMenuAction::RemoveConnection => {
                 menu.connection_ids.get(index).and_then(Clone::clone)
             }
@@ -5499,6 +5653,14 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     active.moved = true;
                 }
                 cx.notify();
+            }
+            if self.config.shake_to_disconnect
+                && self.config.mutation_mode == MutationMode::Uncontrolled
+                && drag.offsets.len() == 1
+                && let Some(active) = self.drag.as_mut()
+                && active.shake.update(local.x, std::time::Instant::now())
+            {
+                cx.emit(core::GraphEvent::NodeShaken { node: drag.primary.clone() });
             }
         }
 
@@ -7232,6 +7394,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             let has_custom_body = has_registered_body
                 || self.node_body_renderer.is_some()
                 || self.world_node_body_renderer.is_some();
+            let compact = !has_custom_body && self.config.compact_node_types.contains(&node.node_type);
             let mut ports: Vec<_> = self
                 .graph
                 .ports
@@ -7450,6 +7613,16 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     window,
                     cx,
                 )
+            } else if compact {
+                NodeBody::new(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px(px(viewport.scale_length(theme.node.padding_x)))
+                        .child(node.title.clone()),
+                )
             } else {
                 let header = theme.node.header_border_bottom;
                 let background = theme.node.header_background;
@@ -7620,7 +7793,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 raw_body_element
             };
             let node_background = theme.node.background;
-            let header_accent_color = (!has_custom_body)
+            let header_accent_color = (!has_custom_body && !compact)
                 .then(|| {
                     self.catalog
                         .iter()
@@ -7628,7 +7801,16 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         .and_then(|item| item.category_color)
                 })
                 .flatten();
-            let node_radius = theme.node.border_radius;
+            let busy_overlay = self
+                .busy
+                .as_ref()
+                .filter(|(busy, _)| *busy == id)
+                .map(|(_, fraction)| busy_overlay(&id, *fraction, &theme, viewport.zoom));
+            let node_radius = if compact {
+                model_size.height * 0.5
+            } else {
+                theme.node.border_radius
+            };
             let selected_outline = theme.node.outline_selected;
             let node_border = theme.node.border;
             let dragging = self
@@ -7751,6 +7933,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         )
                     })
                     .child(body_element)
+                    .children(busy_overlay)
                     .on_mouse_down(MouseButton::Left, {
                         let theme = Arc::clone(&theme);
                         cx.listener({
@@ -7838,6 +8021,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                             .collect(),
                                         moved: false,
                                         alter_groups: event.modifiers.alt,
+                                        shake: ShakeTracker::default(),
                                     });
                                 }
                                 if event.modifiers.alt && this.drag.is_some() {
@@ -8131,7 +8315,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     div().min_w_0().max_w_full().overflow_hidden().text_ellipsis().child(port.label.clone()),
                 );
             let dot_up_theme = Arc::clone(&theme);
-            root = root.child(label_element).child(
+            // Pills show their title only; their ports are bare dots.
+            let compact_port = self.config.compact_node_types.contains(&node.node_type);
+            root = root.when(!compact_port, |root| root.child(label_element)).child(
                 div()
                     .absolute()
                     .left(px(position.x - dot_radius))
@@ -9727,6 +9913,53 @@ fn cluster_and_snap<N: Clone + Eq + Hash>(
     result
 }
 
+/// A soft band of light sweeping across a node that is being computed, and
+/// its progress as a thin line along the bottom edge. The node clips both.
+fn busy_overlay(id: &impl Hash, fraction: f32, theme: &NodeGraphTheme, zoom: f32) -> AnyElement {
+    use gpui::{Animation, AnimationExt as _, hsla, linear_color_stop, linear_gradient, relative};
+    let tint = theme.node.header_color;
+    let light = |alpha: f32| {
+        let mut c: gpui::Hsla = rgb(tint.rgb).into();
+        c.a = alpha;
+        c
+    };
+    let clear = hsla(0.0, 0.0, 0.0, 0.0);
+    const BAND: f32 = 0.45;
+    let band = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(relative(BAND))
+        .flex()
+        .child(div().h_full().w(relative(0.5)).bg(linear_gradient(
+            90.0,
+            linear_color_stop(clear, 0.0),
+            linear_color_stop(light(0.09), 1.0),
+        )))
+        .child(div().h_full().w(relative(0.5)).bg(linear_gradient(
+            90.0,
+            linear_color_stop(light(0.09), 0.0),
+            linear_color_stop(clear, 1.0),
+        )))
+        .with_animation(
+            ElementId::NamedInteger("busy-shine".into(), stable_hash(id)),
+            Animation::new(std::time::Duration::from_millis(1600))
+                .repeat()
+                .with_easing(|t| t * t * (3.0 - 2.0 * t)),
+            |band, t| band.left(relative(-BAND + (1.0 + BAND) * t)),
+        );
+    let line = (fraction > 0.0).then(|| {
+        div()
+            .absolute()
+            .left_0()
+            .bottom_0()
+            .h(px((2.0 * zoom).max(1.0)))
+            .w(relative(fraction.clamp(0.0, 1.0)))
+            .bg(light(0.55))
+    });
+    div().absolute().inset_0().child(band).children(line).into_any_element()
+}
+
 fn stable_hash(value: &impl Hash) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
@@ -10977,6 +11210,7 @@ mod tests {
                 starts: vec![(String::from("a"), core::Point::new(0.0, 0.0))],
                 moved: true,
                 alter_groups: false,
+                shake: ShakeTracker::default(),
             },
             &theme,
         );
@@ -10989,6 +11223,25 @@ mod tests {
             editor.graph.ports["out"].position,
             core::Point::new(50.0, 25.0)
         );
+    }
+
+    #[test]
+    fn shaking_needs_three_quick_full_reversals() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut shake = ShakeTracker::default();
+        // Small jitter never counts.
+        for (k, x) in [0.0, 10.0, 0.0, 10.0, 0.0, 10.0, 0.0].into_iter().enumerate() {
+            assert!(!shake.update(x, at(k as u64 * 30)));
+        }
+        let mut shake = ShakeTracker::default();
+        let strokes = [0.0, 40.0, 0.0, 40.0, 0.0];
+        let fired: Vec<_> = strokes.iter().enumerate().map(|(k, x)| shake.update(*x, at(k as u64 * 80))).collect();
+        assert_eq!(fired, [false, false, false, false, true]);
+        assert!(!shake.update(40.0, at(400)), "fires once per drag");
+        // The same strokes spread over seconds are just a slow drag.
+        let mut slow = ShakeTracker::default();
+        assert!(!strokes.iter().enumerate().any(|(k, x)| slow.update(*x, at(k as u64 * 700))));
     }
 
     #[test]
@@ -11005,6 +11258,7 @@ mod tests {
             starts,
             moved: true,
             alter_groups: false,
+            shake: ShakeTracker::default(),
         });
         editor.cancel_gestures();
         assert_eq!(editor.graph.nodes["a"].position, core::Point::new(0.0, 0.0));

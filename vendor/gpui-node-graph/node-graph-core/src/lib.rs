@@ -286,6 +286,11 @@ pub enum GraphEvent<N: Eq + Hash, P, C: Eq + Hash, T> {
         position: Point,
         connection: C,
     },
+    /// The single node being dragged was shaken sideways. The drag goes on;
+    /// the consumer typically lifts the node out of its chain.
+    NodeShaken {
+        node: N,
+    },
     NodeResized {
         id: N,
         size: Size,
@@ -336,6 +341,11 @@ pub enum GraphEvent<N: Eq + Hash, P, C: Eq + Hash, T> {
     ConnectionRequested {
         source: P,
         target: P,
+    },
+    /// A host-supplied anchor menu row (`AnchorMenuAction::Command`) was chosen.
+    AnchorCommand {
+        port: P,
+        command: String,
     },
     ConnectionRemoved {
         id: C,

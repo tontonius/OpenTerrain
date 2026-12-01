@@ -59,6 +59,19 @@ pub fn portal_type(ty: crate::node::PortType) -> Option<&'static str> {
     }
 }
 
+/// The junction node type for an output of type `ty` (with `unit` for scalar
+/// fields), or `None` for types that have no junction.
+pub fn junction_type(ty: crate::node::PortType, unit: Option<crate::FieldUnit>) -> Option<String> {
+    use crate::node::PortType;
+    match ty {
+        PortType::Heightfield => Some("junction.height".into()),
+        PortType::Mask => Some("junction.mask".into()),
+        PortType::ColorMap => Some("junction.color".into()),
+        PortType::ScalarField => unit.map(|unit| format!("junction.scalar.{}", unit.key())),
+        PortType::PointSet => None,
+    }
+}
+
 /// Vertical distance between portals stacked by [`Graph::move_vegetation_to_tab`].
 const PORTAL_STEP: f32 = 140.0;
 
@@ -553,6 +566,94 @@ impl Graph {
     /// Remove the link into `to.to_port`, if any.
     pub fn disconnect(&mut self, to: &str, to_port: &str) {
         self.links.retain(|l| !(l.to.0 == to && l.to.1 == to_port));
+    }
+
+    /// Gather every wire leaving `from.from_port` into a new junction at `pos`,
+    /// fed by that output, and return the junction's id.
+    pub fn gather_into_junction(
+        &mut self,
+        registry: &NodeRegistry,
+        from: &str,
+        from_port: &str,
+        pos: [f32; 2],
+    ) -> Result<NodeId> {
+        let junction = self.add_junction_for(registry, from, from_port, pos)?;
+        let targets: Vec<(NodeId, String)> = self
+            .links
+            .iter()
+            .filter(|l| l.from.0 == from && l.from.1 == from_port)
+            .map(|l| l.to.clone())
+            .collect();
+        self.connect(registry, from, from_port, &junction, "in")?;
+        for (to, to_port) in targets {
+            self.connect(registry, &junction, "out", &to, &to_port)?;
+        }
+        Ok(junction)
+    }
+
+    /// Put a new junction at `pos` on the wire into `to.to_port` and return its id.
+    pub fn insert_junction(&mut self, registry: &NodeRegistry, to: &str, to_port: &str, pos: [f32; 2]) -> Result<NodeId> {
+        let link = self.link_into(to, to_port).cloned().ok_or_else(|| CoreError::MissingInput {
+            node: to.into(),
+            port: to_port.into(),
+        })?;
+        let junction = self.add_junction_for(registry, &link.from.0, &link.from.1, pos)?;
+        self.connect(registry, &link.from.0, &link.from.1, &junction, "in")?;
+        self.connect(registry, &junction, "out", to, to_port)?;
+        Ok(junction)
+    }
+
+    fn add_junction_for(&mut self, registry: &NodeRegistry, from: &str, from_port: &str, pos: [f32; 2]) -> Result<NodeId> {
+        let node = self.node(from).ok_or_else(|| CoreError::NodeNotFound(from.into()))?;
+        let tab = node.tab;
+        let port = registry
+            .schema(&node.type_id)
+            .ok_or_else(|| CoreError::UnknownNodeType(node.type_id.clone()))?
+            .output(from_port)
+            .ok_or_else(|| CoreError::PortNotFound {
+                node: from.into(),
+                port: from_port.into(),
+            })?;
+        let ty = junction_type(port.ty, port.unit).ok_or_else(|| CoreError::InvalidLink {
+            from: format!("{from}.{from_port}"),
+            to: "junction".into(),
+            reason: "this output type has no junction".into(),
+        })?;
+        let id = self.add_node(registry, &ty, pos)?;
+        self.set_tab(&id, tab)?;
+        Ok(id)
+    }
+
+    /// Take `id` out of its chain: remove every link into and out of it, and
+    /// feed whatever its first output fed from the source of its first linked
+    /// input instead. Targets that source can't feed are left unconnected, as
+    /// are targets of its other outputs. Returns whether any link changed.
+    pub fn lift_out(&mut self, registry: &NodeRegistry, id: &str) -> Result<bool> {
+        let node = self.node(id).ok_or_else(|| CoreError::NodeNotFound(id.into()))?;
+        let schema = registry
+            .schema(&node.type_id)
+            .ok_or_else(|| CoreError::UnknownNodeType(node.type_id.clone()))?;
+        let source = self
+            .input_ports(registry, id)?
+            .iter()
+            .find_map(|port| self.link_into(id, &port.key))
+            .map(|link| link.from.clone());
+        let primary = schema.outputs.first().map(|port| port.key.clone());
+        let targets: Vec<(NodeId, String)> = self
+            .links
+            .iter()
+            .filter(|l| l.from.0 == id && Some(&l.from.1) == primary.as_ref())
+            .map(|l| l.to.clone())
+            .collect();
+        let before = self.links.len();
+        self.links.retain(|l| l.from.0 != id && l.to.0 != id);
+        let mut changed = self.links.len() != before;
+        if let Some((from, from_port)) = source {
+            for (to, to_port) in targets {
+                changed |= self.connect(registry, &from, &from_port, &to, &to_port).is_ok();
+            }
+        }
+        Ok(changed)
     }
 
     /// The link feeding an input, if any.

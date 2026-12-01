@@ -13,6 +13,9 @@ use crate::node::{EvalContext, NodeKind, NodeRegistry, Outputs, PortDef, Value};
 use crate::seed;
 use crate::world::World;
 
+/// See [`EvalOptions::on_node`].
+pub type OnNode<'a> = &'a (dyn Fn(&str, f32) + Sync);
+
 /// Optional controls for an evaluation.
 #[derive(Default)]
 pub struct EvalOptions<'a> {
@@ -20,6 +23,10 @@ pub struct EvalOptions<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Called with overall progress 0..1, including updates within long nodes.
     pub progress: Option<&'a (dyn Fn(f32) + Sync)>,
+    /// Called with the id of each node that is actually computed (cached
+    /// results are skipped) and its own progress 0..1: 0 when it starts,
+    /// then whatever the node reports.
+    pub on_node: Option<OnNode<'a>>,
     /// Reuse and store node results here. Without a cache everything is computed.
     pub cache: Option<&'a EvalCache>,
     /// Folder that relative file paths (e.g. imported heightmaps) are resolved
@@ -66,6 +73,7 @@ pub fn evaluate_node(
                     cache: Some(&cache),
                     cancel: opts.cancel,
                     progress: opts.progress,
+                    on_node: opts.on_node,
                     base_dir: opts.base_dir,
                     gpu: opts.gpu,
                 },
@@ -278,9 +286,18 @@ impl<'g> NodeStep<'g> {
         if let Some(outputs) = opts.cache.and_then(|c| c.get(key)) {
             return Ok((outputs, key));
         }
+        let node_progress = |fraction: f32| {
+            progress(fraction);
+            if let Some(on_node) = opts.on_node {
+                on_node(self.id, fraction);
+            }
+        };
+        if let Some(on_node) = opts.on_node {
+            on_node(self.id, 0.0);
+        }
         let mut ctx = EvalContext::new(world, spec, self.seed, self.id, schema, &self.node.params, inputs);
         ctx.cancel = opts.cancel;
-        ctx.progress = Some(progress);
+        ctx.progress = Some(&node_progress);
         ctx.base_dir = opts.base_dir;
         let on_gpu = match gpu {
             Some(gpu) => match self.kind.evaluate_gpu(&ctx, gpu) {

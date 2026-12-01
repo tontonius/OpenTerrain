@@ -78,6 +78,7 @@ impl ProjectSession {
         let merged = EvalOptions {
             cancel: opts.cancel,
             progress: opts.progress,
+            on_node: opts.on_node,
             cache: opts.cache,
             base_dir: opts.base_dir.or_else(|| self.base_dir()),
             gpu: opts.gpu,

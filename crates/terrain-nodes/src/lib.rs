@@ -31,6 +31,7 @@ pub mod ground;
 pub mod insert;
 pub mod instances;
 pub mod island;
+pub mod junction;
 pub mod kernels;
 pub mod noise;
 pub mod primitives;
@@ -152,6 +153,17 @@ pub fn registry() -> NodeRegistry {
     r.register(colour::NormalMap::default());
     r.register(colour::Splat::default());
     r.register(vegetation::PackMasks::default());
+    // Junctions
+    for ty in [
+        terrain_core::PortType::Heightfield,
+        terrain_core::PortType::Mask,
+        terrain_core::PortType::ColorMap,
+    ] {
+        r.register(junction::Junction::new(ty));
+    }
+    for unit in terrain_core::FieldUnit::ALL {
+        r.register(junction::Junction::scalar(unit));
+    }
     // Portals (between editor tabs)
     r.register(colour::Portal::new(terrain_core::PortType::Heightfield));
     r.register(colour::Portal::new(terrain_core::PortType::Mask));

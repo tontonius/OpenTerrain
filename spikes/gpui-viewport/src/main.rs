@@ -48,7 +48,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_node_graph::{NodeGraph, RoutingChanged};
+use gpui_node_graph::{AnchorMenuBuilder, NodeGraph, RoutingChanged};
 use gpui_node_graph::core::{GraphEvent, GraphState, PortDirection, Viewport as GraphViewport};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
@@ -71,6 +71,9 @@ use workspace_ui::PaneResize;
 
 const ADD_NODE_KEYS: [&str; 2] = ["shift-a", "tab"];
 const SETTINGS_KEY: &str = "cmd-,";
+/// How long an evaluation runs before the graph's status chip shows it, so
+/// quick ones don't flicker.
+const CHIP_DELAY: Duration = Duration::from_millis(150);
 
 /// Projects the editor can open: (label, file relative to the repository).
 const PROJECTS: &[(&str, &str)] = &[
@@ -319,6 +322,8 @@ struct Editor {
     /// `None` shows its heightfield (or colour map, or mask).
     viewed_output: Option<String>,
     preview_pinned: bool,
+    /// Ports offering junction commands, shared with the graph view's port menu.
+    junction_menu: Rc<RefCell<graph_view::JunctionMenu>>,
     controls: Vec<Control>,
 
     loaded: Option<Loaded>,
@@ -328,6 +333,11 @@ struct Editor {
     _poll: Option<Task<()>>,
     /// Progress last drawn, in percent, so polling redraws only on change.
     shown_percent: Option<u32>,
+    /// The node marked busy in the graph and its progress in percent, as last drawn.
+    shown_busy: Option<(String, u32)>,
+    /// Whether the evaluation chip shows a running job (it waits a moment, so
+    /// quick evaluations don't flicker).
+    chip_running: bool,
     error: Option<String>,
 }
 
@@ -457,12 +467,18 @@ impl Editor {
         for nodes in node_categories.values_mut() {
             nodes.sort_by_cached_key(|(label, _)| label.to_lowercase());
         }
+        let junction_menu = Rc::new(RefCell::new(graph_view::JunctionMenu::default()));
         let graph_view = cx.new(|cx| {
+            let menu = junction_menu.clone();
             let mut view = NodeGraph::new(GraphState::default(), cx)
                 .with_catalog(catalog)
                 .with_port_type_style(graph_view::port_style)
                 .with_wire_drop_filter(graph_view::can_insert_on_wire)
-                .with_catalog_matcher(graph_view::catalog_score);
+                .with_catalog_matcher(graph_view::catalog_score)
+                .with_anchor_menu_extras(AnchorMenuBuilder::new(move |port, direction| {
+                    menu.borrow().items(port, direction)
+                }));
+            view.config.compact_node_types = graph_view::compact_types(&registry);
             graph_view::configure(&mut view, defaults.graph);
             view
         });
@@ -532,12 +548,15 @@ impl Editor {
             viewed: None,
             viewed_output: None,
             preview_pinned: false,
+            junction_menu,
             controls: Vec::new(),
             loaded: None,
             job: None,
             drag_pending: false,
             _poll: None,
             shown_percent: None,
+            shown_busy: None,
+            chip_running: false,
             error: None,
         };
         editor.open_project(0, true, cx);
@@ -639,6 +658,7 @@ impl Editor {
         self.viewed_output = None;
         self.selected = viewed.clone();
 
+        self.junction_menu.borrow_mut().update(&self.project.graph, &self.registry);
         let mut state = GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &self.registry))
             .unwrap_or_default();
         state.viewport = fit_graph(&self.project, (1000.0, 300.0));
@@ -654,7 +674,7 @@ impl Editor {
 
         if first && let Some(target) = self.target(false, cx) {
             let engine = self.engine();
-            let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None)
+            let shown = job::evaluate(&target, DRAG_RES, &engine.registry, engine.gpu.as_ref(), None, None, None, None)
                 .and_then(|e| upload(&mut self.renderer.borrow_mut(), &target.node, &e));
             match shown {
                 Ok(l) => self.loaded = l,
@@ -713,6 +733,7 @@ impl Editor {
 
     /// Show the engine graph's current state in the graph pane.
     fn sync_graph(&mut self, cx: &mut Context<Self>) {
+        self.junction_menu.borrow_mut().update(&self.project.graph, &self.registry);
         let snap = graph_view::snapshot(&self.project.graph, &self.registry);
         self.graph_view.update(cx, |v, cx| {
             if let Err(e) = v.reconcile(snap, cx) {
@@ -776,6 +797,16 @@ impl Editor {
                     self.sync_graph(cx);
                 }
                 cx.notify();
+            }
+            GraphEvent::AnchorCommand { port, command } => self.junction_command(port, command, cx),
+            GraphEvent::NodeShaken { node } => {
+                let before = EditState::of(&self.project);
+                if self.project.graph.lift_out(&self.registry, node).unwrap_or(false) {
+                    self.record("Lift node out", None, before);
+                    self.error = None;
+                    self.sync_graph(cx);
+                    self.evaluate(JobKind::Full, cx);
+                }
             }
             GraphEvent::ConnectionRequested { source, target } => {
                 let (Some(a), Some(b)) = (graph_view::parse_port(source), graph_view::parse_port(target)) else {
@@ -860,6 +891,51 @@ impl Editor {
             GraphEvent::Redo => self.undo(true, cx),
             _ => {}
         }
+    }
+
+    /// "Gather into junction" on an output, "Insert junction" on an input.
+    fn junction_command(&mut self, port: &str, command: &str, cx: &mut Context<Self>) {
+        let Some((node, _, key)) = graph_view::parse_port(port) else { return };
+        let graph = &self.project.graph;
+        let pos = |id: &str| graph.node(id).map(|n| n.pos);
+        let result = match command {
+            graph_view::GATHER_INTO_JUNCTION => {
+                let Some([x, y]) = pos(&node) else { return };
+                let at = [x + graph_view::NODE_WIDTH + 48.0, y];
+                let mut draft = graph.clone();
+                draft.gather_into_junction(&self.registry, &node, &key, at).map(|id| {
+                    graph_view::move_to_clear_spot(&mut draft, &self.registry, &id);
+                    (draft, id)
+                })
+            }
+            graph_view::INSERT_JUNCTION => {
+                let Some(source) = graph.link_into(&node, &key).map(|l| l.from.0.clone()) else { return };
+                let (Some([sx, sy]), Some([tx, ty])) = (pos(&source), pos(&node)) else { return };
+                let at = [(sx + graph_view::NODE_WIDTH + tx) * 0.5 - graph_view::PILL.width * 0.5, (sy + ty) * 0.5];
+                let mut draft = graph.clone();
+                draft.insert_junction(&self.registry, &node, &key, at).map(|id| {
+                    graph_view::move_to_clear_spot(&mut draft, &self.registry, &id);
+                    (draft, id)
+                })
+            }
+            _ => return,
+        };
+        match result {
+            Ok((graph, id)) => {
+                let before = EditState::of(&self.project);
+                self.project.graph = graph;
+                self.record("Add junction", None, before);
+                self.error = None;
+                self.sync_graph(cx);
+                self.graph_view.update(cx, |v, cx| {
+                    v.graph.selected_nodes = [id].into_iter().collect();
+                    cx.notify();
+                });
+                self.evaluate(JobKind::Full, cx);
+            }
+            Err(e) => self.error = Some(format!("can't add a junction: {e}")),
+        }
+        cx.notify();
     }
 
     /// Show the node in the inspector and update the viewport when it follows selection.
@@ -1091,6 +1167,89 @@ impl Editor {
         cx.notify();
     }
 
+    /// What the engine is doing, bottom left of the graph: the node being
+    /// computed and overall progress while it runs, then the last result's
+    /// size and time, or the error.
+    fn render_eval_chip(&self, p: ui::Palette) -> Option<impl IntoElement> {
+        let title = |id: &str| {
+            self.project
+                .graph
+                .node(id)
+                .and_then(|n| self.registry.schema(&n.type_id))
+                .map_or_else(|| id.to_string(), |s| s.label.clone())
+        };
+        let chip = div()
+            .absolute()
+            .left_3()
+            .bottom_3()
+            .h(px(24.0))
+            .max_w(px(360.0))
+            .px_2p5()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(p.border))
+            .text_size(px(11.0))
+            .whitespace_nowrap()
+            .overflow_hidden();
+        let dot = |colour: u32| div().flex_shrink_0().size(px(6.0)).rounded_full().bg(rgb(colour));
+        let label = |text: String| div().min_w_0().overflow_hidden().text_ellipsis().child(text);
+        if let Some((job, kind)) = self.job.as_ref().filter(|_| self.chip_running) {
+            let progress = job.progress().clamp(0.0, 1.0);
+            let doing = match &self.shown_busy {
+                Some((node, _)) => title(node),
+                None if progress >= 0.999 => "Finishing".into(),
+                None => "Evaluating".into(),
+            };
+            let what = if *kind == JobKind::Drag { "Preview" } else { "Evaluating" };
+            let text = if self.shown_busy.is_some() { format!("{what} · {doing}") } else { doing };
+            // The same hard-edged fill as the number fields.
+            let fill = linear_gradient(
+                90.0,
+                linear_color_stop(rgb(p.scrub_fill), progress),
+                linear_color_stop(rgb(p.scrub_track), progress),
+            );
+            let pulse = dot(p.text).with_animation(
+                "eval-pulse",
+                Animation::new(Duration::from_millis(900)).repeat().with_easing(pulsating_between(0.35, 1.0)),
+                |dot, t| dot.opacity(t),
+            );
+            return Some(
+                chip.bg(fill)
+                    .text_color(rgb(p.text))
+                    .child(pulse)
+                    .child(label(text))
+                    .child(div().flex_shrink_0().text_color(rgb(p.muted)).child(format!("{:.0}%", progress * 100.0)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(error) = &self.error {
+            let first = error.lines().next().unwrap_or_default().to_string();
+            return Some(
+                chip.bg(rgb(p.panel))
+                    .text_color(rgb(p.error))
+                    .child(dot(p.error))
+                    .child(label(first))
+                    .into_any_element(),
+            );
+        }
+        let loaded = self.loaded.as_ref()?;
+        let time = if loaded.took.as_secs_f32() < 1.0 {
+            format!("{} ms", loaded.took.as_millis())
+        } else {
+            format!("{:.1} s", loaded.took.as_secs_f32())
+        };
+        Some(
+            chip.bg(rgb(p.panel))
+                .text_color(rgb(p.muted))
+                .child(dot(p.border))
+                .child(label(format!("{}²  ·  {time}", loaded.res)))
+                .into_any_element(),
+        )
+    }
+
     /// Show finished evaluations; false once nothing is running.
     fn poll_job(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((job, kind)) = &self.job else { return false };
@@ -1115,6 +1274,20 @@ impl Editor {
         let percent = (self.job.as_ref().map_or(0.0, |(j, _)| j.progress()) * 100.0) as u32;
         if self.shown_percent != Some(percent) {
             self.shown_percent = Some(percent);
+            changed = true;
+        }
+        let busy = if finished { None } else { self.job.as_ref().and_then(|(j, _)| j.activity()) };
+        let busy = busy.map(|(node, f)| (node, (f * 100.0).round() as u32));
+        if self.shown_busy != busy {
+            self.shown_busy = busy.clone();
+            let mark = busy.map(|(node, percent)| (node, percent as f32 / 100.0));
+            self.graph_view.update(cx, |view, cx| view.set_busy_node(mark, cx));
+            changed = true;
+        }
+        let chip_running = !finished
+            && self.job.as_ref().is_some_and(|(j, _)| j.started.elapsed() >= CHIP_DELAY);
+        if self.chip_running != chip_running {
+            self.chip_running = chip_running;
             changed = true;
         }
         if finished {
@@ -1664,7 +1837,16 @@ impl Render for Editor {
                     ),
             )
             .children((!self.workspace.hidden(Pane::Graph)).then(|| {
-                div().flex().flex_col().flex_1().min_h_0().px_1().pb_1().child(self.graph_view.clone())
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px_1()
+                    .pb_1()
+                    .child(self.graph_view.clone())
+                    .children(self.render_eval_chip(p))
             }));
         let pin_label = if self.preview_pinned { "Unpin preview" } else { "Pin preview" };
         // Output chips: which output of the viewed node is shown, when it

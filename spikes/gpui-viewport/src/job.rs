@@ -74,6 +74,7 @@ pub fn evaluate(
     cache: Option<&EvalCache>,
     cancel: Option<&AtomicBool>,
     progress: Option<&(dyn Fn(f32) + Sync)>,
+    on_node: Option<&(dyn Fn(&str, f32) + Sync)>,
 ) -> anyhow::Result<Evaluated> {
     let spec = GridSpec::full_world(&target.world, res)?;
     let start = Instant::now();
@@ -82,7 +83,7 @@ pub fn evaluate(
     // in the cache.
     let colour = match &target.colour {
         Some(port) => {
-            let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, ..Default::default() };
             let value = output(target, port, spec, registry, &options)?;
             let colour = match value.color() {
                 Some(colour) => colour.clone(),
@@ -112,12 +113,12 @@ pub fn evaluate(
         None
     } else {
         let progress = if colour.is_some() { None } else { progress };
-        let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, ..Default::default() };
+        let options = terrain_core::EvalOptions { gpu, cache, cancel, progress, on_node, ..Default::default() };
         Some(output(target, &target.height, spec, registry, &options)?)
     };
     let water = match &value {
         Some(shown) if target.water && !mask => {
-            let options = terrain_core::EvalOptions { gpu, cache, cancel, ..Default::default() };
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, on_node, ..Default::default() };
             terrain_core::water_over(&target.graph, registry, &target.world, spec, &target.height.0, shown, &options)?
         }
         _ => None,
@@ -163,6 +164,9 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
     /// Progress of the last pass, 0..1, as `f32` bits.
     progress: Arc<AtomicU32>,
+    /// The node being computed right now and its own progress 0..1; `None`
+    /// between nodes that come from the cache and while the GPU finishes.
+    activity: Arc<Mutex<Option<(String, f32)>>>,
     /// Finished evaluations, in order, waiting for the UI thread.
     pub results: Arc<Mutex<Vec<anyhow::Result<Evaluated>>>>,
     /// The thread has nothing more to send.
@@ -177,11 +181,17 @@ impl Job {
             started: Instant::now(),
             cancel: Arc::default(),
             progress: Arc::default(),
+            activity: Arc::default(),
             results: Arc::default(),
             finished: Arc::default(),
         };
-        let (cancel, progress, results, finished) =
-            (job.cancel.clone(), job.progress.clone(), job.results.clone(), job.finished.clone());
+        let (cancel, progress, activity, results, finished) = (
+            job.cancel.clone(),
+            job.progress.clone(),
+            job.activity.clone(),
+            job.results.clone(),
+            job.finished.clone(),
+        );
         std::thread::spawn(move || {
             let last = resolutions.len().saturating_sub(1);
             for (i, res) in resolutions.into_iter().enumerate() {
@@ -190,6 +200,7 @@ impl Job {
                 }
                 let report = |p: f32| progress.store(p.to_bits(), Ordering::Relaxed);
                 let report: Option<&(dyn Fn(f32) + Sync)> = (i == last).then_some(&report);
+                let on_node = |id: &str, f: f32| *activity.lock().unwrap() = Some((id.to_string(), f));
                 let result = catching(|| {
                     evaluate(
                         &target,
@@ -199,8 +210,10 @@ impl Job {
                         Some(&engine.cache),
                         Some(&cancel),
                         report,
+                        Some(&on_node),
                     )
                 });
+                *activity.lock().unwrap() = None;
                 results.lock().unwrap().push(result);
             }
             finished.store(true, Ordering::Release);
@@ -210,6 +223,11 @@ impl Job {
 
     pub fn progress(&self) -> f32 {
         f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+
+    /// The node being computed and its own progress, if any.
+    pub fn activity(&self) -> Option<(String, f32)> {
+        self.activity.lock().unwrap().clone()
     }
 
     pub fn is_finished(&self) -> bool {

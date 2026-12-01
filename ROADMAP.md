@@ -93,13 +93,22 @@ the right, projects and render controls on the left.
   - connection styles (curved, auto-route around nodes, right angle; R
     cycles them);
   - an Add Node toolbar button;
-  - scalar ports only connect when their units match.
+  - scalar ports only connect when their units match;
+  - shake a node while dragging it to lift it out of its chain (its
+    neighbours reconnect);
+  - junctions: "Gather into junction" on an output's right-click menu, or
+    "Insert junction" on an input's; drop another output onto the pill to
+    swap the source of everything downstream at once.
 
   Viewport preview: it follows the node selection unless pinned (Pin
   preview, View selected), and the pin is saved with the project. The
   preferences window has a Node Graph page (connection style, picker
   width and descriptions, insert on wires, Add Node from a port) and a
   Follow node selection setting.
+  While an evaluation runs, a chip at the bottom left of the graph names
+  the node being computed with overall progress (then the last result's
+  size and time, or the error), and that node shimmers with its own
+  progress along its bottom edge.
   Evaluation runs on a background thread with a shared result cache
   (upstream nodes aren't re-run), a 512² preview before the full
   resolution, and 256² previews while a slider is dragged.

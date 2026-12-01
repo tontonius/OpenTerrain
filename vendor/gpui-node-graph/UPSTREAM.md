@@ -39,6 +39,17 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
   substring-filtered in catalog order. OpenTerrain plugs in its node search.
 - `RoutingChanged` is emitted when the user cycles the connection style (R),
   so the host can persist it.
+- `shake_to_disconnect`: shaking a single dragged node sideways (three quick
+  reversals) emits `NodeShaken`; the drag continues. `reconcile` keeps an
+  in-progress node drag (and the dragged nodes' positions) instead of
+  cancelling it, so the host can rewire mid-drag.
+- `compact_node_types`: node types drawn as pills (title only, no header
+  accent or port labels, ports centred on the edges, the snapshot's size).
+  Dropping a wire anywhere on a pill connects to its compatible port.
+- `with_anchor_menu_extras` and `AnchorMenuAction::Command`: host rows at the
+  top of the built-in port menu; choosing one emits `AnchorCommand`.
+- `set_busy_node`: the host marks the node it is computing; it gets a moving
+  shine and a progress line along its bottom edge.
 
 To pull upstream changes, diff upstream against the commit above and apply
 them here by hand.

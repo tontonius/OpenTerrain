@@ -657,6 +657,7 @@ impl Streams {
                     &link.from.0,
                     &EvalOptions {
                         progress: None,
+                        on_node: opts.on_node,
                         cancel: opts.cancel,
                         cache: opts.cache,
                         base_dir: opts.base_dir,

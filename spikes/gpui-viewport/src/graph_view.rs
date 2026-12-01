@@ -13,7 +13,7 @@ use gpui_node_graph::core::{
     Connection, GraphSnapshot, GraphState, Node, Point, Port, PortDirection, PortType as ViewPortType, Size,
 };
 use gpui_node_graph::style::{Color, DotShape, NodeGraphTheme};
-use gpui_node_graph::{CatalogPort, NodeCatalogItem, NodeGraph, PortTypeStyle, RoutingMode};
+use gpui_node_graph::{AnchorMenuItem, CatalogPort, NodeCatalogItem, NodeGraph, PortTypeStyle, RoutingMode};
 use terrain_core::node::PortDef;
 use terrain_core::node::PortType;
 use terrain_core::{FieldUnit, Graph, NodeRegistry};
@@ -47,6 +47,7 @@ pub fn configure(view: &mut NodeGraph<Kind>, preferences: GraphPreferences) {
     view.config.catalog_descriptions = preferences.picker_descriptions;
     view.config.catalog_on_port_drop = preferences.picker_on_port_drop;
     view.config.wire_drop_insertion = preferences.insert_on_wire;
+    view.config.shake_to_disconnect = preferences.shake_to_disconnect;
 }
 
 /// An engine port type, as the view sees it.
@@ -97,7 +98,7 @@ impl ViewPortType for Kind {
 pub type Snapshot = GraphSnapshot<String, String, String, Kind>;
 
 /// Node width in graph units.
-const NODE_WIDTH: f32 = 180.0;
+pub const NODE_WIDTH: f32 = 180.0;
 /// Header height and port row height, matching the view's default chrome
 /// closely enough for the first frame (the view measures the real layout).
 const HEADER: f32 = 39.0;
@@ -143,7 +144,8 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
         let outputs = schema.map(|s| s.outputs.clone()).unwrap_or_default();
         let rows = inputs.len().max(outputs.len()) as f32;
         let position = Point::new(n.pos[0], n.pos[1]);
-        let size = Size { width: NODE_WIDTH, height: HEADER + 6.0 + rows * ROW + 8.0 };
+        let pill = is_junction(&n.type_id);
+        let size = if pill { PILL } else { Size { width: NODE_WIDTH, height: HEADER + 6.0 + rows * ROW + 8.0 } };
         nodes.insert(
             n.id.clone(),
             Node { id: n.id.clone(), node_type: n.type_id.clone(), title, position, size },
@@ -151,7 +153,13 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
         for (direction, defs) in [(PortDirection::Input, &inputs), (PortDirection::Output, &outputs)] {
             for (row, def) in defs.iter().enumerate() {
                 let id = port_id(&n.id, direction, &def.key);
-                let x = if direction == PortDirection::Input { 14.0 } else { NODE_WIDTH - 14.0 };
+                let x = match (pill, direction) {
+                    (true, PortDirection::Input) => 0.0,
+                    (true, PortDirection::Output) => PILL.width,
+                    (false, PortDirection::Input) => 14.0,
+                    (false, PortDirection::Output) => NODE_WIDTH - 14.0,
+                };
+                let y = if pill { PILL.height * 0.5 } else { HEADER + 6.0 + row as f32 * ROW };
                 ports.insert(
                     id.clone(),
                     Port {
@@ -160,7 +168,7 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
                         label: def.label.clone(),
                         direction,
                         kind: def.into(),
-                        position: Point::new(position.x + x, position.y + HEADER + 6.0 + row as f32 * ROW),
+                        position: Point::new(position.x + x, position.y + y),
                     },
                 );
             }
@@ -176,6 +184,63 @@ pub fn snapshot(graph: &Graph, registry: &NodeRegistry) -> Snapshot {
         }
     }
     GraphSnapshot { nodes, ports, connections }
+}
+
+/// Junctions are drawn as small pills.
+pub const PILL: Size = Size { width: 96.0, height: 28.0 };
+
+pub fn is_junction(type_id: &str) -> bool {
+    type_id.starts_with("junction.")
+}
+
+/// Node types the view draws as pills.
+pub fn compact_types(registry: &NodeRegistry) -> HashSet<String> {
+    registry.schemas().map(|s| s.type_id.clone()).filter(|id| is_junction(id)).collect()
+}
+
+pub const GATHER_INTO_JUNCTION: &str = "gather-into-junction";
+pub const INSERT_JUNCTION: &str = "insert-junction";
+
+/// Which ports offer the junction commands in their right-click menu,
+/// refreshed whenever the graph is synced.
+#[derive(Default)]
+pub struct JunctionMenu {
+    gather: HashSet<String>,
+    insert: HashSet<String>,
+}
+
+impl JunctionMenu {
+    pub fn update(&mut self, graph: &Graph, registry: &NodeRegistry) {
+        self.gather.clear();
+        self.insert.clear();
+        for n in graph.nodes().filter(|n| !is_junction(&n.type_id)) {
+            let Some(schema) = registry.schema(&n.type_id) else { continue };
+            for port in &schema.outputs {
+                if terrain_core::graph::junction_type(port.ty, port.unit).is_some() {
+                    self.gather.insert(port_id(&n.id, PortDirection::Output, &port.key));
+                }
+            }
+        }
+        for link in graph.links() {
+            let into_junction = graph.node(&link.to.0).is_some_and(|n| is_junction(&n.type_id));
+            let from_junction = graph.node(&link.from.0).is_some_and(|n| is_junction(&n.type_id));
+            if !into_junction && !from_junction {
+                self.insert.insert(port_id(&link.to.0, PortDirection::Input, &link.to.1));
+            }
+        }
+    }
+
+    pub fn items(&self, port: &String, direction: PortDirection) -> Vec<AnchorMenuItem> {
+        match direction {
+            PortDirection::Output if self.gather.contains(port) => {
+                vec![AnchorMenuItem::command("Gather into junction", GATHER_INTO_JUNCTION)]
+            }
+            PortDirection::Input if self.insert.contains(port) => {
+                vec![AnchorMenuItem::command("Insert junction", INSERT_JUNCTION)]
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Category accents, roughly by family.
@@ -341,6 +406,15 @@ pub fn insert_on_wire(
     Some(draft)
 }
 
+/// Move `node` to the nearest spot near where it is that overlaps no other node.
+pub fn move_to_clear_spot(graph: &mut Graph, registry: &NodeRegistry, node: &str) {
+    let Some(view) = GraphState::from_snapshot(snapshot(graph, registry)).ok() else { return };
+    let Some([x, y]) = graph.node(node).map(|n| n.pos) else { return };
+    if let Some(at) = clear_drop_position(&view, node, Point::new(x, y)) {
+        let _ = graph.set_position(node, [at.x, at.y]);
+    }
+}
+
 fn clear_drop_position(graph: &ViewGraph, node: &str, drop: Point) -> Option<Point> {
     const GAP: f32 = 12.0;
     let size = graph.nodes.get(node)?.size;
@@ -452,5 +526,31 @@ mod tests {
         assert_eq!(displaced[0], 350.0);
         assert_ne!(displaced[1], 0.0);
         assert_eq!(inserted_near_target.node(&target).unwrap().pos, [400.0, 0.0]);
+    }
+
+    #[test]
+    fn junctions_are_pills_with_menus_only_where_they_apply() {
+        let registry = terrain_nodes::registry();
+        let mut graph = Graph::default();
+        let source = graph.add_node(&registry, "noise.fbm", [0.0, 0.0]).unwrap();
+        let target = graph.add_node(&registry, "adjust.levels", [400.0, 0.0]).unwrap();
+        let loose = graph.add_node(&registry, "adjust.blur", [400.0, 200.0]).unwrap();
+        graph.connect(&registry, &source, "out", &target, "in").unwrap();
+        let junction = graph.gather_into_junction(&registry, &source, "out", [200.0, 0.0]).unwrap();
+
+        let snap = snapshot(&graph, &registry);
+        assert_eq!(snap.nodes[&junction].size, PILL);
+        let input = &snap.ports[&port_id(&junction, PortDirection::Input, "in")];
+        let output = &snap.ports[&port_id(&junction, PortDirection::Output, "out")];
+        assert_eq!((input.position.x, output.position.x), (200.0, 200.0 + PILL.width));
+        assert_eq!(input.position.y, PILL.height * 0.5);
+
+        let mut menu = JunctionMenu::default();
+        menu.update(&graph, &registry);
+        let has = |node: &str, direction, key: &str| !menu.items(&port_id(node, direction, key), direction).is_empty();
+        assert!(has(&source, PortDirection::Output, "out"));
+        assert!(!has(&junction, PortDirection::Output, "out"), "no junction on a junction");
+        assert!(!has(&target, PortDirection::Input, "in"), "already fed by a junction");
+        assert!(!has(&loose, PortDirection::Input, "in"), "nothing to insert on");
     }
 }

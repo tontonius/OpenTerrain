@@ -366,6 +366,19 @@ impl PreferencesView {
                 p,
             ))
             .child(row(
+                "Shake to disconnect",
+                "Shake a node while dragging it to lift it out of its chain; its neighbours reconnect.",
+                self.toggle(
+                    "shake-to-disconnect",
+                    "Shake to disconnect",
+                    values.graph.shake_to_disconnect,
+                    |preferences, checked| preferences.graph.shake_to_disconnect = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
                 "Open Add Node from a port",
                 "Drag from a port into empty graph space to find compatible nodes.",
                 self.toggle(
