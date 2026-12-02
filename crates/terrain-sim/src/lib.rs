@@ -10,6 +10,7 @@
 //! - [`coast`]: sea level and beaches.
 //! - [`climate`]: idealized annual temperature, growing degree-days and orographic precipitation.
 //! - [`snow`]: snow cover.
+//! - [`snowfield`]: thick snow built up in cascades: it flows, settles and buries the terrain.
 //! - [`ecosystem`]: plant populations, debris and point scattering.
 //!
 //! Every simulation is deterministic: the same inputs give bit-identical
@@ -28,6 +29,7 @@ pub mod habitat;
 pub mod hydrology;
 pub mod insolation;
 pub mod snow;
+pub mod snowfield;
 pub mod soil;
 pub mod sun;
 

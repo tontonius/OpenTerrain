@@ -34,6 +34,11 @@ struct Frame {
     // (metres), z: the height it starts from (metres). w: strength of the
     // shadows' blue and the warm bounce light (0 neutral, 1 normal).
     fog: vec4<f32>,
+    // x: 1 when snow_tex holds the snow nodes' cover (the built-in snow line
+    // is then off), y: sparkle strength.
+    snow: vec4<f32>,
+    // x: exposure, a multiplier on the light before tonemapping.
+    camera: vec4<f32>,
 };
 
 struct Level {
@@ -54,6 +59,8 @@ struct Level {
 @group(0) @binding(7) var water_tex: texture_2d<f32>;
 // Share of the sky each point sees past the surrounding terrain, 0..1.
 @group(0) @binding(8) var sky_vis_tex: texture_2d<f32>;
+// Snow cover from Snow and Snowfield nodes: r 0..1.
+@group(0) @binding(9) var snow_tex: texture_2d<f32>;
 
 fn res() -> f32 { return frame.terrain.x; }
 
@@ -257,7 +264,27 @@ struct Ground {
     cavity: f32,
     sky_light: vec3<f32>,
     sun_color: vec3<f32>,
+    // Snow cover from the snow nodes, 0..1.
+    snow: f32,
 };
+
+// Snow cover at heightmap position `t` (metres `xz`): the snow nodes' cover,
+// with its edges sharpened and broken up a little below the grid.
+fn snow_cover(uv: vec2<f32>, xz: vec2<f32>) -> f32 {
+    if (frame.snow.x < 0.5 || frame.heights.z > 1.5) { return 0.0; }
+    let c = textureSampleLevel(snow_tex, lin, uv, 0.0).r;
+    if (c <= 0.002) { return 0.0; }
+    let texel = frame.terrain.y;
+    let wobble = (noised(xz / (texel * 1.3)).x - 0.5) * 0.2 + (noised(xz / (texel * 0.45)).x - 0.5) * 0.08;
+    return smoothstep(0.2, 0.7, c + wobble);
+}
+
+// Snow's colour: bright, a little blue in hollows and where it thins.
+fn snow_albedo(cover: f32, cavity: f32) -> vec3<f32> {
+    let fresh = vec3<f32>(0.88, 0.91, 0.95);
+    let packed = vec3<f32>(0.74, 0.81, 0.90);
+    return mix(packed, fresh, clamp(cover * (0.4 + 0.6 * smoothstep(0.85, 1.05, cavity)), 0.0, 1.0));
+}
 
 fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
     let e = exp2(floor(mip));
@@ -285,7 +312,8 @@ fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
     if (frame.heights.z > 0.5) {
         albedo = textureSampleLevel(albedo_tex, lin, uv, 0.0).rgb;
     }
-    g.albedo = albedo;
+    let xz = t * frame.terrain.y;
+    g.snow = snow_cover(uv, xz);
 
     var sun = max(dot(n, frame.sun_dir.xyz), 0.0);
     if (frame.sun_dir.w > 0.5) {
@@ -298,6 +326,10 @@ fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
     let around = height_at(t, mip + 3.0);
     let here = height_at(t, mip);
     let cavity = mix(1.0, clamp(1.0 + 0.8 * (here - around) * ex / (8.0 * e * frame.terrain.y), 0.6, 1.1), frame.material.w);
+    if (g.snow > 0.0) {
+        albedo = mix(albedo, snow_albedo(g.snow, cavity), g.snow);
+    }
+    g.albedo = albedo;
     // Valleys and the foot of big slopes see less of the sky.
     let open_sky = mix(1.0, mix(0.3, 1.0, textureSampleLevel(sky_vis_tex, lin, uv, 0.0).r), frame.look.z);
     g.cavity = cavity;
@@ -428,6 +460,22 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     let g = shade_ground(in.t, in.world.y, mip);
     var color = g.color;
 
+    // Snow: a soft sheen towards the sun, and sparkles where tiny facets
+    // catch it (one in several cells about a pixel across).
+    if (g.snow > 0.0 && frame.heights.z < 1.5) {
+        let to_eye = normalize(frame.cam_pos.xyz - in.world);
+        let half_v = normalize(frame.sun_dir.xyz + to_eye);
+        let sheen = pow(max(dot(g.n, half_v), 0.0), 24.0) * 0.12;
+        let pixel_m = max(footprint * frame.terrain.y, 0.05);
+        let cell = floor(in.world.xz / pixel_m);
+        let r1 = hash2(cell + vec2<f32>(17.0, 3.0));
+        let r2 = hash2(cell + vec2<f32>(5.0, 41.0));
+        let r3 = hash2(cell + vec2<f32>(29.0, 11.0));
+        let facet = normalize(g.n + (vec3<f32>(r1, r2, r3) - 0.5) * 0.9);
+        let glint = pow(max(dot(facet, half_v), 0.0), 600.0) * step(0.9, hash2(cell)) * 12.0;
+        color += g.sun_color * g.sun * g.snow * (sheen + glint * frame.snow.y);
+    }
+
     // A mask: its colours are values, so show them as they are with just
     // enough shading to see the landform (no tonemapping or haze).
     if (frame.heights.z > 1.5) {
@@ -493,7 +541,7 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     // Aerial perspective and valley fog, with light shafts when on.
     let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
     color = atmosphere(color, frame.cam_pos.xyz, in.world, jitter, frame.look.w > 0.5);
-    return vec4<f32>(tonemap(color), 1.0);
+    return vec4<f32>(tonemap(color * frame.camera.x), 1.0);
 }
 
 struct SkyOut {
@@ -515,5 +563,5 @@ fn sky_vs(@builtin(vertex_index) i: u32) -> SkyOut {
 fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 0.0001, 1.0);
     let dir = normalize(far.xyz / far.w - frame.cam_pos.xyz);
-    return vec4<f32>(tonemap(sky(dir)), 1.0);
+    return vec4<f32>(tonemap(sky(dir) * frame.camera.x), 1.0);
 }

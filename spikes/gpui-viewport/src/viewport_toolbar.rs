@@ -1,6 +1,6 @@
 //! Viewport shading toolbar: small icon toggles in the preview's header, and
-//! a popover over the viewport with the sun, terrain, water and haze
-//! settings.
+//! a popover over the viewport with the camera, sun, terrain, water and
+//! haze settings.
 
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -119,6 +119,9 @@ impl Editor {
             .bg(rgb(p.popup))
             .text_color(rgb(p.text))
             .occlude()
+            .child(section("Camera"))
+            .child(self.lens.clone())
+            .child(self.exposure.clone())
             .child(section("Sun"))
             .child(self.sun_azimuth.clone())
             .child(self.sun_elevation.clone())

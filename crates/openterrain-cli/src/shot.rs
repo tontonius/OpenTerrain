@@ -23,6 +23,8 @@ pub struct ShotOptions {
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub zoom: f32,
+    /// Focal length in millimetres (full frame); `None` keeps the default.
+    pub lens_mm: Option<f32>,
     /// Orthographic projection.
     pub ortho: bool,
     /// The heightfield a colour map is draped over, as `NODE[.PORT]`.
@@ -185,6 +187,13 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     } else {
         None
     };
+    // Snow: the cover of the Snow and Snowfield nodes that shaped this terrain.
+    let snow = terrain_core::snow_over(&project.graph, &registry, &project.world, spec, &height_node, spec.len(), &options)
+        .map_err(|e| e.to_string())?;
+    if let Some(s) = &snow {
+        eprintln!("snow from {}", s.sources.join(", "));
+        view.set_snow(Some((&s.cover, o.res)));
+    }
     if let Some(w) = &water {
         eprintln!(
             "water from {} on {:.1}% of the terrain (--no-water to hide it)",
@@ -264,6 +273,9 @@ pub fn shot(path: &str, out: &str, o: &ShotOptions, project: &Project) -> Result
     }
     // --zoom is a magnification: 2 = twice as close, 0.5 = twice as far.
     camera.zoom(1.0 / o.zoom.max(0.01));
+    if let Some(mm) = o.lens_mm {
+        camera.set_focal_length_mm(mm);
+    }
 
     let (w, h) = o.size;
     let target = device.create_texture(&wgpu::TextureDescriptor {

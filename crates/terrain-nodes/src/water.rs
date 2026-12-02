@@ -507,6 +507,133 @@ impl NodeKind for Snow {
     }
 }
 
+// ---- Snowfield --------------------------------------------------------------
+
+/// Snow depth at which the Snow mask is full white, metres.
+const FULL_COVER_M: f32 = 1.0;
+
+/// Thick snow built up in cascades: `terrain_sim::snowfield`.
+pub struct Snowfield {
+    schema: NodeSchema,
+}
+
+impl Default for Snowfield {
+    fn default() -> Self {
+        Self {
+            schema: NodeSchema {
+                type_id: "simulate.snowfield".into(),
+                type_version: 1,
+                label: "Snowfield".into(),
+                category: "Simulate".into(),
+                description: "Builds up thick snow over several Cascades (periods of snowfall). Snow steeper \
+                              than the Slip-off angle flows downhill for the Duration, stopping in piles with \
+                              steep fronts that later cascades stack on; settling smooths it into a blanket \
+                              that buries small detail, so only steep rock shows. Outputs the snowy Height, a \
+                              Snow mask, a Depth mask and a Rock mask (where no snow covers the ground)."
+                    .into(),
+                inputs: vec![PortDef::new("in", "Terrain", PortType::Heightfield)],
+                outputs: vec![
+                    PortDef::new("height", "Height", PortType::Heightfield),
+                    PortDef::new("snow", "Snow", PortType::Mask),
+                    PortDef::new("depth", "Depth", PortType::Mask),
+                    PortDef::new("rock", "Rock", PortType::Mask),
+                ],
+                params: vec![
+                    ParamDef::int("cascades", "Cascades", 4, 1, 16).describe(
+                        "Periods of snowfall, each stacking on the last. More cascades build deeper, layered \
+                         snow and take longer.",
+                    ),
+                    ParamDef::metres("intensity_m", "Intensity", 5.0, 0.0, 500.0).describe(
+                        "Snow that lands in each cascade, in metres. More covers more of the terrain.",
+                    ),
+                    ParamDef::float("duration", "Duration", 0.4, 0.0, 1.0).describe(
+                        "How long each cascade's snow flows: longer runs further down the slopes and builds \
+                         deeper piles.",
+                    ),
+                    ParamDef::float("taper", "Taper", 0.0, 0.0, 0.9)
+                        .describe("Each cascade drops this much less snow than the one before, shortening the flows."),
+                    ParamDef::float("settle", "Settle", 0.3, 0.0, 1.0)
+                        .describe("How much the snow smooths into a blanket over the detail beneath."),
+                    ParamDef::metres("snow_line_m", "Snow line", 200.0, -10_000.0, 20_000.0)
+                        .describe("Height above which snow falls, in metres."),
+                    ParamDef::metres("transition_m", "Transition", 300.0, 0.0, 10_000.0)
+                        .describe("Height over which snowfall fades in around the snow line."),
+                    ParamDef::float("slip_angle_deg", "Slip-off angle", 40.0, 5.0, 80.0).unit("°").describe(
+                        "Snow flows off slopes steeper than this. High angles keep snow on all but the \
+                         steepest rock.",
+                    ),
+                    ParamDef::metres("adhesion_m", "Adhered snow", 0.5, 0.0, 100.0).describe(
+                        "Snow that stays put, in metres, on slopes up to a little steeper than the slip-off \
+                         angle. Higher keeps lips of snow on cliff edges; cliff faces still shed theirs.",
+                    ),
+                    ParamDef::float("sharp", "Sharp buildup", 0.5, 0.0, 1.0).describe(
+                        "Deep snow holds steeper than thin snow, so piles end in crisp walls and lips over \
+                         cliff edges.",
+                    ),
+                    ParamDef::float("melt", "Melt", 0.0, 0.0, 1.0).describe(
+                        "Share of each cascade's snow that melts, evenly everywhere. Thin snow clears first; \
+                         small values already have a large effect.",
+                    ),
+                    ParamDef::metres("flows_depth_m", "Flows depth", 1.5, 0.0, 50.0).describe(
+                        "Depth of the fine furrows cut down the fall line where snow drains off steep slopes, \
+                         in metres. 0 for none.",
+                    ),
+                    ParamDef::float("surface", "Surface details", 0.1, 0.0, 1.0)
+                        .describe("Crumpled detail on the snow surface."),
+                    ParamDef::float("wind", "Wind", 0.0, 0.0, 1.0)
+                        .describe("How much more snow lands on slopes facing away from the wind."),
+                    crate::common::angle_param(
+                        "wind_direction_deg",
+                        "Wind towards",
+                        0.0,
+                        "Direction the wind blows towards; snow loads the slopes facing it.",
+                    ),
+                    crate::common::seed_param(),
+                ],
+                gpu: false,
+            },
+        }
+    }
+}
+
+impl NodeKind for Snowfield {
+    fn schema(&self) -> &NodeSchema {
+        &self.schema
+    }
+    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
+        let t = terrain(ctx)?;
+        let s = terrain_sim::snowfield::Settings {
+            cascades: ctx.i64("cascades").clamp(1, 64) as u32,
+            intensity_m: ctx.f32("intensity_m"),
+            duration: ctx.f32("duration"),
+            taper: ctx.f32("taper"),
+            settle: ctx.f32("settle"),
+            snow_line_m: ctx.f32("snow_line_m"),
+            transition_m: ctx.f32("transition_m"),
+            slip_angle_deg: ctx.f32("slip_angle_deg"),
+            adhesion_m: ctx.f32("adhesion_m"),
+            sharp: ctx.f32("sharp"),
+            melt: ctx.f32("melt"),
+            wind: ctx.f32("wind"),
+            wind_direction_deg: ctx.f64("wind_direction_deg"),
+            flows_depth_m: ctx.f32("flows_depth_m"),
+            surface: ctx.f32("surface"),
+            seed: terrain_core::seed::derive(ctx.seed, ctx.i64("seed") as u64),
+        };
+        let out = solved(ctx, terrain_sim::snowfield::solve(t, &s, &Progress(ctx)))?;
+        let half = (s.intensity_m * s.cascades as f32).max(0.01);
+        let snow = out.depth.map(|d| terrain_core::ops::smoothstep(0.0, FULL_COVER_M, d));
+        let rock = snow.map(|c| 1.0 - c);
+        let depth = out.depth.map(|d| d.max(0.0) / (half + d.max(0.0)));
+        Ok(Outputs::from([
+            ("height".into(), heightfield(out.height)),
+            ("snow".into(), mask(snow)),
+            ("depth".into(), mask(depth)),
+            ("rock".into(), mask(rock)),
+        ]))
+    }
+}
+
 // ---- Wetness ----------------------------------------------------------------
 
 /// How damp the ground is, from drainage and nearness to water.

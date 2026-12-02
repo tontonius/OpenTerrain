@@ -142,6 +142,7 @@ pub fn registry() -> NodeRegistry {
     r.register(water::Rivers::default());
     r.register(water::Sea::default());
     r.register(water::Snow::default());
+    r.register(water::Snowfield::default());
     // Colour
     r.register(texture::Texture::default());
     r.register(colour::Colourise::default());

@@ -53,6 +53,9 @@ pub struct Evaluated {
     /// Water over the heightfield, drawn with it; `None` when dry, off, or
     /// only the colour was evaluated.
     pub water: Option<terrain_core::Water>,
+    /// Snow cover from the Snow and Snowfield nodes upstream, drawn with the
+    /// heightfield; `None` when there is none or only the colour was evaluated.
+    pub snow: Option<terrain_core::Snow>,
     pub info: TerrainInfo,
     pub took: Duration,
 }
@@ -107,7 +110,7 @@ pub fn evaluate(
     let own_cache;
     let cache = match cache {
         Some(c) => Some(c),
-        None if target.water && !mask => {
+        None if !mask => {
             own_cache = EvalCache::new(256 << 20);
             Some(&own_cache)
         }
@@ -127,6 +130,13 @@ pub fn evaluate(
         }
         _ => None,
     };
+    let snow = match &value {
+        Some(_) if !mask => {
+            let options = terrain_core::EvalOptions { gpu, cache, cancel, on_node, base_dir, ..Default::default() };
+            terrain_core::snow_over(&target.graph, registry, &target.world, spec, &target.height.0, spec.len(), &options)?
+        }
+        _ => None,
+    };
     // Submit the queued GPU work here, off the UI thread.
     if let Some(gpu) = gpu {
         gpu.flush()?;
@@ -136,7 +146,7 @@ pub fn evaluate(
         size_m: target.world.size_m[0] as f32,
         height_range_m: target.world.height_range_m,
     };
-    Ok(Evaluated { value, colour, flat, water, info, took: start.elapsed() })
+    Ok(Evaluated { value, colour, flat, water, snow, info, took: start.elapsed() })
 }
 
 /// Run `f`, turning a panic (wgpu panics on validation errors) into an error.

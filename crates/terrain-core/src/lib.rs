@@ -27,6 +27,7 @@ pub mod preview;
 pub mod project;
 pub mod search;
 pub mod session;
+pub mod snow;
 pub mod species;
 pub mod tiled;
 pub mod water;
@@ -51,6 +52,7 @@ pub use preview::ProjectPreview;
 pub use project::Project;
 pub use session::ProjectSession;
 pub use tiled::evaluate_analysis_tiled;
+pub use snow::{Snow, snow_over};
 pub use water::{Water, WaterAppearance, water_over};
 pub use world::World;
 

@@ -5280,6 +5280,147 @@
     },
     "type_version": 1
   },
+  "simulate.snowfield": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "depth": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "rock": {
+        "optional": false,
+        "type": "mask"
+      },
+      "snow": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "adhesion_m": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 100.0,
+        "min": 0.0
+      },
+      "cascades": {
+        "default": 4,
+        "drivable": false,
+        "kind": "int",
+        "max": 16,
+        "min": 1
+      },
+      "duration": {
+        "default": 0.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "flows_depth_m": {
+        "default": 1.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 50.0,
+        "min": 0.0
+      },
+      "intensity_m": {
+        "default": 5.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 500.0,
+        "min": 0.0
+      },
+      "melt": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "settle": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "sharp": {
+        "default": 0.5,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "slip_angle_deg": {
+        "default": 40.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 80.0,
+        "min": 5.0
+      },
+      "snow_line_m": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 20000.0,
+        "min": -10000.0
+      },
+      "surface": {
+        "default": 0.1,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "taper": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.9,
+        "min": 0.0
+      },
+      "transition_m": {
+        "default": 300.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10000.0,
+        "min": 0.0
+      },
+      "wind": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "wind_direction_deg": {
+        "default": 0.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "simulate.thermal": {
     "inputs": {
       "hardness": {

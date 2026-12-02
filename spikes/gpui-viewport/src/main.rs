@@ -104,6 +104,9 @@ const SAMPLES: &[(&str, &str)] = &[
     ("Alpine range", "tests/format/v1/alpine_range.lterrain"),
 ];
 /// Quick preview evaluated before a larger resolution.
+/// The viewport's starting lens, in millimetres (full frame): close to the
+/// eye's own view.
+const DEFAULT_LENS_MM: f64 = 28.0;
 const PREVIEW_RES: u32 = 512;
 /// Resolution evaluated while a number is being scrubbed.
 const DRAG_RES: u32 = 256;
@@ -159,6 +162,7 @@ fn upload(r: &mut Renderer, node: &str, e: &Evaluated) -> anyhow::Result<Option<
     let loaded = match &e.value {
         Some(value) => {
             r.viewport.set_water(e.water.as_ref().map(|w| (&w.depth[..], e.info.res)));
+            r.viewport.set_snow(e.snow.as_ref().map(|s| (&s.cover[..], e.info.res)));
             let zero_copy = match (value, &e.water) {
                 // Water raises the drawn surface to its level.
                 (_, Some(water)) => {
@@ -326,6 +330,10 @@ struct Editor {
     haze: Entity<NumberField>,
     fog: Entity<NumberField>,
     fog_height: Entity<NumberField>,
+    /// The camera's focal length, in millimetres on a full-frame camera.
+    lens: Entity<NumberField>,
+    /// Exposure compensation, in stops.
+    exposure: Entity<NumberField>,
     /// The viewport's shading popover is open.
     shading_open: bool,
     /// A camera move in progress (axis clicks, framing).
@@ -584,7 +592,16 @@ impl Editor {
         .detach();
 
         let bench = Bench::from_env();
-        let camera = renderer.viewport.default_camera();
+        let lens = number("Focal length", "mm", NumberRange::new(14.0, 400.0, 1.0), DEFAULT_LENS_MM, cx);
+        // A new lens keeps the framing: the camera steps back or in.
+        cx.subscribe(&lens, |this: &mut Self, _, edit: &NumberEdit, cx| {
+            this.snap = None;
+            this.camera.set_focal_length_mm(edit.value as f32);
+            cx.notify();
+        })
+        .detach();
+        let mut camera = renderer.viewport.default_camera();
+        camera.set_focal_length_mm(DEFAULT_LENS_MM as f32);
         let water_controls = WaterAppearanceControls::new(window, cx);
         let mut editor = Self {
             preferences,
@@ -605,6 +622,8 @@ impl Editor {
             haze: number("Haze", "×", NumberRange::new(0.0, 3.0, 0.05), 1.0, cx),
             fog: number("Valley fog", "×", NumberRange::new(0.0, 3.0, 0.05), 0.5, cx),
             fog_height: number("Fog height", "", NumberRange::new(0.01, 0.6, 0.01), 0.12, cx),
+            lens,
+            exposure: number("Exposure", "EV", NumberRange::new(-3.0, 3.0, 0.1), 0.0, cx),
             shading_open: false,
             snap: None,
             auto_ortho: false,
@@ -721,6 +740,7 @@ impl Editor {
             sky_occlusion: if viewport.cavity_shading { self.sky_occlusion.read(cx).value() as f32 } else { 0.0 },
             ripples: self.ripples.read(cx).value() as f32,
             haze: self.haze.read(cx).value() as f32,
+            exposure_ev: self.exposure.read(cx).value() as f32,
             ..Lighting::default()
         }
     }
@@ -794,7 +814,9 @@ impl Editor {
                 Err(e) => self.error = Some(format!("{e:#}")),
             }
         }
+        let lens = self.camera.focal_length_mm();
         self.camera = self.renderer.borrow().viewport.default_camera();
+        self.camera.set_focal_length_mm(lens);
         if first {
             // At start-up this runs inside AppKit's launch handler. Start the
             // background evaluation once launch has finished, so its GPU work
@@ -831,6 +853,7 @@ impl Editor {
         };
         let mut r = self.renderer.borrow_mut();
         r.viewport.set_water(None);
+        r.viewport.set_snow(None);
         r.viewport.set_heightfield(&heights, info);
         r.viewport.set_albedo(None);
         r.viewport.set_albedo_flat(false);

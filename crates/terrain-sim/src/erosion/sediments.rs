@@ -104,17 +104,17 @@ impl Plan {
 
 /// A sample's position to the centimetre, hashed: the same place gets the
 /// same grain at any resolution or tile.
-fn cell_key(x: f64, y: f64) -> u64 {
+pub(crate) fn cell_key(x: f64, y: f64) -> u64 {
     let (x, y) = ((x * 100.0).round() as i64 as u64, (y * 100.0).round() as i64 as u64);
     mix64(x ^ mix64(y))
 }
 
-fn unit(h: u64) -> f32 {
+pub(crate) fn unit(h: u64) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// Smooth value noise in 0..1 with lattice spacing 1.
-fn value_noise(seed: u64, x: f64, y: f64) -> f32 {
+pub(crate) fn value_noise(seed: u64, x: f64, y: f64) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
     let (tx, ty) = ((x - fx) as f32, (y - fy) as f32);
     let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
@@ -148,11 +148,16 @@ pub struct Pyramid {
 
 impl Pyramid {
     pub fn new(spec: GridSpec) -> Option<Self> {
+        Self::with_max(spec, COARSE_MAX)
+    }
+
+    /// Settle on a grid of at most `max` samples a side.
+    pub fn with_max(spec: GridSpec, max: u32) -> Option<Self> {
         let size = spec.width.max(spec.height);
-        if size <= COARSE_MAX {
+        if size <= max {
             return None;
         }
-        let factor = (size - 1).div_ceil(COARSE_MAX - 1).next_power_of_two();
+        let factor = (size - 1).div_ceil(max - 1).next_power_of_two();
         let shrink = |n: u32| (n - 1).div_ceil(factor) + 1;
         let coarse = GridSpec {
             width: shrink(spec.width),
@@ -246,10 +251,10 @@ pub fn upsample(coarse: &[f32], cs: GridSpec, fs: GridSpec) -> Vec<f32> {
 }
 
 /// Reports a sub-range of the progress.
-struct Part<'a> {
-    inner: &'a dyn Monitor,
-    from: f32,
-    to: f32,
+pub(crate) struct Part<'a> {
+    pub(crate) inner: &'a dyn Monitor,
+    pub(crate) from: f32,
+    pub(crate) to: f32,
 }
 
 impl Monitor for Part<'_> {

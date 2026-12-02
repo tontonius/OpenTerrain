@@ -90,7 +90,8 @@ impl Editor {
         let d = e.position - from;
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         if button == MouseButton::Right {
-            let k = self.camera.distance * 0.0015;
+            // A metre of ground moves about as far on screen whatever the lens.
+            let k = self.camera.half_height_m() * 0.0036;
             self.camera.pan(-dx * k, dy * k);
         } else {
             self.leave_axis_view();
@@ -323,6 +324,7 @@ impl Editor {
                     .on_click(cx.listener(|this, _, _, cx| {
                         let mut to = this.renderer.borrow().viewport.default_camera();
                         to.ortho = this.camera.ortho;
+                        to.set_focal_length_mm(this.camera.focal_length_mm());
                         this.move_camera(to);
                         cx.notify();
                     })),

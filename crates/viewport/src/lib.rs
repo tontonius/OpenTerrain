@@ -29,6 +29,9 @@ const MAX_SHADOW_SIZE: u32 = 2048;
 /// Largest sky visibility map side (it is smooth, and costly to compute).
 const MAX_SKY_SIZE: u32 = 1024;
 
+/// Half the height of a full-frame sensor, in millimetres.
+const FRAME_HALF_HEIGHT_MM: f32 = 12.0;
+
 /// An orbit camera, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
@@ -67,6 +70,26 @@ impl Camera {
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw += dx;
         self.pitch = (self.pitch + dy).clamp(-0.05, 1.55);
+    }
+
+    /// The lens, as a focal length in millimetres on a full-frame (36 × 24
+    /// mm) camera: 29 mm is the 45° default, 100 mm and up a telephoto.
+    pub fn focal_length_mm(&self) -> f32 {
+        FRAME_HALF_HEIGHT_MM / (self.fov_y_deg.to_radians() * 0.5).tan()
+    }
+
+    /// Change the lens, moving the camera along its line of sight so the
+    /// target stays the same size on screen: a longer lens steps back and
+    /// flattens the view, a shorter one steps in and widens it.
+    pub fn set_focal_length_mm(&mut self, mm: f32) {
+        let before = self.half_height_m();
+        self.fov_y_deg = (2.0 * (FRAME_HALF_HEIGHT_MM / mm.max(1.0)).atan()).to_degrees();
+        self.distance = before / (self.fov_y_deg.to_radians() * 0.5).tan();
+    }
+
+    /// Half the height of the view at the target, in metres.
+    pub fn half_height_m(&self) -> f32 {
+        self.distance * (self.fov_y_deg.to_radians() * 0.5).tan()
     }
 
     /// Zoom by a factor (< 1 moves closer).
@@ -127,6 +150,10 @@ pub struct Lighting {
     /// Blue shadows and warm light bounced from sunlit ground: 0 for
     /// neutral grey shadows, 1 normal, up to about 2.
     pub bounce: f32,
+    /// Sparkles on snow from the snow nodes: 0 for none, 1 normal.
+    pub sparkle: f32,
+    /// Exposure compensation in stops: +1 is twice as bright, −1 half.
+    pub exposure_ev: f32,
 }
 
 impl Default for Lighting {
@@ -148,11 +175,18 @@ impl Default for Lighting {
             fog_height: 0.12,
             light_shafts: true,
             bounce: 1.0,
+            sparkle: 1.0,
+            exposure_ev: 0.0,
         }
     }
 }
 
 impl Lighting {
+    /// The light multiplier the exposure gives, before tonemapping.
+    fn exposure(&self) -> f32 {
+        2f32.powf(self.exposure_ev.clamp(-10.0, 10.0))
+    }
+
     fn sun_dir(&self) -> Vec3 {
         let (az, el) = (self.sun_azimuth_deg.to_radians(), self.sun_elevation_deg.to_radians());
         Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin()).normalize()
@@ -192,6 +226,8 @@ struct FrameUniforms {
     water_deep: [f32; 4],
     look: [f32; 4],
     fog: [f32; 4],
+    snow: [f32; 4],
+    camera: [f32; 4],
 }
 
 #[repr(C)]
@@ -253,6 +289,8 @@ pub struct Viewport {
     masks: Option<wgpu::TextureView>,
     /// Water depth (see [`Viewport::set_water`]).
     water: Option<wgpu::TextureView>,
+    /// Snow cover (see [`Viewport::set_snow`]).
+    snow: Option<wgpu::TextureView>,
     pack_pipeline: wgpu::ComputePipeline,
 }
 
@@ -331,6 +369,7 @@ impl Viewport {
                 texture_entry(6),
                 texture_entry(7),
                 texture_entry(8),
+                texture_entry(9),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -436,6 +475,7 @@ impl Viewport {
             albedo_flat: false,
             masks: None,
             water: None,
+            snow: None,
             pack_pipeline: compute("pack_cs"),
         }
     }
@@ -762,6 +802,35 @@ impl Viewport {
         self.rebuild_bind_group();
     }
 
+    /// Draw snow: how fully snow covers each of `res` × `res` samples
+    /// (0..1), from the Snow and Snowfield nodes. It replaces the built-in snow
+    /// line. `None` removes it.
+    pub fn set_snow(&mut self, cover: Option<(&[f32], u32)>) {
+        self.snow = cover.map(|(data, res)| {
+            assert_eq!(data.len(), (res * res) as usize, "snow size");
+            let bytes: Vec<u8> = data.iter().map(|&c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect();
+            use wgpu::util::DeviceExt as _;
+            self.device
+                .create_texture_with_data(
+                    &self.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("snow"),
+                        size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &bytes,
+                )
+                .create_view(&Default::default())
+        });
+        self.rebuild_bind_group();
+    }
+
     /// Show the albedo flat (mild shading, no tonemapping or haze), so its
     /// colours read as values; for masks. Off: lit like a material.
     pub fn set_albedo_flat(&mut self, flat: bool) {
@@ -796,6 +865,10 @@ impl Viewport {
                     resource: wgpu::BindingResource::TextureView(self.water.as_ref().unwrap_or(&self.blank)),
                 },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(sky) },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(self.snow.as_ref().unwrap_or(&self.blank)),
+                },
             ],
         })
     }
@@ -871,6 +944,8 @@ impl Viewport {
                     water_deep: [0.0; 4],
                     look: [lighting.haze.max(0.0), 0.0, 0.0, 0.0],
                     fog: [0.0; 4],
+                    snow: [0.0; 4],
+                    camera: [lighting.exposure(), 0.0, 0.0, 0.0],
                 }),
             );
             clear(encoder, target, &depth);
@@ -952,7 +1027,8 @@ impl Viewport {
                 ],
                 material: [
                     if self.masks.is_some() { 1.0 } else { 0.0 },
-                    lighting.snow_line,
+                    // Snow from the snow nodes replaces the snow line.
+                    if self.snow.is_some() { 10.0 } else { lighting.snow_line },
                     if lighting.material == Material::Natural { 1.0 } else { 0.0 },
                     lighting.cavity,
                 ],
@@ -978,6 +1054,8 @@ impl Viewport {
                         lighting.bounce.max(0.0),
                     ]
                 },
+                snow: [if self.snow.is_some() { 1.0 } else { 0.0 }, lighting.sparkle.max(0.0), 0.0, 0.0],
+                camera: [lighting.exposure(), 0.0, 0.0, 0.0],
             }),
         );
 
@@ -1031,4 +1109,29 @@ fn begin<'e>(
 
 fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView) {
     drop(begin(encoder, target, depth));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera() -> Camera {
+        Camera { target: Vec3::ZERO, yaw: 0.8, pitch: 0.5, distance: 1000.0, fov_y_deg: 45.0, ortho: false }
+    }
+
+    #[test]
+    fn the_default_view_is_a_29mm_lens() {
+        assert!((camera().focal_length_mm() - 28.97).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_longer_lens_steps_back_and_keeps_the_framing() {
+        let mut c = camera();
+        let framing = c.half_height_m();
+        c.set_focal_length_mm(135.0);
+        assert!((c.focal_length_mm() - 135.0).abs() < 0.01);
+        assert!((c.half_height_m() - framing).abs() < 0.01);
+        assert!((c.distance - 1000.0 * 135.0 / 28.97).abs() < 2.0);
+        assert_eq!(c.target, Vec3::ZERO);
+    }
 }
