@@ -43,6 +43,7 @@ pub mod satmap;
 pub mod soil;
 pub mod stratify;
 pub mod sun;
+pub mod mountain;
 pub mod terrain;
 pub mod texture;
 pub mod vegetation;
@@ -88,7 +89,7 @@ pub fn registry() -> NodeRegistry {
     r.register(noise::Voronoi::default());
     r.register(lines::LineNoise::default());
     // Terrain
-    r.register(terrain::Mountain::default());
+    r.register(mountain::Mountain::default());
     r.register(terrain::Ridge::default());
     r.register(terrain::Canyon::default());
     r.register(terrain::Crater::default());

@@ -10,6 +10,7 @@ fn outputs(grain: &str, res: u32, gpu: Option<&Gpu>) -> (Vec<f32>, Vec<f32>) {
     let mut p = Project::default();
     let id = p.graph.add_node(&reg, "simulate.sediments", [0.0, 0.0]).unwrap();
     let src = p.graph.add_node(&reg, "terrain.mountain", [0.0, 0.0]).unwrap();
+    p.graph.set_param(&reg, &src, "style", ParamValue::Text("classic".into())).unwrap();
     p.graph.connect(&reg, &src, "out", &id, "in").unwrap();
     p.graph.set_param(&reg, &id, "grain", ParamValue::Text(grain.into())).unwrap();
     p.graph.set_param(&reg, &id, "grainy", ParamValue::Bool(true)).unwrap();

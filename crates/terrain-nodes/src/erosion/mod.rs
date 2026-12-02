@@ -12,6 +12,7 @@ pub use fluvial::Fluvial;
 pub use hardness::RockHardness;
 pub use hydraulic::Hydraulic;
 pub use multiscale::Multiscale;
+pub(crate) use multiscale::run_gpu as multiscale_gpu;
 pub use sediments::Sediments;
 pub use thermal::Thermal;
 pub use transport::Transport;

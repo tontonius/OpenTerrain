@@ -63,6 +63,10 @@ fn tolerance(type_id: &str, case: &str) -> (f64, f64) {
         // deposits it drives) can differ in many cells. Known issue; the GPU
         // runs themselves are deterministic.
         "simulate.multiscale" => (5e-2, 0.4),
+        // An eroded Mountain runs Multiscale with light deposition: its
+        // height matches closely, but the Flow and Deposition masks share
+        // Multiscale's flat-crossing rounding in a few cells.
+        "terrain.mountain" => (5e-2, 0.02),
         _ => (1e-4, 0.0),
     }
 }
@@ -149,12 +153,19 @@ fn project_for(reg: &NodeRegistry, case: &Case) -> (Project, String) {
     let mut p = Project::default();
     let id = p.graph.add_node(reg, type_id, [0.0, 0.0]).expect("node type");
     let schema = reg.schema(type_id).expect("schema").clone();
-    // Mountain has no GPU kernel, so both runs feed the node the same CPU
-    // result: the check measures this kernel, not the error of its inputs.
+    // A Classic mountain (with version 1's ridges) has no GPU kernel, so both
+    // runs feed the node the same CPU result: the check measures this kernel,
+    // not the error of its inputs.
     let source = p
         .graph
         .add_node(reg, "terrain.mountain", [0.0, 0.0])
         .expect("mountain");
+    p.graph
+        .set_param(reg, &source, "style", ParamValue::Text("classic".into()))
+        .expect("classic");
+    p.graph
+        .set_param(reg, &source, "ridges", ParamValue::Float(0.6))
+        .expect("version-1 ridges");
     for input in schema.inputs.iter().filter(|i| !i.optional) {
         p.graph
             .connect(reg, &source, "out", &id, &input.key)

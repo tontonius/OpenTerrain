@@ -1,4 +1,5 @@
-//! Landform generators: Mountain, Ridge, Canyon, Crater, Plateau and Dunes.
+//! Landform generators: Ridge, Canyon, Crater, Plateau and Dunes (Mountain
+//! is in `mountain.rs`).
 //!
 //! Each is a hand-built profile shaped by noise, meant to be combined and
 //! then eroded. All sizes are metres and all noise
@@ -14,7 +15,7 @@ use crate::common::{
 };
 use crate::noise::basis::{self, Basis};
 
-fn terrain_schema(
+pub(crate) fn terrain_schema(
     type_id: &str,
     label: &str,
     description: &str,
@@ -34,14 +35,14 @@ fn terrain_schema(
     }
 }
 
-fn roughness_param(default: f64) -> ParamDef {
+pub(crate) fn roughness_param(default: f64) -> ParamDef {
     ParamDef::float("roughness", "Roughness", default, 0.0, 1.0)
         .describe("Amount of irregular, noisy detail.")
 }
 
 /// fBm (-1..1) at a world position with a feature size in metres.
 #[inline]
-fn fbm_m(x: f64, y: f64, size: f64, seed: u64, octaves: u32) -> f64 {
+pub(crate) fn fbm_m(x: f64, y: f64, size: f64, seed: u64, octaves: u32) -> f64 {
     basis::fbm(Basis::Perlin, x / size, y / size, seed, octaves, 2.0, 0.5)
 }
 
@@ -50,115 +51,6 @@ fn optional_base(ctx: &EvalContext, idx: usize, default: f64) -> f64 {
     match ctx.input("in") {
         Some(v) => v.grid().data[idx] as f64,
         None => default,
-    }
-}
-
-// ---- Mountain ---------------------------------------------------------------
-
-/// A single mountain with ridges running down from the summit.
-pub struct Mountain {
-    schema: NodeSchema,
-}
-
-impl Default for Mountain {
-    fn default() -> Self {
-        let mut params = vec![
-            ParamDef::metres("radius_m", "Radius", 3500.0, 10.0, 1_000_000.0)
-                .describe("Radius of the mountain's footprint, in metres."),
-        ];
-        params.extend(height_params(1800.0, 0.0));
-        params.extend([
-            ParamDef::choice(
-                "style",
-                "Style",
-                "alpine",
-                &[
-                    ("alpine", "Alpine (sharp ridges)"),
-                    ("rounded", "Rounded (old, worn hills)"),
-                ],
-            ),
-            ParamDef::float("ridges", "Ridges", 0.6, 0.0, 1.0)
-                .describe("How strongly ridges and gullies cut into the flanks."),
-            roughness_param(0.5),
-        ]);
-        params.extend(position_params());
-        params.push(seed_param());
-        Self {
-            schema: terrain_schema(
-                "terrain.mountain",
-                "Mountain",
-                "A single mountain with ridges and gullies running down from the summit.",
-                vec![],
-                params,
-            ),
-        }
-    }
-}
-
-impl NodeKind for Mountain {
-    fn schema(&self) -> &NodeSchema {
-        &self.schema
-    }
-    fn reach(&self, _ctx: &EvalContext) -> terrain_core::Reach {
-        crate::common::point_wise()
-    }
-    fn evaluate(&self, ctx: &EvalContext) -> Result<Outputs> {
-        let (cx, cy) = position(ctx);
-        let radius = ctx.f64("radius_m");
-        let height = ctx.field("height_m");
-        let base = ctx.f64("base_m");
-        let ridges = ctx.f64("ridges");
-        let rough = ctx.f64("roughness");
-        let alpine = ctx.choice("style") == "alpine";
-        let seed = ctx.seed;
-        heightfield_out(Grid::from_fn_indexed(ctx.spec, |idx, x, y| {
-            // An irregular footprint: warp the distance from the centre.
-            let wx = fbm_m(x, y, radius * 1.2, derive(seed, 1), 3);
-            let wy = fbm_m(x + 1234.5, y, radius * 1.2, derive(seed, 2), 3);
-            let (px, py) = (x - cx + wx * radius * 0.35, y - cy + wy * radius * 0.35);
-            let r = (px * px + py * py).sqrt() / radius;
-            if r >= 1.0 {
-                return base as f32;
-            }
-            // Concave flanks, rounded or pointed summit.
-            let body = if alpine {
-                (1.0 - r) * (1.0 - r) * (1.0 + r * 0.6)
-            } else {
-                let t = 1.0 - r * r;
-                t * t
-            };
-            // Ridges run down from the summit: sample ridged noise on a circle
-            // that grows slowly with distance, so it changes quickly around the
-            // mountain and slowly along each radius (seam-free polar coordinates).
-            let len = (px * px + py * py).sqrt().max(1e-9);
-            let k = 1.3 + r * 1.1;
-            let (qx, qy) = (px / len * k, py / len * k);
-            // Few octaves: fine detail in these coordinates becomes thin streaks.
-            let radial = basis::ridged(
-                Basis::Perlin,
-                qx + 31.7,
-                qy - 12.9,
-                derive(seed, 3),
-                if alpine { 5 } else { 3 },
-                2.0,
-                0.45,
-            );
-            let random = basis::ridged(
-                Basis::Perlin,
-                x / (radius * 0.5),
-                y / (radius * 0.5),
-                derive(seed, 5),
-                if alpine { 7 } else { 4 },
-                2.0,
-                0.5,
-            );
-            // Near the summit the polar pattern pinches; blend towards plain noise there.
-            let rid = random + (radial - random) * smoothstep64(0.0, 0.35, r) * 0.75;
-            let carve = ridges * (1.0 - r * 0.3);
-            let shaped = body * (1.0 - carve + carve * (rid * 1.35).min(1.0));
-            let detail = fbm_m(x, y, radius * 0.12, derive(seed, 4), 6) * rough * 0.08 * body.sqrt();
-            (base + height.at(idx) as f64 * (shaped + detail).max(0.0)) as f32
-        }))
     }
 }
 

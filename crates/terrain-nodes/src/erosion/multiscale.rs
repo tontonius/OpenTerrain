@@ -47,11 +47,11 @@ impl Default for Multiscale {
                 ],
                 outputs,
                 params: vec![
-                    ParamDef::float("duration", "Duration", 1.0, 0.0, 10.0).describe(
+                    ParamDef::float("duration", "Duration", 0.3, 0.0, 10.0).describe(
                         "How long erosion runs. Longer reshapes the terrain more; shorter keeps the \
                          original forms.",
                     ),
-                    ParamDef::float("downcutting", "Downcutting", 0.8, 0.0, 20.0)
+                    ParamDef::float("downcutting", "Downcutting", 0.25, 0.0, 20.0)
                         .describe("How deeply water cuts into the terrain: deeper valleys and gullies."),
                     ParamDef::float("gully_depth", "Gully depth", 0.2, 0.0, 2.0).describe(
                         "How deeply the finest gullies cut compared with the big valleys: 1 cuts every \
@@ -165,13 +165,32 @@ impl NodeKind for Multiscale {
 
     fn evaluate_gpu(&self, ctx: &EvalContext, gpu: &Gpu) -> Result<Outputs> {
         check_cancel(ctx)?;
+        let terrain = ctx.input_grid("in")?;
+        let full = gpu.input(ctx, "in")?;
+        let strength = ctx.input("mask").map(|v| v.grid().clone());
+        run_gpu(ctx, gpu, &settings(ctx), terrain.as_ref(), &full, strength.as_deref())
+    }
+}
+
+/// Multiscale erosion of `terrain` on the GPU, with its outputs on
+/// `ctx.spec`: `height`, `flow`, `wear` and `deposition`. `full` is
+/// `terrain` on `ctx.spec`, already on the GPU: the fine detail the eroded
+/// height is added back onto. Shared with the Mountain node's built-in
+/// erosion.
+pub(crate) fn run_gpu(
+    ctx: &EvalContext,
+    gpu: &Gpu,
+    s: &Settings,
+    terrain: &Grid,
+    full: &Arc<GpuBuffer>,
+    strength: Option<&Grid>,
+) -> Result<Outputs> {
+    {
         let spec = ctx.spec;
-        let s = settings(ctx);
+        let s = s.clone();
         let sim = multiscale::sim_spec(spec, &s);
         let levels = solved(ctx, multiscale::levels(&s, sim))?;
-        let terrain = ctx.input_grid("in")?;
-        let inputs = multiscale::level_inputs(terrain.as_ref(), &levels);
-        let strength = ctx.input("mask").map(|v| v.grid().clone());
+        let inputs = multiscale::level_inputs(terrain, &levels);
         let k = &kernels::MULTISCALE;
         let d = gpu.dummy()?;
         let total: u64 = levels.iter().map(|l| (l.erosion + l.thermal + l.deposition) as u64).sum::<u64>().max(1);
@@ -262,7 +281,6 @@ impl NodeKind for Multiscale {
 
         let c = Constants::new(&s, sim);
         let p = params(&c, false);
-        let full = gpu.input(ctx, "in")?;
         let to_full = Params { u: { let mut u = p.u; u[0] = spec.width; u[1] = spec.height; u }, ..p }
             .u(4, 8)
             .u(11, sim.width)
@@ -271,7 +289,7 @@ impl NodeKind for Multiscale {
         for (key, _, which) in OUTPUTS {
             let out = gpu.alloc(spec.len())?;
             if which == Output::Height {
-                gpu.dispatch_grid(k, &[&height, &input_b, &full, &d, &d, &d, &d, &out], &to_full.u(5, 0), spec)?;
+                gpu.dispatch_grid(k, &[&height, &input_b, full, &d, &d, &d, &d, &out], &to_full.u(5, 0), spec)?;
             } else {
                 let m = gpu.alloc(sim.len())?;
                 gpu.dispatch_grid(

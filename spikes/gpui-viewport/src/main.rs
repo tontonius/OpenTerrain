@@ -377,6 +377,8 @@ struct Editor {
     viewed_output: Option<String>,
     preview_pinned: bool,
     controls: Vec<Control>,
+    /// Inspector groups the user has folded away (by heading).
+    folded_groups: std::collections::HashSet<String>,
 
     loaded: Option<Loaded>,
     job: Option<(Job, JobKind)>,
@@ -637,6 +639,7 @@ impl Editor {
             viewed_output: None,
             preview_pinned: false,
             controls: Vec::new(),
+            folded_groups: Default::default(),
             loaded: None,
             job: None,
             drag_pending: false,
@@ -1848,8 +1851,16 @@ impl Editor {
                     .map(|s| div().text_xs().text_color(rgb(p.muted)).child(s.description.clone())),
             )
             .child(ui::divider(p));
-        let mut controls = div().flex().flex_col().gap_1p5();
+        // Settings in order, gathered into their groups (consecutive settings
+        // with the same heading); ones that don't apply right now are left out.
+        let value_of = |key: &str| {
+            node.params.get(key).cloned().or_else(|| schema.and_then(|s| s.param(key)).map(|d| d.default.clone()))
+        };
+        let mut sections: Vec<(String, Vec<AnyElement>)> = Vec::new();
         for (i, c) in self.controls.iter().enumerate() {
+            if !c.def.is_shown(value_of) {
+                continue;
+            }
             let value = node.params.get(&c.def.key).cloned().unwrap_or_else(|| c.def.default.clone());
             let label = c.def.label.clone();
             let element: AnyElement = match (&c.def.kind, &c.number) {
@@ -2017,14 +2028,22 @@ impl Editor {
                         ParamValue::Text(t) => t.clone(),
                         _ => String::new(),
                     };
-                    let mut row = div().flex().flex_wrap().gap_1();
+                    // A segmented control; a label's "(…)" note moves to its tooltip.
+                    let mut row = ui::segmented(p).w_full().flex_wrap();
                     for (j, (k, l)) in options.iter().enumerate() {
                         let (key, choice) = (c.def.key.clone(), k.clone());
-                        let b = ui::button(("choice", i * 100 + j)).label(l.clone()).on_click(cx.listener(
-                            move |this, _, _, cx| {
+                        let (short, note) = match l.split_once(" (") {
+                            Some((short, note)) => (short.to_string(), Some(note.trim_end_matches(')').to_string())),
+                            None => (l.clone(), None),
+                        };
+                        let mut b = ui::button(("choice", i * 100 + j)).ghost().flex_1().label(short).on_click(
+                            cx.listener(move |this, _, _, cx| {
                                 this.set_param(&key, ParamValue::Text(choice.clone()), JobKind::Full, cx)
-                            },
-                        ));
+                            }),
+                        );
+                        if let Some(note) = note {
+                            b = b.tooltip(note);
+                        }
                         row = row.child(ui::choice(b, *k == current));
                     }
                     div()
@@ -2050,11 +2069,54 @@ impl Editor {
                 c.def.description.clone()
             };
             let info = self.info_view.clone();
-            controls = controls.child(div().id(("setting-info", i)).on_hover(move |hovered, _, cx| {
+            let element = div().id(("setting-info", i)).on_hover(move |hovered, _, cx| {
                 if *hovered {
                     info.update(cx, |info, cx| info.show(title.clone(), description.clone(), cx));
                 }
-            }).child(element));
+            }).child(element).into_any_element();
+            match sections.last_mut() {
+                Some((group, items)) if *group == c.def.group => items.push(element),
+                _ => sections.push((c.def.group.clone(), vec![element])),
+            }
+        }
+        // Grouped settings fold like the panels in Blender's properties. Each
+        // run of groups is one Accordion; ungrouped settings sit between runs.
+        let mut controls = div().flex().flex_col().gap_2();
+        let mut run: Vec<(String, Vec<AnyElement>)> = Vec::new();
+        let mut runs = 0usize;
+        for (group, items) in sections.into_iter().chain([(String::new(), Vec::new())]) {
+            if !group.is_empty() {
+                run.push((group, items));
+                continue;
+            }
+            if !run.is_empty() {
+                let names: Vec<String> = run.iter().map(|(g, _)| g.clone()).collect();
+                let mut accordion = gpui_kit::component::accordion::Accordion::new(("settings-groups", runs))
+                    .multiple(true)
+                    .on_toggle_click(cx.listener(move |this, open: &[usize], _, cx| {
+                        for (ix, name) in names.iter().enumerate() {
+                            if open.contains(&ix) {
+                                this.folded_groups.remove(name);
+                            } else {
+                                this.folded_groups.insert(name.clone());
+                            }
+                        }
+                        cx.notify();
+                    }));
+                for (group, items) in run.drain(..) {
+                    let open = !self.folded_groups.contains(&group);
+                    accordion = accordion.item(|item| {
+                        item.open(open)
+                            .title(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(group))
+                            .child(div().flex().flex_col().gap_1p5().children(items))
+                    });
+                }
+                controls = controls.child(accordion);
+                runs += 1;
+            }
+            if !items.is_empty() {
+                controls = controls.child(div().flex().flex_col().gap_1p5().children(items));
+            }
         }
         panel.child(controls)
     }

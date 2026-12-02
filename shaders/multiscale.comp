@@ -42,6 +42,7 @@ layout(set = 0, binding = 7, std430) writeonly buffer Out { float out_[]; };
 const float FLOW_P = 1.3;
 const float P_SA = 0.8;
 const float MAX_SPE = 10000.0;
+const float THERMAL_SHARE = 1.0 / 16.0;
 const float NOISE_FREQ = 0.0023;
 const float WEAR_HALF_M = 20.0;
 const float DEPOSITION_HALF_M = 5.0;
@@ -183,7 +184,12 @@ float bicubic_delta(uint sw, uint sh, vec2 xy) {
 }
 
 // Deposition at p: (new sediment, height change before strength).
+// Edge cells are outlets: the sediment reaching them leaves the grid, so it
+// can't pile up against the edges and fill the land around them like a basin.
 vec2 deposit(ivec2 p, uint i) {
+    if (p.x == 0 || p.y == 0 || p.x == int(WIDTH) - 1 || p.y == int(HEIGHT) - 1) {
+        return vec2(0.0);
+    }
     float slope;
     steepest(p, slope);
     float s = slope > 0.0 ? 0.0 : b2[i];
@@ -234,8 +240,7 @@ void main() {
     } else if (pass_id == 2u) {
         float zi = b0[i];
         float tan_a = b5[i];
-        float receive = 0.0;
-        float give = 0.0;
+        float change = 0.0;
         for (uint k = 0u; k < 8u; k++) {
             ivec2 n = p + NEXT8[k];
             if (!inside(n)) {
@@ -243,14 +248,15 @@ void main() {
             }
             float zn = b0[idx(n)];
             float d = dist(k);
-            if ((zn - zi) / d > tan_a) {
-                receive += 1.0;
-            }
-            if ((zi - zn) / d > tan_a) {
-                give += 1.0;
+            // Both cells of a pair move the same amount, at most a share of
+            // the height above the repose slope (no overshoot, no streaks).
+            float excess = abs(zn - zi) - min(tan_a, b5[idx(n)]) * d;
+            if (excess > 0.0) {
+                float amount = min(pc.f[4], excess * THERMAL_SHARE);
+                change += zn > zi ? amount : -amount;
             }
         }
-        out_[i] = zi + strength_at(i) * pc.f[4] * (receive - give);
+        out_[i] = zi + strength_at(i) * change;
     } else if (pass_id == 3u) {
         out_[i] = pc.f[8] + incoming(p, false);
     } else if (pass_id == 4u) {

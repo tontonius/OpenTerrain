@@ -101,6 +101,20 @@ pub struct ParamDef {
     /// custom node's setting comes from. Empty = no heading.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub group: String,
+    /// Shown only while another (choice) setting has one of these values,
+    /// e.g. a Mountain's Peaks only for the Massif style. Hidden settings
+    /// keep their values. `None` = always shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_when: Option<ShownWhen>,
+}
+
+/// When a setting is shown (see [`ParamDef::shown_when`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShownWhen {
+    /// The choice setting it depends on.
+    pub key: String,
+    /// Values of that setting that show it.
+    pub any_of: Vec<String>,
 }
 
 impl ParamDef {
@@ -119,6 +133,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -139,6 +154,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -152,6 +168,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -170,6 +187,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -184,6 +202,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -198,6 +217,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -214,6 +234,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -228,6 +249,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -242,6 +264,7 @@ impl ParamDef {
             description: String::new(),
             drivable: false,
             group: String::new(),
+            shown_when: None,
         }
     }
 
@@ -263,6 +286,27 @@ impl ParamDef {
     pub fn describe(mut self, text: &str) -> Self {
         self.description = text.into();
         self
+    }
+
+    /// Shown under the heading `group` in the inspector.
+    pub fn in_group(mut self, group: &str) -> Self {
+        self.group = group.into();
+        self
+    }
+
+    /// Shown only while setting `key` has one of `values`.
+    pub fn shown_when(mut self, key: &str, values: &[&str]) -> Self {
+        self.shown_when = Some(ShownWhen { key: key.into(), any_of: values.iter().map(|v| v.to_string()).collect() });
+        self
+    }
+
+    /// Whether this setting is shown, given the node's value of another
+    /// setting (`value_of`, defaults included).
+    pub fn is_shown(&self, value_of: impl Fn(&str) -> Option<ParamValue>) -> bool {
+        match &self.shown_when {
+            None => true,
+            Some(w) => matches!(value_of(&w.key), Some(ParamValue::Text(t)) if w.any_of.contains(&t)),
+        }
     }
 
     /// Coerce and clamp a value to this parameter's kind and limits.

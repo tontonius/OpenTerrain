@@ -45,7 +45,7 @@ pub use node::{
     EvalContext, Field, NodeKind, NodeRegistry, NodeSchema, Outputs, PortDef, PortType, Reach, Upsample,
     Value, WorldPass,
 };
-pub use params::{Curve, Gradient, ParamDef, ParamKind, ParamValue, Polygon, Polygons};
+pub use params::{Curve, Gradient, ParamDef, ParamKind, ParamValue, Polygon, Polygons, ShownWhen};
 pub use points::{PlantAttributes, Point, PointSet};
 pub use preview::ProjectPreview;
 pub use project::Project;

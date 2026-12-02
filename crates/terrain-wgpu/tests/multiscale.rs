@@ -11,6 +11,7 @@ fn project(duration: f64) -> (Project, String) {
     let mut p = Project::default();
     let id = p.graph.add_node(&reg, "simulate.multiscale", [0.0, 0.0]).unwrap();
     let src = p.graph.add_node(&reg, "terrain.mountain", [0.0, 0.0]).unwrap();
+    p.graph.set_param(&reg, &src, "style", ParamValue::Text("classic".into())).unwrap();
     p.graph.connect(&reg, &src, "out", &id, "in").unwrap();
     p.graph.set_param(&reg, &id, "duration", ParamValue::Float(duration)).unwrap();
     // Coarse cells keep the CPU reference quick.
@@ -213,6 +214,7 @@ fn full_run_drift() {
     let mut p = Project::default();
     let id = p.graph.add_node(&reg, "simulate.multiscale", [0.0, 0.0]).unwrap();
     let src = p.graph.add_node(&reg, "terrain.mountain", [0.0, 0.0]).unwrap();
+    p.graph.set_param(&reg, &src, "style", ParamValue::Text("classic".into())).unwrap();
     p.graph.connect(&reg, &src, "out", &id, "in").unwrap();
     let dep = std::env::var("PARITY_DEP").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);
     p.graph.set_param(&reg, &id, "deposition", ParamValue::Float(dep)).unwrap();

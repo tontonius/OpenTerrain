@@ -95,9 +95,14 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         // A coarse preview simulates on its own, coarser pyramid, and stream
         // power grows with cell size (flow is measured in metres), so thin
         // deposits (the first output compared) shift and differ a little.
-        // p99 0.052 with the current defaults; making erosion
-        // independent of cell size (ROADMAP M4) should bring this down.
-        "simulate.multiscale" => (0.002, 0.06),
+        // p99 0.052 at Duration 1 / Downcutting 0.8; 0.098 at the lighter
+        // defaults (0.3 / 0.25), where the fine levels a preview leaves out
+        // are a larger share of the change. Making erosion independent of
+        // cell size (ROADMAP M4) should bring this down.
+        "simulate.multiscale" => (0.005, 0.11),
+        // Massif and Peak run Multiscale lightly on top of the shape, so a
+        // preview's valleys shift by a cell here and there (p99 0.016).
+        "terrain.mountain" => (0.002, 0.025),
         _ => (0.002, 0.01),
     }
 }

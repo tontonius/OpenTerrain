@@ -12,6 +12,9 @@ fn compare(params: &[(&str, ParamValue)], res: u32, source: &str) -> Vec<(String
     let mut p = Project::default();
     let id = p.graph.add_node(&reg, "simulate.fluvial", [0.0, 0.0]).unwrap();
     let src = p.graph.add_node(&reg, source, [0.0, 0.0]).unwrap();
+    if source == "terrain.mountain" {
+        p.graph.set_param(&reg, &src, "style", ParamValue::Text("classic".into())).unwrap();
+    }
     p.graph.connect(&reg, &src, "out", &id, "in").unwrap();
     for (k, v) in params {
         p.graph.set_param(&reg, &id, k, v.clone()).unwrap();

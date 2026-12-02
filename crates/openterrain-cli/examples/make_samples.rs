@@ -106,7 +106,7 @@ fn alpine_valleys(reg: &NodeRegistry) -> Project {
         &mut p,
         reg,
         "terrain.mountain",
-        &[("height_m", f(1500.0)), ("radius_m", f(4200.0))],
+        &[("height_m", f(1500.0)), ("radius_m", f(4200.0)), ("ridges", f(0.6)), ("style", ParamValue::Text("classic".into()))],
         0.0,
     );
     let ridged = node(
@@ -154,7 +154,7 @@ fn cone(reg: &NodeRegistry) -> Project {
         &mut p,
         reg,
         "terrain.mountain",
-        &[("height_m", f(1800.0)), ("radius_m", f(3600.0)), ("ridges", f(0.1))],
+        &[("height_m", f(1800.0)), ("radius_m", f(3600.0)), ("ridges", f(0.1)), ("style", ParamValue::Text("classic".into()))],
         0.0,
     );
     let noise = node(&mut p, reg, "noise.fbm", &[("feature_size_m", f(500.0)), ("height_m", f(25.0))], 0.0);
@@ -189,7 +189,7 @@ fn steep_range(reg: &NodeRegistry) -> Project {
         &mut p,
         reg,
         "terrain.mountain",
-        &[("height_m", f(2200.0)), ("radius_m", f(3400.0)), ("ridges", f(0.4))],
+        &[("height_m", f(2200.0)), ("radius_m", f(3400.0)), ("ridges", f(0.4)), ("style", ParamValue::Text("classic".into()))],
         0.0,
     );
     let ridged = node(

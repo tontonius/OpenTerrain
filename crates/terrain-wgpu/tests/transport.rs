@@ -11,6 +11,7 @@ fn project(steps: i64) -> (Project, String) {
     let mut p = Project::default();
     let id = p.graph.add_node(&reg, "simulate.transport", [0.0, 0.0]).unwrap();
     let src = p.graph.add_node(&reg, "terrain.mountain", [0.0, 0.0]).unwrap();
+    p.graph.set_param(&reg, &src, "style", ParamValue::Text("classic".into())).unwrap();
     p.graph.connect(&reg, &src, "out", &id, "in").unwrap();
     p.graph.set_param(&reg, &id, "time_steps", ParamValue::Int(steps)).unwrap();
     p.graph

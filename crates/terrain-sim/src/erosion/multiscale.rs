@@ -14,13 +14,18 @@
 //!    pass (shared in proportion to `slope^1.3`); stream power
 //!    `k·flow^0.8·min(slope², 1)` lowers the cell, but never below its
 //!    steepest downhill neighbour, so no pits form.
-//! 2. **Thermal**: a cell gives a little material for every neighbour below
-//!    the angle of repose and receives a little from every one above it.
+//! 2. **Thermal**: a cell gives a little material to every neighbour below
+//!    the angle of repose and receives a little from every one above it, at
+//!    most a share of the height above the repose slope (Schott moves a fixed
+//!    amount, which overshoots near the angle and leaves grid-aligned
+//!    streaks).
 //!    The angle varies with a 3D noise of position and height (taken once
 //!    per level, at its start), so slopes don't all settle at one angle and
 //!    steep faces band with altitude.
 //! 3. **Deposition**: sediment rides the flow; where it's more than the flow
-//!    can carry it settles, filling hollows and valley floors.
+//!    can carry it settles, filling hollows and valley floors. The grid's
+//!    edges are outlets, so sediment can leave instead of filling the land
+//!    around the edges like a basin.
 //!
 //! Between levels the change so far is upsampled (bicubic) and added to the
 //! input resampled to the finer level, so the input's own fine detail
@@ -40,6 +45,10 @@ pub const SCHEDULE: [[u32; 3]; 4] = [[3000, 600, 2000], [1500, 1000, 700], [700,
 /// moves as much material (his per-pass amount is tiny, so the result looks
 /// the same at a fraction of the cost).
 pub const THERMAL_BATCH: u32 = 8;
+/// Most of the height above the repose slope a thermal pass moves between
+/// two cells: a cell has up to eight partners, so this keeps every pass from
+/// overshooting the angle.
+pub const THERMAL_SHARE: f32 = 1.0 / 16.0;
 /// Coarsest cell size as a share of the Erosion scale.
 pub const COARSE_SHARE: f64 = 1.0 / 8.0;
 /// Cell size (m) at which every pass is as strong as Schott's; other cell
@@ -389,22 +398,25 @@ pub fn thermal_pass(c: &Constants, strength: Option<&[f32]>, repose: &[f32], z: 
         let (x, y) = (i as i32 % w, i as i32 / w);
         let zi = z[i];
         let tan = repose[i];
-        let (mut receive, mut give) = (0.0f32, 0.0f32);
+        let mut change = 0.0f32;
         for (k, (ox, oy)) in NEXT8.iter().enumerate() {
             let (nx, ny) = (x + ox, y + oy);
             if !inside(c, nx, ny) {
                 continue;
             }
-            let zn = z[(ny * w + nx) as usize];
+            let n = (ny * w + nx) as usize;
+            let zn = z[n];
             let d = dist(c, k);
-            if (zn - zi) / d > tan {
-                receive += 1.0;
-            }
-            if (zi - zn) / d > tan {
-                give += 1.0;
+            // Both cells of a pair move the same amount (so material is
+            // conserved), at most a share of the height above the repose
+            // slope: a fixed amount overshoots near the angle and leaves
+            // grid-aligned streaks.
+            let excess = (zn - zi).abs() - tan.min(repose[n]) * d;
+            if excess > 0.0 {
+                change += c.matter.min(excess * THERMAL_SHARE).copysign(zn - zi);
             }
         }
-        *zo = zi + strength_at(strength, i) * c.matter * (receive - give);
+        *zo = zi + strength_at(strength, i) * change;
     });
 }
 
@@ -425,10 +437,16 @@ pub fn deposition_pass(
         .into_par_iter()
         .map(|i| {
             let (x, y) = (i as i32 % w, i as i32 / w);
+            let flow = c.rain + incoming(c, z, stream, x, y);
+            // Edge cells are outlets: the sediment reaching them leaves the
+            // grid, so it can't pile up against the edges and fill the land
+            // around them like a basin.
+            if x == 0 || y == 0 || x == w - 1 || y == c.height as i32 - 1 {
+                return (z[i], flow, 0.0);
+            }
             let slope = steepest(c, z, x, y).map_or(0.0, |(_, s)| s);
             // Sediment stays only in pits; elsewhere it has moved on.
             let mut s = if slope > 0.0 { 0.0 } else { sed[i] };
-            let flow = c.rain + incoming(c, z, stream, x, y);
             s += incoming(c, z, sed, x, y);
             let power = flow.powf(0.3) * slope.powf(2.0).clamp(0.0, 1.0);
             let mut h = z[i];

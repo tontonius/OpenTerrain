@@ -4913,14 +4913,14 @@
         "min": 1.0
       },
       "downcutting": {
-        "default": 0.8,
+        "default": 0.25,
         "drivable": false,
         "kind": "float",
         "max": 20.0,
         "min": 0.0
       },
       "duration": {
-        "default": 1.0,
+        "default": 0.3,
         "drivable": false,
         "kind": "float",
         "max": 10.0,
@@ -6121,29 +6121,134 @@
   "terrain.mountain": {
     "inputs": {},
     "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
       "out": {
         "optional": false,
         "type": "heightfield"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
       }
     },
     "params": {
       "base_m": {
         "default": 0.0,
         "drivable": false,
+        "group": "Shape",
         "kind": "float",
         "max": 10000.0,
         "min": -10000.0
       },
+      "classic_style": {
+        "default": "alpine",
+        "drivable": false,
+        "group": "Shape",
+        "kind": "enum",
+        "options": [
+          "alpine",
+          "rounded"
+        ],
+        "shown_when": {
+          "any_of": [
+            "classic"
+          ],
+          "key": "style"
+        }
+      },
+      "detail_m": {
+        "default": 4.0,
+        "drivable": false,
+        "group": "Erosion",
+        "kind": "float",
+        "max": 100.0,
+        "min": 1.0,
+        "shown_when": {
+          "any_of": [
+            "massif",
+            "peak"
+          ],
+          "key": "style"
+        }
+      },
+      "direction_deg": {
+        "default": 30.0,
+        "drivable": false,
+        "group": "Shape",
+        "kind": "float",
+        "max": 360.0,
+        "min": 0.0,
+        "shown_when": {
+          "any_of": [
+            "massif",
+            "peak"
+          ],
+          "key": "style"
+        }
+      },
+      "downcutting": {
+        "default": 0.5,
+        "drivable": false,
+        "group": "Erosion",
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0,
+        "shown_when": {
+          "any_of": [
+            "massif",
+            "peak"
+          ],
+          "key": "style"
+        }
+      },
+      "elongation": {
+        "default": 0.3,
+        "drivable": false,
+        "group": "Shape",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0,
+        "shown_when": {
+          "any_of": [
+            "massif",
+            "peak"
+          ],
+          "key": "style"
+        }
+      },
       "height_m": {
         "default": 1800.0,
         "drivable": true,
+        "group": "Shape",
         "kind": "float",
         "max": 20000.0,
         "min": 0.0
       },
+      "peaks": {
+        "default": 3,
+        "drivable": false,
+        "group": "Shape",
+        "kind": "int",
+        "max": 5,
+        "min": 1,
+        "shown_when": {
+          "any_of": [
+            "massif"
+          ],
+          "key": "style"
+        }
+      },
       "pos_x_m": {
         "default": 0.0,
         "drivable": false,
+        "group": "Placement",
         "kind": "float",
         "max": 1000000.0,
         "min": -1000000.0
@@ -6151,6 +6256,7 @@
       "pos_y_m": {
         "default": 0.0,
         "drivable": false,
+        "group": "Placement",
         "kind": "float",
         "max": 1000000.0,
         "min": -1000000.0
@@ -6158,13 +6264,15 @@
       "radius_m": {
         "default": 3500.0,
         "drivable": false,
+        "group": "Shape",
         "kind": "float",
         "max": 1000000.0,
         "min": 10.0
       },
       "ridges": {
-        "default": 0.6,
+        "default": 0.12,
         "drivable": false,
+        "group": "Shape",
         "kind": "float",
         "max": 1.0,
         "min": 0.0
@@ -6172,6 +6280,7 @@
       "roughness": {
         "default": 0.5,
         "drivable": false,
+        "group": "Shape",
         "kind": "float",
         "max": 1.0,
         "min": 0.0
@@ -6179,21 +6288,38 @@
       "seed": {
         "default": 0,
         "drivable": false,
+        "group": "Placement",
         "kind": "int",
         "max": 999999,
         "min": 0
       },
       "style": {
-        "default": "alpine",
+        "default": "massif",
         "drivable": false,
         "kind": "enum",
         "options": [
-          "alpine",
-          "rounded"
+          "massif",
+          "peak",
+          "classic"
         ]
+      },
+      "summit_width": {
+        "default": 0.35,
+        "drivable": false,
+        "group": "Shape",
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0,
+        "shown_when": {
+          "any_of": [
+            "massif",
+            "peak"
+          ],
+          "key": "style"
+        }
       }
     },
-    "type_version": 1
+    "type_version": 2
   },
   "terrain.plateau": {
     "inputs": {},

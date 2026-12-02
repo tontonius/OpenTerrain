@@ -61,6 +61,7 @@ fn single(reg: &NodeRegistry, type_id: &str, params: &[(&str, ParamValue)]) -> (
     let id = p.graph.add_node(reg, type_id, [0.0, 0.0]).unwrap();
     let schema = reg.schema(type_id).unwrap().clone();
     let source = p.graph.add_node(reg, "terrain.mountain", [0.0, 0.0]).unwrap();
+    p.graph.set_param(reg, &source, "style", ParamValue::Text("classic".into())).unwrap();
     for input in schema.inputs.iter().filter(|i| !i.optional) {
         p.graph.connect(reg, &source, "out", &id, &input.key).unwrap();
     }
