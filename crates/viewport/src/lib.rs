@@ -30,6 +30,10 @@ const MAX_SHADOW_SIZE: u32 = 2048;
 /// Largest sky visibility map side (it is smooth, and costly to compute).
 const MAX_SKY_SIZE: u32 = 1024;
 
+/// The default [`Lighting::haze`]: clear mountain air, so terrain seen from a
+/// few kilometres keeps its colour.
+pub const DEFAULT_HAZE: f32 = 0.4;
+
 /// Half the height of a full-frame sensor, in millimetres.
 const FRAME_HALF_HEIGHT_MM: f32 = 12.0;
 
@@ -142,8 +146,11 @@ pub struct Lighting {
     pub ripples: f32,
     /// Darkening of valleys that see little sky, 0..1.
     pub sky_occlusion: f32,
-    /// Aerosols (dust and moisture) in the air: 0 for none, 1 normal (an
-    /// average day on Earth), more for a hazy one.
+    /// How much air the terrain is seen through: 0 for a perfectly clear
+    /// view, 1 Earth's air on an average day (0.4 default: clear mountain air),
+    /// more for a hazy one. In the
+    /// sky it sets the aerosols (dust and moisture) only, so the sky stays
+    /// blue at 0.
     pub haze: f32,
     /// Fog that settles in the valleys: 0 for none, 1 normal.
     pub fog: f32,
@@ -157,7 +164,11 @@ pub struct Lighting {
     pub bounce: f32,
     /// Sparkles on snow from the snow nodes: 0 for none, 1 normal.
     pub sparkle: f32,
-    /// Exposure compensation in stops: +1 is twice as bright, −1 half.
+    /// Set the exposure from the light falling on the scene (sun and sky),
+    /// so noon and dusk both read well; `exposure_ev` then adjusts it.
+    pub auto_exposure: bool,
+    /// Exposure in stops: +1 is twice as bright, −1 half. With auto
+    /// exposure, a correction to it.
     pub exposure_ev: f32,
 }
 
@@ -175,12 +186,13 @@ impl Default for Lighting {
             water_reflections: true,
             ripples: 1.0,
             sky_occlusion: 1.0,
-            haze: 1.0,
+            haze: DEFAULT_HAZE,
             fog: 0.5,
             fog_height: 0.12,
             light_shafts: true,
             bounce: 1.0,
             sparkle: 1.0,
+            auto_exposure: true,
             exposure_ev: 0.0,
         }
     }
@@ -190,6 +202,11 @@ impl Lighting {
     /// The light multiplier the exposure gives, before tonemapping.
     fn exposure(&self) -> f32 {
         2f32.powf(self.exposure_ev.clamp(-10.0, 10.0))
+    }
+
+    /// Exposure, whether to meter, and where (see `Frame.camera`).
+    fn camera_uniform(&self, camera: &Camera) -> [f32; 4] {
+        [self.exposure(), if self.auto_exposure { 1.0 } else { 0.0 }, camera.target.y, 0.0]
     }
 
     fn sun_dir(&self) -> Vec3 {
@@ -978,7 +995,7 @@ impl Viewport {
                     look: [lighting.haze.max(0.0), 0.0, 0.0, 0.0],
                     fog: [0.0; 4],
                     snow: [0.0; 4],
-                    camera: [lighting.exposure(), 0.0, 0.0, 0.0],
+                    camera: lighting.camera_uniform(camera),
                 }),
             );
             clear(encoder, target, &depth);
@@ -1088,7 +1105,7 @@ impl Viewport {
                     ]
                 },
                 snow: [if self.snow.is_some() { 1.0 } else { 0.0 }, lighting.sparkle.max(0.0), 0.0, 0.0],
-                camera: [lighting.exposure(), 0.0, 0.0, 0.0],
+                camera: lighting.camera_uniform(camera),
             }),
         );
 

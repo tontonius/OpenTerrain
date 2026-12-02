@@ -37,7 +37,9 @@ struct Frame {
     // x: 1 when snow_tex holds the snow nodes' cover (the built-in snow line
     // is then off), y: sparkle strength.
     snow: vec4<f32>,
-    // x: exposure, a multiplier on the light before tonemapping.
+    // x: exposure compensation, a multiplier on the light before
+    // tonemapping; y: 1 to meter the light (auto exposure); z: the height
+    // to meter at (metres).
     camera: vec4<f32>,
 };
 
@@ -169,6 +171,7 @@ fn air_lit(p: vec3<f32>) -> f32 {
 // takes the sun's colour there. With shafts, air in the terrain's shadow
 // stays dark; `jitter` (0..1) offsets the samples per pixel to hide banding.
 fn atmosphere(color: vec3<f32>, eye: vec3<f32>, p: vec3<f32>, jitter: f32, shafts: bool) -> vec3<f32> {
+    if (aerosols() <= 0.0 && frame.fog.x <= 0.0) { return color; }
     let v = p - eye;
     let len = length(v);
     if (len < 1e-3) { return color; }
@@ -192,7 +195,12 @@ fn atmosphere(color: vec3<f32>, eye: vec3<f32>, p: vec3<f32>, jitter: f32, shaft
         let q = eye + dir * ((f32(i) + jitter) * ds_m);
         let h = altitude_km(q.y);
         let r = PLANET_R + h;
-        let m = medium(h, aerosols());
+        // Haze scales all the air seen through (0: a perfectly clear view),
+        // where for the sky it sets only the aerosols.
+        var m = medium(h, 1.0);
+        m.rayleigh *= aerosols();
+        m.mie *= aerosols();
+        m.extinction *= aerosols();
         let sun = sun_through(r, mu_s);
         let ms = textureSampleLevel(multi_tex, lin, vec2<f32>(mu_s * 0.5 + 0.5, h / (TOP_R - PLANET_R)), 0.0).rgb;
         let lit = select(1.0, air_lit(q), shafts);
@@ -209,10 +217,57 @@ fn atmosphere(color: vec3<f32>, eye: vec3<f32>, p: vec3<f32>, jitter: f32, shaft
     return color * trans + light * PI * SUN_ILLUMINANCE;
 }
 
+// AgX (Troy Sobotka's display transform, after Benjamin Wrensch's fit):
+// bright light rolls off to white smoothly and loses saturation as film
+// does, instead of clipping or skewing hue, so sunlit snow keeps its shading.
+// Linear Rec.709 in, linear out (the target encodes sRGB).
+fn agx_contrast(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+const AGX_POWER: f32 = 1.25;
+const AGX_SATURATION: f32 = 1.3;
+
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
-    // ACES fit (Narkowicz).
-    let a = 2.51; let b = 0.03; let cc = 2.43; let d = 0.59; let e = 0.14;
-    return clamp((c * (a * c + b)) / (c * (cc * c + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+    let inset = mat3x3<f32>(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104,
+    );
+    let outset = mat3x3<f32>(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116,
+    );
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    var v = inset * max(c, vec3<f32>(0.0));
+    v = (clamp(log2(max(v, vec3<f32>(1e-10))), vec3<f32>(min_ev), vec3<f32>(max_ev)) - min_ev) / (max_ev - min_ev);
+    v = agx_contrast(v);
+    // A little more contrast and colour than base AgX, which reads flat.
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(AGX_POWER));
+    let luma = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
+    v = outset * (luma + AGX_SATURATION * (v - luma));
+    return pow(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+}
+
+// Auto exposure meters the light falling on the scene (sun and sky on level
+// ground at the camera's target), as a photographer's incident meter does,
+// so snow stays white and dark rock dark. It compensates only partly for
+// dim light, so dusk still reads as dusk.
+const METER_KEY: f32 = 1.5;
+const METER_POWER: f32 = 0.7;
+
+fn exposure() -> f32 {
+    var k = frame.camera.x;
+    if (frame.camera.y > 0.5) {
+        let e = sun_light_at(frame.camera.z) * max(frame.sun_dir.y, 0.0) + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0));
+        let lum = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
+        k *= METER_KEY / pow(max(lum, 1e-5), METER_POWER);
+    }
+    return k;
 }
 
 fn procedural_albedo(height01: f32, slope: f32, n: vec3<f32>) -> vec3<f32> {
@@ -551,7 +606,7 @@ fn terrain_fs(in: TerrainOut) -> @location(0) vec4<f32> {
     // Aerial perspective and valley fog, with light shafts when on.
     let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
     color = atmosphere(color, frame.cam_pos.xyz, in.world, jitter, frame.look.w > 0.5);
-    return vec4<f32>(tonemap(color * frame.camera.x), 1.0);
+    return vec4<f32>(tonemap(color * exposure()), 1.0);
 }
 
 struct SkyOut {
@@ -573,5 +628,5 @@ fn sky_vs(@builtin(vertex_index) i: u32) -> SkyOut {
 fn sky_fs(in: SkyOut) -> @location(0) vec4<f32> {
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 0.0001, 1.0);
     let dir = normalize(far.xyz / far.w - frame.cam_pos.xyz);
-    return vec4<f32>(tonemap(sky(dir) * frame.camera.x), 1.0);
+    return vec4<f32>(tonemap(sky(dir) * exposure()), 1.0);
 }

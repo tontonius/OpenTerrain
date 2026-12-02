@@ -4,6 +4,7 @@
 
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 
 use crate::preferences::TerrainLook;
@@ -121,6 +122,25 @@ impl Editor {
             .occlude()
             .child(section("Camera"))
             .child(self.lens.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().min_w_0().child("Auto exposure"))
+                    .child(
+                        Switch::new("auto-exposure")
+                            .accessibility_label("Auto exposure")
+                            .color(rgb(p.accent))
+                            .checked(self.auto_exposure)
+                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                this.auto_exposure = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
             .child(self.exposure.clone())
             .child(section("Sun"))
             .child(self.sun_azimuth.clone())

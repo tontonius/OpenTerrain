@@ -48,7 +48,7 @@ const USAGE: &str = "usage:
   images
     openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
     openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
-                         [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F] [--lens MM] [--exposure EV] [--ortho]
+                         [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F] [--lens MM] [--exposure EV] [--manual-exposure] [--ortho]
                          [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1] [--bounce X]
                          [--no-shadows] [--no-water] [--no-reflections] [--no-fog] [--no-shafts] [--no-sky-occlusion]
                          [--set NODE.PARAM=VALUE ...]
@@ -77,7 +77,8 @@ shot renders a 3D view (GPU by default, --cpu to evaluate on the CPU; 2048² by 
   --yaw/--pitch   camera direction in degrees (default yaw 46, pitch 29); --zoom magnifies
                   (2 = twice as close, 0.5 = twice as far); --lens focal length in mm on a
                   full-frame camera (29 default; the camera steps back to keep the framing);
-                  --exposure in stops (0 default, +1 twice as bright); --sun AZIMUTH,ELEVATION in degrees
+                  --exposure in stops (0 default, +1 twice as bright): a correction to the
+                  auto exposure, which meters the sun and sky light (--manual-exposure: off); --sun AZIMUTH,ELEVATION in degrees
                   (default 300,25); --exaggeration scales heights; --size WxH of the image.";
 
 fn main() -> ExitCode {
@@ -164,6 +165,7 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--zoom" => o.zoom = num(value()?)?,
             "--lens" => o.lens_mm = Some(num(value()?)?),
             "--exposure" => o.lighting.exposure_ev = num(value()?)?,
+            "--manual-exposure" => o.lighting.auto_exposure = false,
             "--no-shadows" => o.lighting.shadows = false,
             "--no-water" => o.water = false,
             "--no-reflections" => o.lighting.water_reflections = false,

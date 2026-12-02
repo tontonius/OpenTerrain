@@ -65,7 +65,9 @@ impl Atmosphere {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: FORMAT,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
@@ -167,5 +169,83 @@ impl Atmosphere {
         self.sky_view_pass.run(encoder, "atmosphere sky view");
         self.irradiance_pass.run(encoder, "atmosphere irradiance");
         self.view_for = Some(params);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f16(bits: u16) -> f32 {
+        let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+        let exp = ((bits >> 10) & 0x1f) as i32;
+        let frac = (bits & 0x3ff) as f32;
+        sign * match exp {
+            0 => frac * 2f32.powi(-24),
+            31 => f32::INFINITY,
+            _ => (1.0 + frac / 1024.0) * 2f32.powi(exp - 15),
+        }
+    }
+
+    /// The tables for the sun at `elevation_deg`, read back: (texture, its
+    /// width) for irradiance.
+    fn irradiance(elevation_deg: f32, aerosols: f32) -> Option<(Vec<[f32; 3]>, u32)> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let mut atmosphere = Atmosphere::new(&device, &sampler);
+        let el = elevation_deg.to_radians();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        atmosphere.update(&queue, &mut encoder, Vec3::new(el.cos(), el.sin(), 0.0), 0.0, aerosols);
+        let (w, h) = IRRADIANCE;
+        let row = (w * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            atmosphere.irradiance.texture().as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        let data = buffer.slice(..).get_mapped_range().ok()?;
+        let mut out = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * row + x * 8) as usize;
+                let c = |i: usize| f16(u16::from_le_bytes([data[o + i * 2], data[o + i * 2 + 1]]));
+                out.push([c(0), c(1), c(2)]);
+            }
+        }
+        Some((out, w))
+    }
+
+    #[test]
+    fn sky_light_at_noon_is_a_fraction_of_the_sun_and_blue() {
+        let Some((irr, w)) = irradiance(45.0, 1.0) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        // Top row: normals near straight up.
+        let up = irr[(IRRADIANCE.1 - 1) as usize * w as usize + w as usize / 2];
+        // Sunlight on level ground, per unit, is about sin(45°) × ~0.8.
+        let sun = 45f32.to_radians().sin() * 0.8;
+        eprintln!("sky irradiance up {up:?}, sun on level ground about {sun}");
+        assert!(up[2] > up[0], "the sky light is blue");
+        let luminance = 0.2126 * up[0] + 0.7152 * up[1] + 0.0722 * up[2];
+        assert!((0.05..0.3).contains(&(luminance / sun)), "sky to sun {}", luminance / sun);
     }
 }

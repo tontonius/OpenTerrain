@@ -107,6 +107,7 @@ const SAMPLES: &[(&str, &str)] = &[
 /// The viewport's starting lens, in millimetres (full frame): close to the
 /// eye's own view.
 const DEFAULT_LENS_MM: f64 = 28.0;
+const DEFAULT_HAZE: f64 = viewport::DEFAULT_HAZE as f64;
 const PREVIEW_RES: u32 = 512;
 /// Resolution evaluated while a number is being scrubbed.
 const DRAG_RES: u32 = 256;
@@ -332,8 +333,11 @@ struct Editor {
     fog_height: Entity<NumberField>,
     /// The camera's focal length, in millimetres on a full-frame camera.
     lens: Entity<NumberField>,
-    /// Exposure compensation, in stops.
+    /// Exposure in stops: a correction to the metered exposure when
+    /// `auto_exposure` is on.
     exposure: Entity<NumberField>,
+    /// Meter the sun and sky light for the exposure.
+    auto_exposure: bool,
     /// The viewport's shading popover is open.
     shading_open: bool,
     /// A camera move in progress (axis clicks, framing).
@@ -619,11 +623,12 @@ impl Editor {
             exaggeration: number("Vertical scale", "×", NumberRange::new(0.5, 4.0, 0.1), 1.1, cx),
             sky_occlusion: number("Sky occlusion", "", NumberRange::new(0.0, 1.0, 0.05), 1.0, cx),
             ripples: number("Ripples", "×", NumberRange::new(0.0, 2.0, 0.05), 1.0, cx),
-            haze: number("Haze", "×", NumberRange::new(0.0, 3.0, 0.05), 1.0, cx),
+            haze: number("Haze", "×", NumberRange::new(0.0, 3.0, 0.05), DEFAULT_HAZE, cx),
             fog: number("Valley fog", "×", NumberRange::new(0.0, 3.0, 0.05), 0.5, cx),
             fog_height: number("Fog height", "", NumberRange::new(0.01, 0.6, 0.01), 0.12, cx),
             lens,
             exposure: number("Exposure", "EV", NumberRange::new(-4.0, 8.0, 0.1), 0.0, cx),
+            auto_exposure: true,
             shading_open: false,
             snap: None,
             auto_ortho: false,
@@ -741,6 +746,7 @@ impl Editor {
             ripples: self.ripples.read(cx).value() as f32,
             haze: self.haze.read(cx).value() as f32,
             exposure_ev: self.exposure.read(cx).value() as f32,
+            auto_exposure: self.auto_exposure,
             ..Lighting::default()
         }
     }
