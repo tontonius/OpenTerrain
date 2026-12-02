@@ -2448,6 +2448,7 @@ dependencies = [
 name = "gpui-node-graph"
 version = "0.1.0"
 dependencies = [
+ "gpui-component",
  "gpui-pre",
  "node-graph-core",
 ]

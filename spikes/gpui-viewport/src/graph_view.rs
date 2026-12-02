@@ -45,6 +45,7 @@ pub fn configure(view: &mut NodeGraph<Kind>, preferences: GraphPreferences) {
     view.config.tint_port_types = preferences.tint_port_types;
     view.config.catalog_width = Some(preferences.picker_width.pixels());
     view.config.catalog_descriptions = preferences.picker_descriptions;
+    view.config.catalog_use_command = true;
     view.config.catalog_on_port_drop = preferences.picker_on_port_drop;
     view.config.wire_drop_insertion = preferences.insert_on_wire;
     view.config.shake_to_disconnect = preferences.shake_to_disconnect;

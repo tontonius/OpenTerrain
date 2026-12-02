@@ -1172,6 +1172,8 @@ pub struct EditorConfig {
     pub auto_multi_connect: bool,
     pub catalog_width: Option<f32>,
     pub catalog_descriptions: bool,
+    /// Use the GPUI Kit command component for the catalog.
+    pub catalog_use_command: bool,
     pub catalog_on_port_drop: bool,
     pub wire_drop_insertion: bool,
     /// The host shows port menus itself (e.g. with a context menu around the
@@ -1210,6 +1212,7 @@ impl Default for EditorConfig {
             auto_multi_connect: true,
             catalog_width: None,
             catalog_descriptions: true,
+            catalog_use_command: false,
             catalog_on_port_drop: false,
             wire_drop_insertion: false,
             host_port_menu: false,
@@ -2189,6 +2192,7 @@ pub struct NodeGraph<
     pending_port_changes: HashMap<N, core::PortChange<N, P, T>>,
     node_type_registry_error: Option<RegistryError>,
     catalog_menu: Option<CatalogMenu<P>>,
+    catalog_command: Option<gpui::Entity<gpui_component::command::CommandState>>,
     anchor_menu_builder: Option<AnchorMenuBuilder<P>>,
     anchor_menu: Option<ActiveAnchorMenu<P, C>>,
     catalog_scroll_handle: ScrollHandle,
@@ -2298,6 +2302,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             pending_port_changes: HashMap::new(),
             node_type_registry_error: None,
             catalog_menu: None,
+            catalog_command: None,
             anchor_menu_builder: None,
             anchor_menu: None,
             catalog_scroll_handle: ScrollHandle::new(),
@@ -3989,6 +3994,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
     }
 
     fn open_catalog(&mut self, at_screen: core::Point, connect_from: Option<P>) {
+        self.catalog_command = None;
         if self.catalog.is_empty() {
             self.catalog_menu = None;
             self.draft = None;
@@ -8985,7 +8991,113 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             }
         }
 
-        if let Some(menu) = self.catalog_menu.as_ref() {
+        if self.config.catalog_use_command && self.catalog_menu.is_some() {
+            use gpui_component::command::{Command, CommandItem, CommandState};
+            if self.catalog_command.is_none() {
+                let state = cx.new(|cx| CommandState::new(window, cx));
+                state.update(cx, |state, cx| state.focus(window, cx));
+                self.catalog_command = Some(state);
+            }
+            let state = self.catalog_command.as_ref().unwrap().clone();
+            let menu = self.catalog_menu.as_ref().unwrap();
+            let canvas = self.canvas_bounds.get();
+            let width = self.config.catalog_width.unwrap_or(theme.menu.min_width)
+                .min((f32::from(canvas.size.width) - theme.menu.viewport_margin * 2.0).max(0.0));
+            let height = theme.menu.max_height
+                .min((f32::from(canvas.size.height) - theme.menu.viewport_margin * 2.0).max(0.0));
+            let raw = viewport.world_to_screen(menu.anchor_world);
+            let x = raw.x.clamp(theme.menu.viewport_margin, (f32::from(canvas.size.width) - width - theme.menu.viewport_margin).max(theme.menu.viewport_margin));
+            let y = raw.y.clamp(theme.menu.viewport_margin, (f32::from(canvas.size.height) - height - theme.menu.viewport_margin).max(theme.menu.viewport_margin));
+            let connects_port = menu.connect_from.is_some();
+            let mut items = Vec::new();
+            let mut choices = Vec::new();
+            for (item_index, port_index) in self.filtered_catalog_entries() {
+                let item = &self.catalog[item_index];
+                let category = item.category.clone();
+                let name = item.label.clone();
+                let port = port_index.map(|index| {
+                    catalog_port_label(&item.ports[index], self.port_type_style.is_some())
+                });
+                let label = match &port {
+                    Some(port) => format!("{category} › {name} — {port}"),
+                    None => format!("{category} › {name}"),
+                };
+                let accent = catalog_category_color(item, theme.menu.category_color);
+                let muted = theme.menu.description_color;
+                let description = (self.config.catalog_descriptions && !item.description.is_empty())
+                    .then(|| item.description.clone());
+                items.push(CommandItem::new().label(label).child(move |_, _| {
+                    let mut row = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(
+                            div().size(px(6.0)).flex_shrink_0().rounded_full()
+                                .bg(rgb(accent.rgb).opacity(accent.alpha)),
+                        )
+                        .child(
+                            div().flex_shrink_0().text_color(rgb(muted.rgb).opacity(muted.alpha))
+                                .child(format!("{category} ›")),
+                        )
+                        .child(div().flex_shrink_0().child(name.clone()));
+                    if let Some(port) = &port {
+                        row = row.child(
+                            div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap()
+                                .text_color(rgb(muted.rgb).opacity(muted.alpha))
+                                .child(format!("› {port}")),
+                        );
+                    }
+                    let mut content = div().flex().flex_col().min_w_0().child(row);
+                    if let Some(description) = &description {
+                        content = content.child(
+                            div().pl(px(13.0)).text_size(px(10.0))
+                                .text_color(rgb(muted.rgb).opacity(muted.alpha))
+                                .child(description.clone()),
+                        );
+                    }
+                    content
+                }));
+                choices.push((item_index, port_index));
+            }
+            let weak_query = cx.entity().downgrade();
+            let weak_confirm = weak_query.clone();
+            let weak_cancel = weak_query.clone();
+            let mut command = Command::new(&state)
+                .filterable(false)
+                .placeholder(if connects_port { "Search compatible nodes…" } else { "Search nodes…" })
+                .max_h(px((height - 44.0).max(0.0)))
+                .on_query(move |query, _, cx| {
+                    let _ = weak_query.update(cx, |this, cx| {
+                        if let Some(menu) = this.catalog_menu.as_mut() {
+                            menu.query = WorldTextInputState::at_end(query.to_string());
+                            menu.selected = 0;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_confirm(move |path, window, cx| {
+                    if let Some(&(item, port)) = choices.get(path.row) {
+                        let _ = weak_confirm.update(cx, |this, cx| {
+                            this.choose_catalog(item, port, cx);
+                            this.focus(window, cx);
+                        });
+                    }
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = weak_cancel.update(cx, |this, cx| {
+                        this.catalog_menu = None;
+                        this.focus(window, cx);
+                        cx.notify();
+                    });
+                });
+            command = command.items(items);
+            overlay_root = overlay_root.child(div().absolute().left(px(x)).top(px(y)).w(px(width))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(command));
+        } else if let Some(menu) = self.catalog_menu.as_ref() {
             let menu_style = &theme.menu;
             let raw_anchor = viewport.world_to_screen(menu.anchor_world);
             let canvas = self.canvas_bounds.get();

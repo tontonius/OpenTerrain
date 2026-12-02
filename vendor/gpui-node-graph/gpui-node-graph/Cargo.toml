@@ -10,6 +10,7 @@ repository = "https://github.com/ignition-is-go/gpui-node-graph"
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 node-graph-core = { path = "../node-graph-core" }
+gpui-component = "0.11"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
