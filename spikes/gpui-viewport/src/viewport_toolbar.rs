@@ -134,9 +134,13 @@ impl Editor {
                         Switch::new("auto-exposure")
                             .accessibility_label("Auto exposure")
                             .color(rgb(p.accent))
-                            .checked(self.auto_exposure)
+                            .checked(self.preferences.read(cx).values.viewport.auto_exposure)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                this.auto_exposure = *checked;
+                                let checked = *checked;
+                                this.preferences.update(cx, |store, cx| {
+                                    store.change(|preferences| preferences.viewport.auto_exposure = checked);
+                                    cx.notify();
+                                });
                                 cx.notify();
                             })),
                     ),

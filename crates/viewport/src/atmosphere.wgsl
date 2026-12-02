@@ -4,7 +4,9 @@
 //   direction to space (recomputed when the haze changes);
 // - multiple scattering: light scattered more than once, per height and sun
 //   angle (likewise);
-// - sky view: the sky's radiance around the camera, for the sky itself;
+// - sky view: the sky's radiance around the camera, for the sky itself,
+//   with the aerosols' single scattering apart and without its phase, so
+//   the tight glow around the sun is added per pixel, sharp at any lens;
 // - irradiance: the light the sky (and the distant ground) casts on a
 //   surface, by its normal, for shading.
 // The last two follow the sun and the camera's height.
@@ -25,6 +27,8 @@ struct AtmosphereParams {
 @group(0) @binding(6) var multi_tex: texture_2d<f32>;
 @group(0) @binding(7) var sky_view_tex: texture_2d<f32>;
 @group(0) @binding(8) var atmo_lin: sampler;
+@group(0) @binding(9) var sky_mie_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(10) var sky_mie_tex: texture_2d<f32>;
 
 fn sun_through(r: f32, mu_s: f32) -> vec3<f32> {
     let t = textureSampleLevel(transmittance_tex, atmo_lin, transmittance_uv(r, mu_s), 0.0).rgb;
@@ -123,13 +127,12 @@ fn sky_view_cs(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = vec3<f32>(0.0, r, 0.0);
     let ground = to_ground(r, dir.y);
     let t_max = select(to_sphere(r, dir.y, TOP_R), ground, ground >= 0.0);
-    let c = dot(dir, sun);
-    let pr = rayleigh_phase(c);
-    let pm = mie_phase(c);
+    let pr = rayleigh_phase(dot(dir, sun));
     // Steps grow with distance: the air near the camera matters most.
     let steps = 32;
     var trans = vec3<f32>(1.0);
     var light = vec3<f32>(0.0);
+    var mie = vec3<f32>(0.0);
     var t0 = 0.0;
     for (var i = 0; i < steps; i++) {
         let a = f32(i + 1) / f32(steps);
@@ -140,10 +143,12 @@ fn sky_view_cs(@builtin(global_invocation_id) id: vec3<u32>) {
         let rx = length(x);
         let mus = dot(x / rx, sun);
         let m = medium(rx - PLANET_R, atmo.camera.y);
-        let s = (m.rayleigh * pr + vec3<f32>(m.mie * pm)) * sun_through(rx, mus)
-            + (m.rayleigh + vec3<f32>(m.mie)) * multi_at(rx, mus);
+        let sun_here = sun_through(rx, mus);
+        let s = m.rayleigh * pr * sun_here + (m.rayleigh + vec3<f32>(m.mie)) * multi_at(rx, mus);
         let step_t = exp(-m.extinction * dt);
-        light += trans * s * step_integral(step_t, m.extinction, dt);
+        let integral = step_integral(step_t, m.extinction, dt);
+        light += trans * s * integral;
+        mie += trans * m.mie * sun_here * integral;
         trans *= step_t;
     }
     if (ground >= 0.0) {
@@ -152,6 +157,7 @@ fn sky_view_cs(@builtin(global_invocation_id) id: vec3<u32>) {
         light += trans * sun_through(PLANET_R, mus) * max(mus, 0.0) * GROUND_ALBEDO / PI;
     }
     textureStore(sky_view_out, vec2<i32>(id.xy), vec4<f32>(light, 1.0));
+    textureStore(sky_mie_out, vec2<i32>(id.xy), vec4<f32>(mie, 1.0));
 }
 
 // Normal of an irradiance texel: azimuth across, elevation up.
@@ -179,7 +185,9 @@ fn irradiance_cs(@builtin(global_invocation_id) id: vec3<u32>) {
             let w = vec3<f32>(cos(el) * cos(az), sin(el), cos(el) * sin(az));
             let cos_n = dot(n, w);
             if (cos_n > 0.0) {
-                let l = textureSampleLevel(sky_view_tex, atmo_lin, sky_view_uv(w), 0.0).rgb;
+                let uv = sky_view_uv(w);
+                let l = textureSampleLevel(sky_view_tex, atmo_lin, uv, 0.0).rgb
+                    + textureSampleLevel(sky_mie_tex, atmo_lin, uv, 0.0).rgb * mie_phase(dot(w, atmo.sun_dir.xyz));
                 e += l * cos_n * weight;
             }
         }

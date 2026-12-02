@@ -37,6 +37,8 @@ pub(crate) struct Atmosphere {
     pub transmittance: wgpu::TextureView,
     pub multi: wgpu::TextureView,
     pub sky_view: wgpu::TextureView,
+    /// The aerosols' single scattering in the sky view, without its phase.
+    pub sky_mie: wgpu::TextureView,
     pub irradiance: wgpu::TextureView,
     params: wgpu::Buffer,
     transmittance_pass: Pass,
@@ -75,6 +77,7 @@ impl Atmosphere {
         let transmittance = texture("atmosphere transmittance", TRANSMITTANCE);
         let multi = texture("atmosphere multiple scattering", MULTI);
         let sky_view = texture("atmosphere sky view", SKY_VIEW);
+        let sky_mie = texture("atmosphere sky aerosols", SKY_VIEW);
         let irradiance = texture("atmosphere irradiance", IRRADIANCE);
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("atmosphere params"),
@@ -120,17 +123,23 @@ impl Atmosphere {
             &[
                 (0, uniform.clone()),
                 (3, view(&sky_view)),
+                (9, view(&sky_mie)),
                 (5, view(&transmittance)),
                 (6, view(&multi)),
                 (8, sampler.clone()),
             ],
         );
         let irradiance_pass =
-            pass("irradiance_cs", IRRADIANCE, &[(4, view(&irradiance)), (7, view(&sky_view)), (8, sampler)]);
+            pass(
+                "irradiance_cs",
+                IRRADIANCE,
+                &[(0, uniform), (4, view(&irradiance)), (7, view(&sky_view)), (8, sampler), (10, view(&sky_mie))],
+            );
         Self {
             transmittance,
             multi,
             sky_view,
+            sky_mie,
             irradiance,
             params,
             transmittance_pass,

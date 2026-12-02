@@ -71,6 +71,15 @@ pub struct ViewportPreferences {
     /// Sunlight through haze and fog, shadowed by the terrain (costly: a ray
     /// march per pixel).
     pub light_shafts: bool,
+    /// Set the exposure from the sun and sky light.
+    pub auto_exposure: bool,
+    /// Soft glare around the sun and other bright light.
+    pub bloom: bool,
+    /// Draw the sun's disc in the sky.
+    pub sun_disc: bool,
+    /// Filmic tonemapping (AgX); off for the punchier ACES fit, which clips
+    /// bright light.
+    pub filmic: bool,
     /// Colours masks are shown with.
     pub mask_ramp: crate::mask_view::MaskRamp,
     /// Light masks like a material instead of showing their colours flat.
@@ -88,6 +97,10 @@ impl Default for ViewportPreferences {
             reflections: true,
             valley_fog: true,
             light_shafts: true,
+            auto_exposure: true,
+            bloom: true,
+            sun_disc: true,
+            filmic: true,
             mask_ramp: crate::mask_view::MaskRamp::default(),
             mask_lit: false,
         }

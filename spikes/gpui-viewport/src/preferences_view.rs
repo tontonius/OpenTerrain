@@ -257,6 +257,58 @@ impl PreferencesView {
                 p,
             ))
             .child(row(
+                "Auto exposure",
+                "Set the exposure from the sun and sky light, so noon and dusk both read well. The Exposure slider then corrects it.",
+                self.toggle(
+                    "auto-exposure",
+                    "Auto exposure",
+                    values.viewport.auto_exposure,
+                    |preferences, checked| preferences.viewport.auto_exposure = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Bloom",
+                "Soft glare around the sun, glints and other bright light, as a camera lens gives.",
+                self.toggle(
+                    "bloom",
+                    "Bloom",
+                    values.viewport.bloom,
+                    |preferences, checked| preferences.viewport.bloom = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Sun disc",
+                "Draw the sun itself in the sky. Its glow stays: that comes from the air.",
+                self.toggle(
+                    "sun-disc",
+                    "Sun disc",
+                    values.viewport.sun_disc,
+                    |preferences, checked| preferences.viewport.sun_disc = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
+                "Filmic tonemapping",
+                "Bright light rolls off smoothly to white, keeping the shading in sunlit snow (AgX). Off: the punchier ACES curve, which clips bright light.",
+                self.toggle(
+                    "filmic",
+                    "Filmic tonemapping",
+                    values.viewport.filmic,
+                    |preferences, checked| preferences.viewport.filmic = checked,
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(row(
                 "Follow node selection",
                 "Preview the selected node whenever the viewport is unpinned.",
                 self.toggle(

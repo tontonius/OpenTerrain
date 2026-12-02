@@ -13,8 +13,10 @@
 
 mod atmosphere;
 pub mod clipmap;
+mod post;
 
 pub use glam;
+pub use post::Tonemap;
 
 use glam::{Mat4, Vec3};
 
@@ -33,6 +35,9 @@ const MAX_SKY_SIZE: u32 = 1024;
 /// The default [`Lighting::haze`]: clear mountain air, so terrain seen from a
 /// few kilometres keeps its colour.
 pub const DEFAULT_HAZE: f32 = 0.4;
+
+/// The default [`Lighting::bloom`].
+pub const DEFAULT_BLOOM: f32 = 0.02;
 
 /// Half the height of a full-frame sensor, in millimetres.
 const FRAME_HALF_HEIGHT_MM: f32 = 12.0;
@@ -164,6 +169,13 @@ pub struct Lighting {
     pub bounce: f32,
     /// Sparkles on snow from the snow nodes: 0 for none, 1 normal.
     pub sparkle: f32,
+    /// Soft glare around bright light (the sun, glints), as a camera lens
+    /// gives: the share of the image that is glare, 0 for none.
+    pub bloom: f32,
+    /// Draw the sun's disc in the sky (its glow stays: that is the air).
+    pub sun_disc: bool,
+    /// How light is turned into screen colours.
+    pub tonemap: Tonemap,
     /// Set the exposure from the light falling on the scene (sun and sky),
     /// so noon and dusk both read well; `exposure_ev` then adjusts it.
     pub auto_exposure: bool,
@@ -192,6 +204,9 @@ impl Default for Lighting {
             light_shafts: true,
             bounce: 1.0,
             sparkle: 1.0,
+            bloom: DEFAULT_BLOOM,
+            sun_disc: true,
+            tonemap: Tonemap::Filmic,
             auto_exposure: true,
             exposure_ev: 0.0,
         }
@@ -206,7 +221,12 @@ impl Lighting {
 
     /// Exposure, whether to meter, and where (see `Frame.camera`).
     fn camera_uniform(&self, camera: &Camera) -> [f32; 4] {
-        [self.exposure(), if self.auto_exposure { 1.0 } else { 0.0 }, camera.target.y, 0.0]
+        [
+            self.exposure(),
+            if self.auto_exposure { 1.0 } else { 0.0 },
+            camera.target.y,
+            if self.sun_disc { 1.0 } else { 0.0 },
+        ]
     }
 
     fn sun_dir(&self) -> Vec3 {
@@ -315,6 +335,7 @@ pub struct Viewport {
     snow: Option<wgpu::TextureView>,
     pack_pipeline: wgpu::ComputePipeline,
     atmosphere: atmosphere::Atmosphere,
+    post: post::Post,
 }
 
 /// Erosion masks on the GPU, each `res` × `res` `f32`s in 0..1 (see
@@ -404,6 +425,7 @@ impl Viewport {
                 texture_entry(11),
                 texture_entry(12),
                 texture_entry(13),
+                texture_entry(14),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -433,7 +455,7 @@ impl Viewport {
                     module: &render_module,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(post::HDR_FORMAT.into())],
                 }),
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(depth(write)),
@@ -503,6 +525,7 @@ impl Viewport {
             shadow_buffer: buffer("shadow params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
             sky_buffer: buffer("sky params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
             atmosphere: atmosphere::Atmosphere::new(device, &sampler),
+            post: post::Post::new(device, format, &sampler),
             sampler,
             blank,
             depth: None,
@@ -918,6 +941,10 @@ impl Viewport {
                     binding: 13,
                     resource: wgpu::BindingResource::TextureView(&self.atmosphere.irradiance),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&self.atmosphere.sky_mie),
+                },
             ],
         })
     }
@@ -1109,7 +1136,9 @@ impl Viewport {
             }),
         );
 
-        let mut pass = begin(encoder, target, &depth);
+        // Terrain and sky to the HDR target, then bloom and tonemapping.
+        let hdr = self.post.hdr_view(&self.device, size);
+        let mut pass = begin(encoder, &hdr, &depth);
         pass.set_bind_group(0, &terrain.bind_group, &[]);
         pass.set_pipeline(&self.terrain_pipeline);
         for (l, &variant) in variants.iter().enumerate() {
@@ -1124,6 +1153,9 @@ impl Viewport {
         }
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
+        drop(pass);
+        let tonemap = if terrain.has_albedo && self.albedo_flat { Tonemap::None } else { lighting.tonemap };
+        self.post.run(encoder, &self.queue, target, lighting.bloom, tonemap);
         stats.levels = count;
         stats
     }

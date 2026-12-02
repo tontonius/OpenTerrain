@@ -336,8 +336,6 @@ struct Editor {
     /// Exposure in stops: a correction to the metered exposure when
     /// `auto_exposure` is on.
     exposure: Entity<NumberField>,
-    /// Meter the sun and sky light for the exposure.
-    auto_exposure: bool,
     /// The viewport's shading popover is open.
     shading_open: bool,
     /// A camera move in progress (axis clicks, framing).
@@ -628,7 +626,6 @@ impl Editor {
             fog_height: number("Fog height", "", NumberRange::new(0.01, 0.6, 0.01), 0.12, cx),
             lens,
             exposure: number("Exposure", "EV", NumberRange::new(-4.0, 8.0, 0.1), 0.0, cx),
-            auto_exposure: true,
             shading_open: false,
             snap: None,
             auto_ortho: false,
@@ -746,7 +743,10 @@ impl Editor {
             ripples: self.ripples.read(cx).value() as f32,
             haze: self.haze.read(cx).value() as f32,
             exposure_ev: self.exposure.read(cx).value() as f32,
-            auto_exposure: self.auto_exposure,
+            auto_exposure: viewport.auto_exposure,
+            bloom: if viewport.bloom { viewport::DEFAULT_BLOOM } else { 0.0 },
+            sun_disc: viewport.sun_disc,
+            tonemap: if viewport.filmic { viewport::Tonemap::Filmic } else { viewport::Tonemap::Aces },
             ..Lighting::default()
         }
     }

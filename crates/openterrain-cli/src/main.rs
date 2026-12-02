@@ -49,6 +49,7 @@ const USAGE: &str = "usage:
     openterrain render   <project> <out.png> [--res N] [--node ID] [--port KEY] [--png16] [--hillshade] [--cpu] [--set NODE.PARAM=VALUE ...]
     openterrain shot     <project> <out.png> [--res N] [--node ID] [--port KEY] [--height NODE[.PORT]] [--cpu]
                          [--size WxH] [--sun AZ,EL] [--exaggeration X] [--yaw DEG] [--pitch DEG] [--zoom F] [--lens MM] [--exposure EV] [--manual-exposure] [--ortho]
+                         [--bloom X] [--no-sun-disc] [--tonemap filmic|aces]
                          [--snow none|METRESm|0..1] [--material clay|natural] [--cavity 0..1] [--haze X] [--ripples X] [--fog X] [--fog-height 0..1] [--bounce X]
                          [--no-shadows] [--no-water] [--no-reflections] [--no-fog] [--no-shafts] [--no-sky-occlusion]
                          [--set NODE.PARAM=VALUE ...]
@@ -166,6 +167,15 @@ fn shot_command(path: &str, out: &str, flags: &[String]) -> Result<(), String> {
             "--lens" => o.lens_mm = Some(num(value()?)?),
             "--exposure" => o.lighting.exposure_ev = num(value()?)?,
             "--manual-exposure" => o.lighting.auto_exposure = false,
+            "--bloom" => o.lighting.bloom = num(value()?)?,
+            "--no-sun-disc" => o.lighting.sun_disc = false,
+            "--tonemap" => {
+                o.lighting.tonemap = match value()?.as_str() {
+                    "filmic" => viewport::Tonemap::Filmic,
+                    "aces" => viewport::Tonemap::Aces,
+                    _ => return Err("--tonemap is filmic or aces".into()),
+                }
+            }
             "--no-shadows" => o.lighting.shadows = false,
             "--no-water" => o.water = false,
             "--no-reflections" => o.lighting.water_reflections = false,
