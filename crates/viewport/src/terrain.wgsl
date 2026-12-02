@@ -27,12 +27,12 @@ struct Frame {
     // water_deep.w: 1 to reflect the terrain.
     water_shallow: vec4<f32>,
     water_deep: vec4<f32>,
-    // x: haze strength, y: ripple strength, z: sky occlusion strength,
+    // x: aerosol (haze) density, 1 normal, y: ripple strength, z: sky occlusion strength,
     // w: 1 for light shafts.
     look: vec4<f32>,
     // Valley fog. x: density (0 for none), y: how fast it thins with height
     // (metres), z: the height it starts from (metres). w: strength of the
-    // shadows' blue and the warm bounce light (0 neutral, 1 normal).
+    // warm light bounced from sunlit ground (0 none, 1 normal).
     fog: vec4<f32>,
     // x: 1 when snow_tex holds the snow nodes' cover (the built-in snow line
     // is then off), y: sparkle strength.
@@ -61,6 +61,11 @@ struct Level {
 @group(0) @binding(8) var sky_vis_tex: texture_2d<f32>;
 // Snow cover from Snow and Snowfield nodes: r 0..1.
 @group(0) @binding(9) var snow_tex: texture_2d<f32>;
+// The atmosphere's tables (see atmosphere.wgsl).
+@group(0) @binding(10) var transmittance_tex: texture_2d<f32>;
+@group(0) @binding(11) var multi_tex: texture_2d<f32>;
+@group(0) @binding(12) var sky_view_tex: texture_2d<f32>;
+@group(0) @binding(13) var irradiance_tex: texture_2d<f32>;
 
 fn res() -> f32 { return frame.terrain.x; }
 
@@ -98,58 +103,55 @@ fn terrain_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32)
     return out;
 }
 
-// Sunlight: warmer and dimmer as the sun nears the horizon.
-fn sun_light() -> vec3<f32> {
-    let up = frame.sun_dir.y;
-    let golden = mix(vec3<f32>(2.9, 1.5, 0.75), vec3<f32>(2.9, 2.65, 2.3), smoothstep(0.03, 0.4, up));
-    return golden * smoothstep(-0.02, 0.15, up);
+// ---- light from the atmosphere (atmosphere_common.wgsl) ----
+
+fn aerosols() -> f32 { return frame.look.x; }
+
+// Height above the ground in km, for the atmosphere.
+fn altitude_km(y: f32) -> f32 { return max(y, 0.0) * 0.001; }
+
+// Sunlight that reaches radius `r` (km), shadowed by the planet.
+fn sun_through(r: f32, mu_s: f32) -> vec3<f32> {
+    let t = textureSampleLevel(transmittance_tex, lin, transmittance_uv(r, mu_s), 0.0).rgb;
+    return t * sun_above_horizon(r, mu_s);
 }
 
-// The sky without the sun's disc and glow.
-fn sky_base(dir: vec3<f32>) -> vec3<f32> {
-    let up = clamp(dir.y, -1.0, 1.0);
-    let sun_up = frame.sun_dir.y;
-    let horizon = mix(vec3<f32>(0.95, 0.62, 0.42), vec3<f32>(0.66, 0.76, 0.90), smoothstep(0.0, 0.35, sun_up));
-    let zenith = mix(vec3<f32>(0.16, 0.22, 0.42), vec3<f32>(0.12, 0.30, 0.68), smoothstep(0.0, 0.35, sun_up));
-    var c = mix(horizon, zenith, pow(max(up, 0.0), 0.5));
-    return mix(c, horizon * 0.6, smoothstep(0.0, -0.3, up));
+// Sunlight at height `y` (metres): reddened by the air it came through,
+// and gone once the sun is below that height's horizon. Peaks keep it
+// longest (alpenglow).
+fn sun_light_at(y: f32) -> vec3<f32> {
+    return SUN_ILLUMINANCE * sun_through(PLANET_R + altitude_km(y), frame.sun_dir.y);
 }
 
+// Light the sky (and the distant ground) casts on a surface facing `n`.
+fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let uv = vec2<f32>(atan2(n.z, n.x) / (2.0 * PI) + 0.5, asin(clamp(n.y, -1.0, 1.0)) / PI + 0.5);
+    return SUN_ILLUMINANCE * textureSampleLevel(irradiance_tex, lin, uv, 0.0).rgb;
+}
+
+// The sky along `dir` from the camera, with the sun's disc. Light here is
+// π × radiance, so that lit white ground and the sky compare as in a photo.
 fn sky(dir: vec3<f32>) -> vec3<f32> {
-    let s = max(dot(normalize(dir), frame.sun_dir.xyz), 0.0);
-    let disc = vec3<f32>(1.0, 0.86, 0.65) * mix(vec3<f32>(1.0, 0.7, 0.45), vec3<f32>(1.0), smoothstep(0.03, 0.4, frame.sun_dir.y));
-    return sky_base(dir) + disc * (pow(s, 900.0) * 20.0 + pow(s, 24.0) * 0.25);
+    let d = normalize(dir);
+    let l = textureSampleLevel(sky_view_tex, lin, sky_view_uv(d), 0.0).rgb;
+    var c = PI * SUN_ILLUMINANCE * l;
+    let r = PLANET_R + altitude_km(frame.cam_pos.y);
+    let angle = acos(clamp(dot(d, frame.sun_dir.xyz), -1.0, 1.0));
+    if (angle < SUN_RADIUS * 1.2 && to_ground(r, d.y) < 0.0) {
+        // Limb darkened, and dimmed and reddened by the air in front.
+        let x = clamp(angle / SUN_RADIUS, 0.0, 1.0);
+        let limb = sqrt(max(1.0 - x * x, 0.0)) * 0.6 + 0.4;
+        let edge = smoothstep(1.2, 0.95, angle / SUN_RADIUS);
+        c += SUN_ILLUMINANCE / (SUN_RADIUS * SUN_RADIUS) * limb * edge
+            * textureSampleLevel(transmittance_tex, lin, transmittance_uv(r, d.y), 0.0).rgb;
+    }
+    return c;
 }
 
-// ---- atmosphere: haze everywhere, fog in the valleys ----
+// ---- aerial perspective: the air, and fog in the valleys ----
 
-// Optical depth of a layer whose density is `s0` at height `base` and falls
-// off as exp(−(y − base)/scale), along a straight path of `len` metres
-// between heights `y0` and `y1`. Integrated from the lower end, so it stays
-// finite for steep paths.
-fn layer_depth(y0: f32, y1: f32, len: f32, s0: f32, base: f32, scale: f32) -> f32 {
-    let lo = max(min(y0, y1) - base, 0.0) / scale;
-    let k = abs(y1 - y0) / scale;
-    let along = select((1.0 - exp(-k)) / k, 1.0 - 0.5 * k, k < 1e-3);
-    return s0 * len * exp(-lo) * along;
-}
-
-fn haze_s0() -> f32 { return 0.14 * frame.look.x / max(frame.heights.w, 1.0); }
-fn haze_scale() -> f32 { return max(frame.heights.y * frame.terrain.z, 1.0); }
 fn fog_s0() -> f32 { return frame.fog.x * 4.0 / max(frame.heights.w, 1.0); }
 fn fog_scale() -> f32 { return max(frame.fog.y, 1.0); }
-
-// Light scattered towards the eye along `dir`: sky light from all round,
-// and sunlight, mostly forwards (Henyey-Greenstein, g = 0.55).
-fn scatter_ambient(dir: vec3<f32>) -> vec3<f32> {
-    return sky_base(normalize(vec3<f32>(dir.x, max(dir.y, 0.0) * 0.5 + 0.02, dir.z))) * 0.4;
-}
-fn scatter_sun(dir: vec3<f32>) -> vec3<f32> {
-    let g = 0.55;
-    let c = dot(dir, frame.sun_dir.xyz);
-    let phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
-    return sun_light() * phase * 0.13;
-}
 
 // How sunlit the air is at `p` (metres), from the shadow map's height above
 // which each column sees the sun.
@@ -162,39 +164,49 @@ fn air_lit(p: vec3<f32>) -> f32 {
     return clamp((p.y - lit_above) / (frame.terrain.y * 3.0) + 0.5, 0.0, 1.0);
 }
 
-// `color` seen from `eye` at `p` through the haze and fog. With shafts, the
-// path is marched so the air in shadow stays dark; `jitter` (0..1) offsets
-// the samples per pixel to hide banding.
+// `color` seen from `eye` at `p` (metres) through the air and the valley
+// fog: marched, so the air thins with height and the light it scatters
+// takes the sun's colour there. With shafts, air in the terrain's shadow
+// stays dark; `jitter` (0..1) offsets the samples per pixel to hide banding.
 fn atmosphere(color: vec3<f32>, eye: vec3<f32>, p: vec3<f32>, jitter: f32, shafts: bool) -> vec3<f32> {
     let v = p - eye;
     let len = length(v);
     if (len < 1e-3) { return color; }
     let dir = v / len;
-    let ambient = scatter_ambient(dir);
-    let sun = scatter_sun(dir);
-    let fog_base = frame.fog.z;
-    if (!shafts) {
-        let haze = layer_depth(eye.y, p.y, len, haze_s0(), 0.0, haze_scale());
-        let fog = layer_depth(eye.y, p.y, len, fog_s0(), fog_base, fog_scale());
-        let t = exp(-(haze + fog));
-        // The fog lies low, so take its light from the end of the path.
-        let fog_share = fog / max(haze + fog, 1e-6);
-        let lit = mix(1.0, air_lit(p), fog_share);
-        return color * t + (ambient + sun * lit) * (1.0 - t);
-    }
-    let steps = 24;
-    let ds = len / f32(steps);
-    var transmit = 1.0;
+    let c = dot(dir, frame.sun_dir.xyz);
+    let pr = rayleigh_phase(c);
+    let pm = mie_phase(c);
+    // Fog: Henyey-Greenstein, g = 0.55.
+    let g = 0.55;
+    let pf = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) / (4.0 * PI);
+    let mu_s = frame.sun_dir.y;
+    // Sky light on the fog from all round, per unit of sunlight.
+    let fog_ambient = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) / (2.0 * PI * SUN_ILLUMINANCE);
+    let end_lit = air_lit(p);
+    let steps = select(12, 24, shafts);
+    let ds_m = len / f32(steps);
+    let ds = ds_m * 0.001;
+    var trans = vec3<f32>(1.0);
     var light = vec3<f32>(0.0);
     for (var i = 0; i < steps; i++) {
-        let q = eye + dir * ((f32(i) + jitter) * ds);
-        let sigma = haze_s0() * exp(-max(q.y, 0.0) / haze_scale())
-            + fog_s0() * exp(-max(q.y - fog_base, 0.0) / fog_scale());
-        let step_t = exp(-sigma * ds);
-        light += transmit * (1.0 - step_t) * (ambient + sun * air_lit(q));
-        transmit *= step_t;
+        let q = eye + dir * ((f32(i) + jitter) * ds_m);
+        let h = altitude_km(q.y);
+        let r = PLANET_R + h;
+        let m = medium(h, aerosols());
+        let sun = sun_through(r, mu_s);
+        let ms = textureSampleLevel(multi_tex, lin, vec2<f32>(mu_s * 0.5 + 0.5, h / (TOP_R - PLANET_R)), 0.0).rgb;
+        let lit = select(1.0, air_lit(q), shafts);
+        let fog = fog_s0() * 1000.0 * exp(-max(q.y - frame.fog.z, 0.0) / fog_scale());
+        let s = (m.rayleigh * pr + vec3<f32>(m.mie * pm)) * sun * lit
+            + (m.rayleigh + vec3<f32>(m.mie)) * ms
+            + fog * (pf * sun * select(end_lit, lit, shafts) + fog_ambient);
+        let extinction = m.extinction + vec3<f32>(fog);
+        let step_t = exp(-extinction * ds);
+        let integral = select((vec3<f32>(1.0) - step_t) / extinction, vec3<f32>(ds), extinction < vec3<f32>(1e-7));
+        light += trans * s * integral;
+        trans *= step_t;
     }
-    return color * transmit + light;
+    return color * trans + light * PI * SUN_ILLUMINANCE;
 }
 
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
@@ -333,19 +345,17 @@ fn shade_ground(t: vec2<f32>, world_y: f32, mip: f32) -> Ground {
     // Valleys and the foot of big slopes see less of the sky.
     let open_sky = mix(1.0, mix(0.3, 1.0, textureSampleLevel(sky_vis_tex, lin, uv, 0.0).r), frame.look.z);
     g.cavity = cavity;
-    // Hemisphere sky light, dimmer in hollows. Bright enough that slopes
-    // facing away from the sun read as blue rather than black (sun to sky
-    // about 5:1); shadows take its colour.
+    // Sky light by the surface's facing, dimmer in hollows: blue at noon,
+    // violet at dusk; shadows take its colour.
     let tint = frame.fog.w;
-    let sky_up = mix(vec3<f32>(0.42, 0.48, 0.62), vec3<f32>(0.32, 0.46, 0.80), min(tint, 1.0));
-    g.sky_light = mix(vec3<f32>(0.26, 0.25, 0.23), sky_up, n.y * 0.5 + 0.5);
-    g.sun_color = sun_light();
+    g.sky_light = sky_irradiance(n);
+    g.sun_color = sun_light_at(world_y);
     // Bounce: sunlit ground around lights the slopes facing it, warm from
     // the sun and the ground's own colour; none on level ground.
     let bounce = g.sun_color * albedo * max(frame.sun_dir.y, 0.0) * (0.5 - 0.5 * n.y) * 0.8 * tint;
     g.color = albedo
         * (g.sun_color * sun * mix(1.0, cavity, 0.3)
-            + (g.sky_light * (0.75 + 0.25 * n.y) * open_sky + bounce) * cavity);
+            + (g.sky_light * open_sky + bounce) * cavity);
     return g;
 }
 

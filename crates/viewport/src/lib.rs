@@ -11,6 +11,7 @@
 //! same device ([`Viewport::set_heightfield_from_buffer`]), e.g. a result of
 //! `terrain-wgpu`, with no CPU round trip.
 
+mod atmosphere;
 pub mod clipmap;
 
 pub use glam;
@@ -119,6 +120,9 @@ pub enum Material {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lighting {
     pub sun_azimuth_deg: f32,
+    /// Above the horizon; a few degrees below gives twilight, with the
+    /// last sunlight on the peaks. The sky, sunlight, haze and the light
+    /// in shadows all follow from it through a physical atmosphere.
     pub sun_elevation_deg: f32,
     pub vertical_exaggeration: f32,
     pub shadows: bool,
@@ -138,7 +142,8 @@ pub struct Lighting {
     pub ripples: f32,
     /// Darkening of valleys that see little sky, 0..1.
     pub sky_occlusion: f32,
-    /// Aerial haze: 0 for none, 1 normal.
+    /// Aerosols (dust and moisture) in the air: 0 for none, 1 normal (an
+    /// average day on Earth), more for a hazy one.
     pub haze: f32,
     /// Fog that settles in the valleys: 0 for none, 1 normal.
     pub fog: f32,
@@ -147,8 +152,8 @@ pub struct Lighting {
     /// Sunlight through the haze and fog shadowed by the terrain (a ray
     /// march per pixel).
     pub light_shafts: bool,
-    /// Blue shadows and warm light bounced from sunlit ground: 0 for
-    /// neutral grey shadows, 1 normal, up to about 2.
+    /// Warm light bounced from sunlit ground onto slopes facing it: 0 for
+    /// none, 1 normal, up to about 2.
     pub bounce: f32,
     /// Sparkles on snow from the snow nodes: 0 for none, 1 normal.
     pub sparkle: f32,
@@ -292,6 +297,7 @@ pub struct Viewport {
     /// Snow cover (see [`Viewport::set_snow`]).
     snow: Option<wgpu::TextureView>,
     pack_pipeline: wgpu::ComputePipeline,
+    atmosphere: atmosphere::Atmosphere,
 }
 
 /// Erosion masks on the GPU, each `res` × `res` `f32`s in 0..1 (see
@@ -321,7 +327,14 @@ impl Viewport {
     /// A viewport rendering to targets of `format` on `device`, which must
     /// support [`REQUIRED_FEATURES`].
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let render_module = device.create_shader_module(wgpu::include_wgsl!("terrain.wgsl"));
+        // The terrain shader reads the atmosphere's tables, so it shares its
+        // functions.
+        let render_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("terrain"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}\n{}", include_str!("atmosphere_common.wgsl"), include_str!("terrain.wgsl")).into(),
+            ),
+        });
         let compute_module = device.create_shader_module(wgpu::include_wgsl!("compute.wgsl"));
 
         let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -370,6 +383,10 @@ impl Viewport {
                 texture_entry(7),
                 texture_entry(8),
                 texture_entry(9),
+                texture_entry(10),
+                texture_entry(11),
+                texture_entry(12),
+                texture_entry(13),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -442,6 +459,13 @@ impl Viewport {
             })
             .create_view(&Default::default());
 
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         Self {
             device: device.clone(),
             queue: queue.clone(),
@@ -461,13 +485,8 @@ impl Viewport {
             ),
             shadow_buffer: buffer("shadow params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
             sky_buffer: buffer("sky params", size_of::<ShadowParams>() as u64, wgpu::BufferUsages::UNIFORM),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("linear"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                ..Default::default()
-            }),
+            atmosphere: atmosphere::Atmosphere::new(device, &sampler),
+            sampler,
             blank,
             depth: None,
             terrain: None,
@@ -869,6 +888,19 @@ impl Viewport {
                     binding: 9,
                     resource: wgpu::BindingResource::TextureView(self.snow.as_ref().unwrap_or(&self.blank)),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&self.atmosphere.transmittance),
+                },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&self.atmosphere.multi) },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&self.atmosphere.sky_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&self.atmosphere.irradiance),
+                },
             ],
         })
     }
@@ -926,6 +958,7 @@ impl Viewport {
         };
         let view_proj = proj * view;
         let sun = lighting.sun_dir();
+        self.atmosphere.update(&self.queue, encoder, sun, eye.y, lighting.haze.max(0.0));
 
         let Some(terrain) = &mut self.terrain else {
             // Sky only.
