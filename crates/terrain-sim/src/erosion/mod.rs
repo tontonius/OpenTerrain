@@ -6,6 +6,7 @@ pub mod hardness;
 pub mod hydraulic;
 pub mod multiscale;
 pub mod sediments;
+pub mod stream;
 pub mod thermal;
 pub mod transport;
 

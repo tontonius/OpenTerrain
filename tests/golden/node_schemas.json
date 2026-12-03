@@ -5421,6 +5421,183 @@
     },
     "type_version": 1
   },
+  "simulate.stream": {
+    "inputs": {
+      "in": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      }
+    },
+    "outputs": {
+      "deposition": {
+        "optional": false,
+        "type": "mask"
+      },
+      "flow": {
+        "optional": false,
+        "type": "mask"
+      },
+      "height": {
+        "optional": false,
+        "type": "heightfield"
+      },
+      "sediment": {
+        "optional": false,
+        "type": "mask"
+      },
+      "wear": {
+        "optional": false,
+        "type": "mask"
+      }
+    },
+    "params": {
+      "area_exp": {
+        "default": 0.45,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.8,
+        "min": 0.05
+      },
+      "cliff_deg": {
+        "default": 47.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 89.0,
+        "min": 0.0
+      },
+      "debris": {
+        "default": 200.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 0.0
+      },
+      "deposition": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      },
+      "deposition_deg": {
+        "default": 16.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 60.0,
+        "min": 0.0
+      },
+      "detail_m": {
+        "default": 4.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1000.0,
+        "min": 1.0
+      },
+      "downcutting": {
+        "default": 0.3,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.01
+      },
+      "erosion_scale_m": {
+        "default": 1280.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 50000.0,
+        "min": 20.0
+      },
+      "lake_fill": {
+        "default": 1.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "routing": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 3.0,
+        "min": 0.1
+      },
+      "sediment_deg": {
+        "default": 12.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 60.0,
+        "min": 1.0
+      },
+      "sediment_erodibility": {
+        "default": 2.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 10.0,
+        "min": 0.1
+      },
+      "seed": {
+        "default": 0,
+        "drivable": false,
+        "kind": "int",
+        "max": 999999,
+        "min": 0
+      },
+      "share_ratio": {
+        "default": 0.6,
+        "drivable": false,
+        "kind": "float",
+        "max": 0.95,
+        "min": 0.1
+      },
+      "smoothing": {
+        "default": 0.1,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "steps": {
+        "default": 3,
+        "drivable": false,
+        "kind": "int",
+        "max": 20,
+        "min": 1
+      },
+      "strength": {
+        "default": 0.25,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      },
+      "talus_deg": {
+        "default": 17.4,
+        "drivable": false,
+        "kind": "float",
+        "max": 80.0,
+        "min": 1.0
+      },
+      "thermal": {
+        "default": 0.05,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "warp": {
+        "default": 0.2,
+        "drivable": false,
+        "kind": "float",
+        "max": 2.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "simulate.thermal": {
     "inputs": {
       "hardness": {

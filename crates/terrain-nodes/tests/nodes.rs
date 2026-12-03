@@ -100,6 +100,11 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         // are a larger share of the change. Making erosion independent of
         // cell size (ROADMAP M4) should bring this down.
         "simulate.multiscale" => (0.005, 0.11),
+        // Stream Erosion's preview runs the Detail size pyramid's coarse
+        // levels only; the fine levels it leaves out cut the gullies, and
+        // random receivers pick other cells on a coarser grid (mean 0.0039,
+        // p99 0.096 at 513² vs 2049²).
+        "simulate.stream" => (0.005, 0.11),
         // Massif and Peak run Multiscale lightly on top of the shape, so a
         // preview's valleys shift by a cell here and there (p99 0.016).
         "terrain.mountain" => (0.002, 0.025),

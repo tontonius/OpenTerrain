@@ -5,6 +5,7 @@ mod hardness;
 mod hydraulic;
 mod multiscale;
 mod sediments;
+mod stream;
 mod thermal;
 mod transport;
 
@@ -14,6 +15,7 @@ pub use hydraulic::Hydraulic;
 pub use multiscale::Multiscale;
 pub(crate) use multiscale::run_gpu as multiscale_gpu;
 pub use sediments::Sediments;
+pub use stream::Stream;
 pub use thermal::Thermal;
 pub use transport::Transport;
 
