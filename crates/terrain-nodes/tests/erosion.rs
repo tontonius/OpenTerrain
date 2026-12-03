@@ -360,6 +360,7 @@ fn erosion_masks_export_as_linear_16_bit_png_and_float_exr() {
                 resolution: 33,
                 folder: &folder,
                 formats: &[ExportFormat::Png16, ExportFormat::Exr32],
+                name: None,
             },
             &EvalOptions::default(),
         )

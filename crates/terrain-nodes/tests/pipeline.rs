@@ -277,6 +277,7 @@ fn export_writes_valid_deterministic_files() {
                 resolution: 129,
                 folder: &folder,
                 formats: &[ExportFormat::Exr32, ExportFormat::Png16],
+                name: None,
             },
             &EvalOptions::default(),
         )

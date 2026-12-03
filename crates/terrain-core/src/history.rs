@@ -26,6 +26,7 @@ pub struct EditState {
     pub world: World,
     pub graph: Graph,
     pub exports: Vec<ExportSpec>,
+    pub terrain: Option<String>,
     pub water_appearance: WaterAppearance,
     pub custom_nodes: BTreeMap<String, CustomNodeDef>,
 }
@@ -36,6 +37,7 @@ impl EditState {
             world: project.world.clone(),
             graph: project.graph.clone(),
             exports: project.exports.clone(),
+            terrain: project.terrain.clone(),
             water_appearance: project.water_appearance,
             custom_nodes: project.custom_nodes.clone(),
         }
@@ -45,6 +47,7 @@ impl EditState {
         project.world = self.world;
         project.graph = self.graph;
         project.exports = self.exports;
+        project.terrain = self.terrain;
         project.water_appearance = self.water_appearance;
         project.custom_nodes = self.custom_nodes;
     }

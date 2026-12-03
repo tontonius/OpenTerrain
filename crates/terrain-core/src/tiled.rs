@@ -501,7 +501,8 @@ impl Streams {
             if !(matches!(
                 port.ty,
                 PortType::Heightfield | PortType::Mask | PortType::ScalarField
-            ) || port.ty == PortType::PointSet && p.step.kind.canonical_world_pass())
+            ) || matches!(port.ty, PortType::ColorMap | PortType::PointSet)
+                && p.step.kind.canonical_world_pass())
             {
                 return Err(CoreError::Project(format!(
                     "node {id}: its {} input can't be used in a tiled build",

@@ -16,7 +16,7 @@ use crate::eval::{EvalOptions, evaluate_node};
 use crate::grid::{ColorGrid, Grid, GridSpec};
 use crate::node::{NodeRegistry, PortType, Value};
 use crate::points::PointSet;
-use crate::project::{FileTiles, Project};
+use crate::project::{ExportSpec, FileTiles, Project};
 use crate::tiled::{TILED_ABOVE, evaluate_tiled};
 use crate::world::World;
 use terrain_field::{FieldUnit, ScalarGrid};
@@ -33,6 +33,9 @@ pub enum ExportFormat {
     /// Greyscale PNG, 8 bits, remapped like [`ExportFormat::Png16`] to 0..255.
     /// For masks and colour maps engines load directly.
     Png8,
+    /// Raw 16-bit little-endian samples with no header, remapped like
+    /// [`ExportFormat::Png16`]. The heightmap format Unity's terrain imports.
+    R16,
     /// Point sets as CSV: `x,y,z,rotation_deg,scale,species` per row.
     Csv,
     /// Point sets as JSON (same columns as CSV).
@@ -48,6 +51,7 @@ impl ExportFormat {
             "exr32" | "exr" => Some(Self::Exr32),
             "png16" | "png" => Some(Self::Png16),
             "png8" => Some(Self::Png8),
+            "r16" | "raw" => Some(Self::R16),
             "csv" => Some(Self::Csv),
             "json" => Some(Self::Json),
             "csv_attributed" => Some(Self::CsvAttributed),
@@ -61,6 +65,7 @@ impl ExportFormat {
             Self::Exr32 => "exr32",
             Self::Png16 => "png16",
             Self::Png8 => "png8",
+            Self::R16 => "r16",
             Self::Csv => "csv",
             Self::Json => "json",
             Self::CsvAttributed => "csv_attributed",
@@ -72,6 +77,9 @@ impl ExportFormat {
     /// Whether this format can hold data of type `ty`: images for grids,
     /// CSV and JSON for point sets.
     pub fn supports(self, ty: PortType) -> bool {
+        if self == Self::R16 && ty == PortType::ColorMap {
+            return false;
+        }
         matches!(
             self,
             Self::Csv | Self::Json | Self::CsvAttributed | Self::JsonAttributed | Self::ExrPoints
@@ -84,6 +92,7 @@ impl ExportFormat {
             Self::Exr32 => "exr",
             Self::Png16 => "png",
             Self::Png8 => "8bit.png",
+            Self::R16 => "r16",
             Self::Csv => "csv",
             Self::Json => "json",
             Self::CsvAttributed => "plants.csv",
@@ -304,7 +313,8 @@ pub fn write_value_controlled(
             ExportFormat::Exr32 => write_exr32_rgba(color, path)?,
             ExportFormat::Png16 => write_png_rgba(color, true, path)?,
             ExportFormat::Png8 => write_png_rgba(color, false, path)?,
-            ExportFormat::Csv
+            ExportFormat::R16
+            | ExportFormat::Csv
             | ExportFormat::Json
             | ExportFormat::CsvAttributed
             | ExportFormat::JsonAttributed
@@ -321,6 +331,7 @@ pub fn write_value_controlled(
             ExportFormat::Exr32 => write_exr32(grid, path)?,
             ExportFormat::Png16 => write_png16(&normalised(), path)?,
             ExportFormat::Png8 => write_png8(&normalised(), path)?,
+            ExportFormat::R16 => write_r16(&normalised(), path)?,
             ExportFormat::Csv
             | ExportFormat::Json
             | ExportFormat::CsvAttributed
@@ -353,7 +364,7 @@ fn encoding(format: ExportFormat, ty: PortType, unit: Option<FieldUnit>) -> Stri
         let unit = unit.expect("scalar field has a unit");
         return match format {
             ExportFormat::Exr32 => format!("raw {}", unit.label()),
-            ExportFormat::Png16 | ExportFormat::Png8 => {
+            ExportFormat::Png16 | ExportFormat::Png8 | ExportFormat::R16 => {
                 let [lo, hi] = unit.preview_range();
                 format!(
                     "normalized {} in fixed range {lo}..{hi}; out of range clipped",
@@ -377,6 +388,10 @@ fn encoding(format: ExportFormat, ty: PortType, unit: Option<FieldUnit>) -> Stri
         (ExportFormat::Png8, PortType::Heightfield) => "0..255 = height_range_m min..max",
         (ExportFormat::Png8, PortType::Mask) => "0..255 = 0..1",
         (ExportFormat::Png8, PortType::ColorMap) => "RGBA, sRGB, 0..255 = 0..1",
+        (ExportFormat::R16, PortType::Heightfield) => {
+            "u16 little-endian, 0..65535 = height_range_m min..max"
+        }
+        (ExportFormat::R16, PortType::Mask) => "u16 little-endian, 0..65535 = 0..1",
         (_, PortType::PointSet) => POINTS_ENCODING,
         _ => unreachable!("checked by ExportFormat::supports"),
     }
@@ -410,6 +425,18 @@ pub fn write_exr32(grid: &Grid, path: &Path) -> Result<()> {
         .non_parallel()
         .to_file(path)
         .map_err(|e| CoreError::Image(e.to_string()))
+}
+
+/// Write raw 16-bit little-endian samples from 0..1 values (clamped), row
+/// 0 first, with no header.
+pub fn write_r16(normalised: &Grid, path: &Path) -> Result<()> {
+    let bytes: Vec<u8> = normalised
+        .data
+        .iter()
+        .flat_map(|&v| ((v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16).to_le_bytes())
+        .collect();
+    std::fs::write(path, bytes)?;
+    Ok(())
 }
 
 /// Write a 16-bit greyscale PNG from 0..1 values (clamped).
@@ -502,6 +529,86 @@ pub fn write_exr32_rgba(color: &ColorGrid, path: &Path) -> Result<()> {
         .map_err(|e| CoreError::Image(e.to_string()))
 }
 
+/// A file name typed by the user, made safe: path separators and control
+/// characters become `_`, case and spaces are kept.
+pub fn sanitise_file_name(name: &str) -> String {
+    let s: String = name
+        .trim()
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c })
+        .collect();
+    let s = s.trim_start_matches('.').to_string();
+    if s.is_empty() { "export".into() } else { s }
+}
+
+/// What an export was set up for. A preset picks the format and the build
+/// sizes the engine imports without resampling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportPreset {
+    /// Unreal Engine Landscape: a 16-bit PNG at one of the recommended
+    /// landscape sizes.
+    Unreal,
+    /// Unity Terrain: raw 16-bit (R16) at 2^n + 1 samples.
+    Unity,
+}
+
+impl ExportPreset {
+    pub const ALL: [Self; 2] = [Self::Unreal, Self::Unity];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "unreal" => Some(Self::Unreal),
+            "unity" => Some(Self::Unity),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Unreal => "unreal",
+            Self::Unity => "unity",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unreal => "Unreal Landscape",
+            Self::Unity => "Unity Terrain",
+        }
+    }
+
+    /// The format a heightfield is written in for this engine.
+    pub fn format(self) -> ExportFormat {
+        match self {
+            Self::Unreal => ExportFormat::Png16,
+            Self::Unity => ExportFormat::R16,
+        }
+    }
+
+    /// Build sizes the engine takes as they are: Unreal's recommended
+    /// landscape sizes, and Unity's 2^n + 1 up to its 4097 limit.
+    pub fn sizes(self) -> &'static [u32] {
+        match self {
+            Self::Unreal => &[127, 253, 505, 1009, 2017, 4033, 8129],
+            Self::Unity => &[33, 65, 129, 257, 513, 1025, 2049, 4097],
+        }
+    }
+
+    /// Whether a build of `resolution` samples imports without resampling.
+    pub fn fits(self, resolution: u32) -> bool {
+        self.sizes().contains(&resolution)
+    }
+
+    /// The size nearest `resolution` that [`fits`](Self::fits).
+    pub fn nearest(self, resolution: u32) -> u32 {
+        *self
+            .sizes()
+            .iter()
+            .min_by_key(|&&s| s.abs_diff(resolution))
+            .expect("every preset has sizes")
+    }
+}
+
 /// Make a string safe for use in a file name.
 pub fn sanitise(name: &str) -> String {
     let s: String = name
@@ -525,7 +632,13 @@ pub struct ExportRequest<'a> {
     /// Output folder; relative paths are resolved against `EvalOptions::base_dir`.
     pub folder: &'a Path,
     pub formats: &'a [ExportFormat],
+    /// File name without the extension; `None` names it after the output.
+    pub name: Option<&'a str>,
 }
+
+/// An output to build and the files to write from it: each a format and,
+/// optionally, a file name without the extension.
+type Output = (String, String, Vec<(ExportFormat, Option<String>)>);
 
 /// File name without extension: `{node}_{output}_{res}`, e.g. `fbm-n_0003_out_2048`.
 fn output_basename(
@@ -566,7 +679,8 @@ pub fn export_node(
     req: &ExportRequest,
     opts: &EvalOptions,
 ) -> Result<Vec<PathBuf>> {
-    let outputs = [(req.node.to_string(), req.port.to_string(), req.formats.to_vec())];
+    let files = req.formats.iter().map(|&f| (f, req.name.map(str::to_string))).collect();
+    let outputs = [(req.node.to_string(), req.port.to_string(), files)];
     write_outputs(
         project,
         registry,
@@ -589,9 +703,21 @@ pub fn build_marked(
     folder: &Path,
     opts: &EvalOptions,
 ) -> Result<Vec<PathBuf>> {
+    build_exports(project, registry, &project.exports, resolution, folder, opts)
+}
+
+/// Build `exports` (some or all of the project's) like [`build_marked`].
+pub fn build_exports(
+    project: &Project,
+    registry: &NodeRegistry,
+    exports: &[ExportSpec],
+    resolution: u32,
+    folder: &Path,
+    opts: &EvalOptions,
+) -> Result<Vec<PathBuf>> {
     // Group formats by output, keeping the (sorted) mark order.
-    let mut outputs: Vec<(String, String, Vec<ExportFormat>)> = Vec::new();
-    for e in &project.exports {
+    let mut outputs: Vec<Output> = Vec::new();
+    for e in exports {
         let Some(format) = ExportFormat::parse(&e.format) else {
             return Err(CoreError::Project(format!(
                 "unknown export format '{}'",
@@ -599,8 +725,8 @@ pub fn build_marked(
             )));
         };
         match outputs.iter_mut().find(|o| o.0 == e.node && o.1 == e.port) {
-            Some(o) => o.2.push(format),
-            None => outputs.push((e.node.clone(), e.port.clone(), vec![format])),
+            Some(o) => o.2.push((format, e.name.clone())),
+            None => outputs.push((e.node.clone(), e.port.clone(), vec![(format, e.name.clone())])),
         }
     }
     if outputs.is_empty() {
@@ -699,7 +825,11 @@ impl Built {
                         ExportFormat::Exr32 => write_exr_streamed(image, r, path)?,
                         ExportFormat::Png16 => write_png_streamed(image, r, true, &map, path)?,
                         ExportFormat::Png8 => write_png_streamed(image, r, false, &map, path)?,
-                        ExportFormat::Csv
+                        ExportFormat::R16 if image.channels == 1 => {
+                            crate::assemble::write_r16_streamed(image, r, &map, path)?
+                        }
+                        ExportFormat::R16
+                        | ExportFormat::Csv
                         | ExportFormat::Json
                         | ExportFormat::CsvAttributed
                         | ExportFormat::JsonAttributed
@@ -764,7 +894,7 @@ fn min_max_of(image: &RawImage, rect: Rect) -> Result<(f32, f32)> {
 fn build_values(
     project: &Project,
     registry: &NodeRegistry,
-    outputs: &[(String, String, Vec<ExportFormat>)],
+    outputs: &[Output],
     full: GridSpec,
     folder: &Path,
     opts: &EvalOptions,
@@ -878,7 +1008,7 @@ const MIN_TILE_SIZE: u32 = 64;
 fn write_outputs(
     project: &Project,
     registry: &NodeRegistry,
-    outputs: &[(String, String, Vec<ExportFormat>)],
+    outputs: &[Output],
     resolution: u32,
     folder: &Path,
     tiles: Option<&FileTiles>,
@@ -895,7 +1025,7 @@ fn write_outputs(
             .and_then(|s| s.output(port))
             .map(|o| o.ty);
         if let Some(ty) = ty
-            && let Some(f) = formats.iter().find(|f| !f.supports(ty))
+            && let Some((f, _)) = formats.iter().find(|(f, _)| !f.supports(ty))
         {
             return Err(CoreError::Project(format!(
                 "{node}.{port} is a {} and can't be exported as {}",
@@ -912,6 +1042,21 @@ fn write_outputs(
         ));
     }
 
+    // Two exports writing the same file would overwrite each other.
+    let mut names = std::collections::BTreeSet::new();
+    for (node, port, formats) in outputs {
+        let automatic = output_basename(project, registry, node, port, resolution);
+        for (format, name) in formats {
+            let base = name.as_deref().map(sanitise_file_name).unwrap_or_else(|| automatic.clone());
+            let file = format!("{base}.{}", format.extension());
+            if !names.insert(file.clone()) {
+                return Err(CoreError::Project(format!(
+                    "two exports would both write {file}: give one of them another name"
+                )));
+            }
+        }
+    }
+
     // Evaluate everything before writing anything, so a failure leaves no
     // half-finished build behind.
     // Custom nodes are computed as the nodes inside them; files keep the
@@ -921,7 +1066,7 @@ fn write_outputs(
         graph: flat.graph.clone(),
         ..project.clone()
     };
-    let resolved: Vec<(String, String, Vec<ExportFormat>)> = outputs
+    let resolved: Vec<Output> = outputs
         .iter()
         .map(|(node, port, formats)| {
             let (n, p) = flat.resolve(node, port);
@@ -961,8 +1106,10 @@ fn write_outputs(
             .graph
             .node(&resolved_node)
             .map_or_else(Default::default, crate::instances::InstanceSettings::from_node);
-        let base = output_basename(project, registry, node, port, resolution);
-        for &format in formats {
+        let automatic = output_basename(project, registry, node, port, resolution);
+        for (format, name) in formats {
+            let format = *format;
+            let base = name.as_deref().map(sanitise_file_name).unwrap_or_else(|| automatic.clone());
             let written_count = std::sync::atomic::AtomicUsize::new(files.len());
             let writing_progress = |v: f32| {
                 if let Some(report) = opts.progress {

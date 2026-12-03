@@ -15,6 +15,7 @@ pub mod error;
 pub mod eval;
 pub mod export;
 pub mod gpu;
+pub mod graph_fragment;
 pub mod graph;
 pub mod history;
 pub mod import;
@@ -40,6 +41,7 @@ pub use error::CoreError;
 pub use eval::{EvalOptions, evaluate_node};
 pub use gpu::{Gpu, GpuBuffer, GpuDevice, GpuField, GpuGrid, GpuStats, Kernel, Params};
 pub use graph::{Frame, Graph, Link, NodeId, NodeInstance, Tab};
+pub use graph_fragment::GraphFragment;
 pub use grid::{ColorGrid, Grid, GridSpec};
 pub use history::{EditState, History};
 pub use node::{

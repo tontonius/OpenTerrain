@@ -76,20 +76,25 @@ pub fn junction_type(ty: crate::node::PortType, unit: Option<crate::FieldUnit>) 
 const PORTAL_STEP: f32 = 140.0;
 
 /// One node placed in the graph.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeInstance {
     pub id: NodeId,
+    #[serde(rename = "type")]
     pub type_id: String,
     pub type_version: u32,
     /// Position in the graph editor (editor units).
     pub pos: [f32; 2],
     /// Only parameters that differ from the default need to be present.
+    #[serde(default)]
     pub params: BTreeMap<String, ParamValue>,
     /// Optional species metadata, ignored by node evaluation.
+    #[serde(default, skip_serializing_if = "crate::species::SpeciesTraits::is_empty")]
     pub species_traits: crate::species::SpeciesTraits,
     /// Drivable parameters shown as input ports (see `ParamDef::drivable`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub exposed: BTreeSet<String>,
     /// Editor tab the node is shown in.
+    #[serde(default, skip_serializing_if = "Tab::is_terrain")]
     pub tab: Tab,
 }
 
@@ -514,6 +519,27 @@ impl Graph {
         to: &str,
         to_port: &str,
     ) -> Result<()> {
+        self.validate_link_ports(registry, from, from_port, to, to_port)?;
+        if from == to || self.upstream(from).contains(to) {
+            return Err(CoreError::Cycle);
+        }
+        self.links.retain(|l| !(l.to.0 == to && l.to.1 == to_port));
+        self.links.push(Link {
+            from: (from.into(), from_port.into()),
+            to: (to.into(), to_port.into()),
+        });
+        self.links.sort();
+        Ok(())
+    }
+
+    pub(crate) fn validate_link_ports(
+        &self,
+        registry: &NodeRegistry,
+        from: &str,
+        from_port: &str,
+        to: &str,
+        to_port: &str,
+    ) -> Result<()> {
         let describe = || (format!("{from}.{from_port}"), format!("{to}.{to_port}"));
         let from_node = self
             .nodes
@@ -551,15 +577,6 @@ impl Graph {
                 ),
             });
         }
-        if from == to || self.upstream(from).contains(to) {
-            return Err(CoreError::Cycle);
-        }
-        self.links.retain(|l| !(l.to.0 == to && l.to.1 == to_port));
-        self.links.push(Link {
-            from: (from.into(), from_port.into()),
-            to: (to.into(), to_port.into()),
-        });
-        self.links.sort();
         Ok(())
     }
 

@@ -31,11 +31,7 @@ fn f(v: f64) -> ParamValue {
 
 fn export(p: &mut Project, node: &str, ports: &[&str]) {
     for port in ports {
-        p.exports.push(ExportSpec {
-            node: node.into(),
-            port: (*port).into(),
-            format: if *port == "height" { "png16" } else { "png8" }.into(),
-        });
+        p.exports.push(ExportSpec::new(node, port, if *port == "height" { "png16" } else { "png8" }));
     }
 }
 

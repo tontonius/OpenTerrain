@@ -208,6 +208,37 @@ pub fn write_exr_streamed(src: &RawImage, rect: Rect, path: &Path) -> Result<()>
     written.map_err(|e| CoreError::Image(e.to_string()))
 }
 
+/// Write `rect` of a one-channel `src` as raw 16-bit little-endian samples
+/// (see `ExportFormat::R16`), a band at a time, mapping each value with `map`
+/// to 0..1 first.
+pub fn write_r16_streamed(
+    src: &RawImage,
+    rect: Rect,
+    map: &(dyn Fn(f32) -> f32 + Sync),
+    path: &Path,
+) -> Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    let mut y = 0;
+    let mut bytes = Vec::new();
+    while y < rect.h {
+        let h = BAND_ROWS.min(rect.h - y);
+        let data = src.read(Rect {
+            x0: rect.x0,
+            y0: rect.y0 + y,
+            w: rect.w,
+            h,
+        })?;
+        bytes.clear();
+        for v in data {
+            bytes.extend(((map(v).clamp(0.0, 1.0) * 65535.0 + 0.5) as u16).to_le_bytes());
+        }
+        out.write_all(&bytes)?;
+        y += h;
+    }
+    out.flush()?;
+    Ok(())
+}
+
 /// Write `rect` of `src` as a greyscale (one channel) or RGBA (four) PNG of
 /// 16 or 8 bits, a band of rows at a time. `map` turns a stored value into
 /// 0..1 (clamped after).

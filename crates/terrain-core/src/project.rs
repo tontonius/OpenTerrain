@@ -17,9 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::custom::{CustomNodeDef, is_custom, registry_with};
 use crate::error::{CoreError, Result};
-use crate::graph::{Frame, Graph, Link, NodeInstance, Tab};
+use crate::graph::{Frame, Graph, Link, NodeInstance};
 use crate::node::NodeRegistry;
-use crate::params::ParamValue;
 use crate::preview::ProjectPreview;
 use crate::water::WaterAppearance;
 use crate::world::World;
@@ -83,6 +82,28 @@ pub struct ExportSpec {
     pub node: String,
     pub port: String,
     pub format: String,
+    /// File name to write, without the extension; `None` names the file
+    /// after the node and output (see `export::output_basename`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The engine the export was set up for (an
+    /// [`ExportPreset`](crate::export::ExportPreset) key such as "unreal"),
+    /// which chose its format and checks the build size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+}
+
+impl ExportSpec {
+    /// `node.port` written as `format`, named automatically.
+    pub fn new(node: &str, port: &str, format: &str) -> Self {
+        Self {
+            node: node.into(),
+            port: port.into(),
+            format: format.into(),
+            name: None,
+            preset: None,
+        }
+    }
 }
 
 /// Build settings.
@@ -137,6 +158,9 @@ pub struct Project {
     pub world: World,
     pub graph: Graph,
     pub exports: Vec<ExportSpec>,
+    /// The node marked as the finished terrain, whose heightfield exports
+    /// follow it; `None` lets [`Project::terrain_node`] pick one.
+    pub terrain: Option<String>,
     pub build: BuildSettings,
     pub water_appearance: WaterAppearance,
     /// Editor state (viewed node, camera, ...). Opaque to the engine.
@@ -153,6 +177,93 @@ impl Project {
     pub fn remove_node(&mut self, id: &str) -> Result<()> {
         self.graph.remove_node(id)?;
         self.exports.retain(|e| e.node != id);
+        if self.terrain.as_deref() == Some(id) {
+            self.terrain = None;
+        }
+        Ok(())
+    }
+
+    /// The first heightfield output of `node`, if it has one.
+    pub fn heightfield_output(&self, registry: &NodeRegistry, node: &str) -> Option<String> {
+        let registry = self.registry(registry);
+        let schema = registry.schema(&self.graph.node(node)?.type_id)?;
+        schema
+            .outputs
+            .iter()
+            .find(|o| o.ty == crate::node::PortType::Heightfield)
+            .map(|o| o.key.clone())
+    }
+
+    /// The finished terrain: the marked node if it still exists, otherwise
+    /// the end of the chain, a node whose heightfield no other heightfield
+    /// node is made from (masks and colours built on it don't count).
+    /// When several qualify, one already exported wins, then the one with
+    /// the most nodes upstream (the main chain rather than a side branch).
+    pub fn terrain_node(&self, registry: &NodeRegistry) -> Option<String> {
+        if let Some(node) = &self.terrain
+            && self.graph.node(node).is_some()
+        {
+            return Some(node.clone());
+        }
+        let mut best: Option<(bool, usize, String)> = None;
+        for node in self.graph.nodes() {
+            let Some(port) = self.heightfield_output(registry, &node.id) else { continue };
+            // Masks, colours and other analysis can read it; a node that
+            // makes a heightfield from it carries the terrain on.
+            let carried_on = self.graph.links().iter().any(|l| {
+                l.from.0 == node.id
+                    && l.from.1 == port
+                    && self.heightfield_output(registry, &l.to.0).is_some()
+            });
+            if carried_on {
+                continue;
+            }
+            let exported = self.exports.iter().any(|e| e.node == node.id);
+            let rank = (exported, self.upstream_count(&node.id), node.id.clone());
+            if best.as_ref().is_none_or(|b| (rank.0, rank.1) > (b.0, b.1)) {
+                best = Some(rank);
+            }
+        }
+        best.map(|(_, _, id)| id)
+    }
+
+    fn upstream_count(&self, node: &str) -> usize {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![node.to_string()];
+        while let Some(id) = stack.pop() {
+            for link in self.graph.links().iter().filter(|l| l.to.0 == id) {
+                if seen.insert(link.from.0.clone()) {
+                    stack.push(link.from.0.clone());
+                }
+            }
+        }
+        seen.len()
+    }
+
+    /// Mark `node` as the finished terrain (`None` goes back to picking it
+    /// automatically). Exports of the previous terrain's heightfield move to
+    /// the new one's, so they keep following the terrain.
+    pub fn set_terrain(&mut self, registry: &NodeRegistry, node: Option<&str>) -> Result<()> {
+        let new_port = match node {
+            Some(id) => Some(
+                self.heightfield_output(registry, id)
+                    .ok_or_else(|| CoreError::Project(format!("{id} has no heightfield output")))?,
+            ),
+            None => None,
+        };
+        let old = self.terrain_node(registry);
+        let old_port = old.as_deref().and_then(|id| self.heightfield_output(registry, id));
+        if let (Some(old), Some(old_port), Some(new), Some(new_port)) = (&old, &old_port, node, &new_port)
+            && old != new
+        {
+            for e in self.exports.iter_mut().filter(|e| &e.node == old && &e.port == old_port) {
+                e.node = new.into();
+                e.port = new_port.clone();
+            }
+            self.exports.sort();
+            self.exports.dedup();
+        }
+        self.terrain = node.map(str::to_string);
         Ok(())
     }
 
@@ -164,12 +275,9 @@ impl Project {
         if self.graph.node(node).is_none() {
             return Err(CoreError::NodeNotFound(node.into()));
         }
-        let spec = ExportSpec {
-            node: node.into(),
-            port: port.into(),
-            format: format.into(),
-        };
-        self.exports.retain(|e| e != &spec);
+        let spec = ExportSpec::new(node, port, format);
+        self.exports
+            .retain(|e| (&e.node, &e.port, &e.format) != (&spec.node, &spec.port, &spec.format));
         if on {
             self.exports.push(spec);
             self.exports.sort();
@@ -193,6 +301,7 @@ impl Default for Project {
             world: World::default(),
             graph: Graph::new(),
             exports: Vec::new(),
+            terrain: None,
             build: BuildSettings::default(),
             water_appearance: WaterAppearance::default(),
             ui: serde_json::json!({}),
@@ -212,7 +321,7 @@ struct ProjectFile {
     #[serde(default)]
     next_node_id: u64,
     #[serde(default)]
-    nodes: Vec<NodeFile>,
+    nodes: Vec<NodeInstance>,
     #[serde(default)]
     links: Vec<LinkFile>,
     /// Comment frames; omitted when there are none, so projects without
@@ -225,6 +334,9 @@ struct ProjectFile {
     custom_nodes: Vec<CustomNodeDef>,
     #[serde(default)]
     exports: Vec<ExportSpec>,
+    /// The node marked as the finished terrain; omitted when unmarked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terrain: Option<String>,
     #[serde(default)]
     build: BuildSettings,
     #[serde(default, skip_serializing_if = "WaterAppearance::is_default")]
@@ -238,32 +350,61 @@ struct ProjectFile {
 }
 
 #[derive(Serialize, Deserialize)]
-struct NodeFile {
-    id: String,
-    #[serde(rename = "type")]
-    type_id: String,
-    type_version: u32,
-    pos: [f32; 2],
-    #[serde(default)]
-    params: BTreeMap<String, ParamValue>,
-    #[serde(default, skip_serializing_if = "crate::species::SpeciesTraits::is_empty")]
-    species_traits: crate::species::SpeciesTraits,
-    /// Parameters shown as input ports.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    exposed: BTreeSet<String>,
-    /// Editor tab; omitted for the Terrain tab.
-    #[serde(default, skip_serializing_if = "is_terrain")]
-    tab: Tab,
-}
-
-fn is_terrain(tab: &Tab) -> bool {
-    *tab == Tab::Terrain
-}
-
-#[derive(Serialize, Deserialize)]
 struct LinkFile {
     from: [String; 2],
     to: [String; 2],
+}
+
+/// Apply the same node migrations and parameter checks to projects and pasted nodes.
+pub(crate) fn prepare_loaded_node(
+    node: &mut NodeInstance,
+    registry: &NodeRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    node.species_traits.validate()?;
+    match registry.get(&node.type_id) {
+        None => warnings.push(format!(
+            "node {} has unknown type '{}' and was kept as a placeholder",
+            node.id, node.type_id
+        )),
+        Some(kind) => {
+            let current = kind.schema().type_version;
+            if is_custom(&node.type_id) {
+                // A custom node follows its definition in this file.
+                node.type_version = current;
+            } else if node.type_version < current {
+                kind.migrate(node.type_version, &mut node.params)?;
+                if kind.report_migration(node.type_version) {
+                    warnings.push(format!(
+                        "node {} upgraded from version {} to {current}",
+                        node.id, node.type_version
+                    ));
+                }
+                node.type_version = current;
+            } else if node.type_version > current {
+                warnings.push(format!(
+                    "node {} was saved by a newer version of '{}'; results may differ",
+                    node.id, node.type_id
+                ));
+            }
+            // Drop parameters this version doesn't know (keep the rest).
+            let schema = kind.schema();
+            node.params.retain(|k, v| match schema.param(k) {
+                Some(def) => {
+                    if let Ok(valid) = def.validate(v) {
+                        *v = valid;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            });
+            node.exposed
+                .retain(|k| schema.param(k).is_some_and(|d| d.drivable));
+        }
+    }
+    Ok(())
 }
 
 impl Project {
@@ -299,20 +440,7 @@ impl Project {
             app_version: crate::APP_VERSION.into(),
             world: self.world.clone(),
             next_node_id: self.graph.next_id(),
-            nodes: self
-                .graph
-                .nodes()
-                .map(|n| NodeFile {
-                    id: n.id.clone(),
-                    type_id: n.type_id.clone(),
-                    type_version: n.type_version,
-                    pos: n.pos,
-                    params: n.params.clone(),
-                    species_traits: n.species_traits.clone(),
-                    exposed: n.exposed.clone(),
-                    tab: n.tab,
-                })
-                .collect(),
+            nodes: self.graph.nodes().cloned().collect(),
             links: self
                 .graph
                 .links()
@@ -325,6 +453,7 @@ impl Project {
             frames: self.graph.frames().cloned().collect(),
             custom_nodes: self.custom_nodes.values().cloned().collect(),
             exports: self.exports.clone(),
+            terrain: self.terrain.clone(),
             build: self.build.clone(),
             water_appearance: self.water_appearance,
             ui: self.ui.clone(),
@@ -395,60 +524,8 @@ impl Project {
         let types = registry_with(registry, &custom_nodes);
         let registry: &NodeRegistry = &types;
         let mut graph = Graph::new();
-        for n in file.nodes {
-            let mut node = NodeInstance {
-                id: n.id,
-                type_id: n.type_id,
-                type_version: n.type_version,
-                pos: n.pos,
-                params: n.params,
-                species_traits: n.species_traits,
-                exposed: n.exposed,
-                tab: n.tab,
-            };
-            node.species_traits.validate()?;
-            match registry.get(&node.type_id) {
-                None => warnings.push(format!(
-                    "node {} has unknown type '{}' and was kept as a placeholder",
-                    node.id, node.type_id
-                )),
-                Some(kind) => {
-                    let current = kind.schema().type_version;
-                    if is_custom(&node.type_id) {
-                        // A custom node follows its definition in this file.
-                        node.type_version = current;
-                    } else if node.type_version < current {
-                        kind.migrate(node.type_version, &mut node.params)?;
-                        if kind.report_migration(node.type_version) {
-                            warnings.push(format!(
-                                "node {} upgraded from version {} to {current}",
-                                node.id, node.type_version
-                            ));
-                        }
-                        node.type_version = current;
-                    } else if node.type_version > current {
-                        warnings.push(format!(
-                            "node {} was saved by a newer version of '{}'; results may differ",
-                            node.id, node.type_id
-                        ));
-                    }
-                    // Drop parameters this version doesn't know (keep the rest).
-                    let schema = kind.schema();
-                    node.params.retain(|k, v| match schema.param(k) {
-                        Some(def) => {
-                            if let Ok(valid) = def.validate(v) {
-                                *v = valid;
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        None => false,
-                    });
-                    node.exposed
-                        .retain(|k| schema.param(k).is_some_and(|d| d.drivable));
-                }
-            }
+        for mut node in file.nodes {
+            prepare_loaded_node(&mut node, registry, &mut warnings)?;
             graph.insert_raw(node);
         }
         graph.next_id = graph.next_id.max(file.next_node_id);
@@ -501,6 +578,7 @@ impl Project {
         Ok((
             Project {
                 world: file.world,
+                terrain: file.terrain.filter(|id| graph.node(id).is_some()),
                 graph,
                 exports,
                 build: file.build,
