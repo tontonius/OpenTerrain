@@ -1196,6 +1196,14 @@ impl Editor {
                         return;
                     }
                 };
+                if item_id == "colour.satmap"
+                    && let Some(map) = satmap_browser::random_map(None)
+                    && let Err(e) = graph.set_param(&self.registry, &id, "map", ParamValue::Text(map.key.clone()))
+                {
+                    self.error = Some(format!("can't set SatMap palette: {e}"));
+                    cx.notify();
+                    return;
+                }
                 let connected = if let (Some(existing), Some(key), Some(direction)) =
                     (connect_from, connect_to, connect_direction)
                     && let Some((other, _, other_key)) = graph_view::parse_port(existing)

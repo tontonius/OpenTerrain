@@ -8,6 +8,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
+use rand::seq::IteratorRandom as _;
 use terrain_nodes::satmap::{SatMap, library};
 
 use crate::ui::{self, Palette};
@@ -88,6 +89,15 @@ fn maps(category: Option<&str>) -> impl Iterator<Item = &'static SatMap> {
         .filter(move |map| category.is_none_or(|category| map.category == category))
 }
 
+/// Pick from the whole library, avoiding the current palette when possible.
+pub fn random_map(current: Option<&str>) -> Option<&'static SatMap> {
+    let mut rng = rand::rng();
+    maps(None)
+        .filter(|map| Some(map.key.as_str()) != current)
+        .choose(&mut rng)
+        .or_else(|| maps(None).next())
+}
+
 pub fn browser(
     node_id: &str,
     current: &str,
@@ -125,22 +135,45 @@ pub fn browser(
         .gap_1()
         .child(ui::section("Palette", p))
         .child(
-            Popover::new(SharedString::from(format!("satmap-browser-{node_id}")))
-                .anchor(Anchor::TopRight)
-                .trigger_style(StyleRefinement::default().w_full())
-                .trigger(trigger)
-                .on_open_change({
-                    let state = state.clone();
-                    move |open, _, cx| {
-                        if *open {
-                            state.update(cx, |state, cx| {
-                                state.start(selected);
-                                cx.notify();
-                            });
-                        }
-                    }
-                })
-                .content(move |_, window, cx| contents(&state, selected, view, p, &on_pick, window, cx)),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Popover::new(SharedString::from(format!("satmap-browser-{node_id}")))
+                            .anchor(Anchor::TopRight)
+                            .trigger_style(StyleRefinement::default().w_full())
+                            .trigger(trigger)
+                            .on_open_change({
+                                let state = state.clone();
+                                move |open, _, cx| {
+                                    if *open {
+                                        state.update(cx, |state, cx| {
+                                            state.start(selected);
+                                            cx.notify();
+                                        });
+                                    }
+                                }
+                            })
+                            .content({
+                                let on_pick = on_pick.clone();
+                                move |_, window, cx| contents(&state, selected, view, p, &on_pick, window, cx)
+                            }),
+                    ),
+                )
+                .child(
+                    ui::button("satmap-shuffle")
+                        .ghost()
+                        .label("Shuffle")
+                        .accessibility_label("Choose a random palette")
+                        .tooltip("Choose a random palette")
+                        .on_click(move |_, window, cx| {
+                            if let Some(map) = random_map(selected.map(|map| map.key.as_str())) {
+                                on_pick(map.key.clone(), window, cx);
+                            }
+                        }),
+                ),
         )
         .into_any_element()
 }

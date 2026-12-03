@@ -2964,6 +2964,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png 0.18.1",
  "pollster",
+ "rand 0.9.5",
  "raw-window-handle",
  "serde",
  "serde_json",
