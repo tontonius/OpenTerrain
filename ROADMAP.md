@@ -147,14 +147,22 @@ closed; View → Panels shows or hides them, and the layout is saved.
   mild shading so colours read as values (Settings → Viewport). Nodes with
   several outputs (erosion's Height, Flow, Wear, Deposition; Layers) get
   output chips in the preview bar.
+- **Export:** an Export panel (tab beside the Inspector, ⌘⇧E) lists one
+  row per file: source output, format (Unreal Landscape and Unity Terrain
+  presets, PNG 16/8-bit, EXR, R16, point formats), and a ⋯ popover with the
+  file name and what the file holds. One node is the terrain (badge in the
+  graph): picked automatically as the end of the main chain, or pinned from
+  the panel or a node's right-click menu; its height rows follow it. The
+  panel sets the build size and folder, warns when a preset's engine would
+  resample the size, and shows the engine import values with copy buttons.
+  ⌘E exports everything in the background; nodes' right-click menus add
+  rows or export one output once.
 - **Colour in the viewport:** selecting a node with a colour-map output
   (Colourise) shows the heightfield it is built on with the colour draped
   over it; viewing a heightfield node clears it. Edits to the viewed
   colour node recolour at full resolution with the heightfield taken from
   the cache, so gradient drags update live.
 - **To do:**
-  - export from the editor (heightmaps, masks, colour); the CLI exports
-    today;
   - editors for the remaining text parameters (file settings and polygons
     have theirs);
   - drag previews of multiscale now match full resolution (see "Scale

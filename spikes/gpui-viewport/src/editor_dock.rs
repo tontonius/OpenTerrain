@@ -11,9 +11,9 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::*;
 
-use crate::{Editor, info_view::InfoView, project_panel::{ProjectPanel, RecipesPanel}, ui};
+use crate::{Editor, catalog_panel::CatalogPanel, export_panel::ExportPanel, info_view::InfoView, project_panel::{ProjectPanel, RecipesPanel}, ui};
 
-/// Bump this when the set of panels changes. Panel names are saved keys.
+/// Bump this for incompatible layout changes. Panel names are saved keys.
 const LAYOUT_VERSION: usize = 5;
 
 const PANEL_GUTTER: Pixels = px(2.0);
@@ -313,7 +313,7 @@ fn valid_layout(state: &DockAreaState) -> bool {
         }
     }
     panels.sort_unstable();
-    let allowed = ["Info View", "Inspector", "Map", "NodeGraph", "Preview", "Project", "Samples"];
+    let allowed = ["Catalog", "Export", "Info View", "Inspector", "Map", "NodeGraph", "Preview", "Project", "Samples"];
     panels.contains(&"Preview") && panels.iter().all(|p| allowed.contains(p))
         && panels.windows(2).all(|pair| pair[0] != pair[1])
 }
@@ -338,6 +338,8 @@ pub struct PanelSet {
     project: Entity<ProjectPanel>,
     recipes: Entity<RecipesPanel>,
     info: Entity<InfoView>,
+    export: Entity<ExportPanel>,
+    pub(crate) catalog: Entity<CatalogPanel>,
     panes: Vec<(PaneKind, Entity<EditorPane>)>,
 }
 
@@ -351,6 +353,8 @@ impl PanelSet {
             "Project" => self.project.entity_id(),
             "Samples" => self.recipes.entity_id(),
             "Info View" => self.info.entity_id(),
+            "Export" => self.export.entity_id(),
+            "Catalog" => self.catalog.entity_id(),
             _ => self.pane(name)?.entity_id(),
         };
         Some(PanelId::from(id))
@@ -370,6 +374,8 @@ impl PanelSet {
                     "Project" => area.remove_panel(self.project.clone(), window, cx),
                     "Samples" => area.remove_panel(self.recipes.clone(), window, cx),
                     "Info View" => area.remove_panel(self.info.clone(), window, cx),
+                    "Export" => area.remove_panel(self.export.clone(), window, cx),
+                    "Catalog" => area.remove_panel(self.catalog.clone(), window, cx),
                     _ => if let Some(pane) = self.pane(name) { area.remove_panel(pane.clone(), window, cx); },
                 }
                 for placement in [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom] {
@@ -379,7 +385,7 @@ impl PanelSet {
                 }
             } else {
                 let placement = match name {
-                    "Inspector" => DockPlacement::Right,
+                    "Inspector" | "Export" => DockPlacement::Right,
                     "NodeGraph" => DockPlacement::Bottom,
                     "Map" => DockPlacement::Center,
                     _ => DockPlacement::Left,
@@ -388,6 +394,8 @@ impl PanelSet {
                     "Project" => panel_handle(self.project.clone()),
                     "Samples" => panel_handle(self.recipes.clone()),
                     "Info View" => panel_handle(self.info.clone()),
+                    "Export" => panel_handle(self.export.clone()),
+                    "Catalog" => panel_handle(self.catalog.clone()),
                     _ => match self.pane(name) { Some(pane) => panel_handle(pane.clone()), None => return },
                 };
                 area.add_panel_view(handle, placement, None, window, cx);
@@ -395,6 +403,25 @@ impl PanelSet {
                     area.toggle_dock(placement, window, cx);
                 }
             }
+        });
+    }
+}
+
+impl PanelSet {
+    /// Bring a panel to the front, adding it to the dock if it is closed.
+    pub fn show(&self, area: &Entity<DockArea>, name: &str, window: &mut Window, cx: &mut App) {
+        if !self.contains(area.read(cx), name) {
+            self.toggle(area, name, window, cx);
+        }
+        let Some(id) = self.id(name) else { return };
+        area.update(cx, |area, cx| {
+            for placement in [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom] {
+                let here = area.layout(placement).is_some_and(|tree| tree.panels().any(|p| p == id));
+                if here && !area.is_dock_open(placement) {
+                    area.toggle_dock(placement, window, cx);
+                }
+            }
+            area.select_panel(id, window, cx);
         });
     }
 }
@@ -409,14 +436,16 @@ pub fn reset(area: &Entity<DockArea>, panels: &PanelSet, window: &mut Window, cx
         let center = tabs(pane("Preview"), cx).panel_view(pane("Map"), cx).active_index(0);
         area.set_center(center, window, cx);
         let left = tabs(panel_handle(panels.project.clone()), cx)
-            .panel_view(panel_handle(panels.recipes.clone()), cx).active_index(0);
+            .panel_view(panel_handle(panels.recipes.clone()), cx)
+            .panel_view(panel_handle(panels.catalog.clone()), cx).active_index(0);
         let left = DockLayout::v_split().child(left, None).child(tabs(panel_handle(panels.info.clone()), cx), None);
         area.set_dock(DockPlacement::Left, left, window, cx);
         area.set_dock_size(DockPlacement::Left, px(260.0), window, cx);
-        for (placement, name, size) in [(DockPlacement::Right, "Inspector", 320.0), (DockPlacement::Bottom, "NodeGraph", 320.0)] {
-            area.set_dock(placement, tabs(pane(name), cx), window, cx);
-            area.set_dock_size(placement, px(size), window, cx);
-        }
+        let right = tabs(pane("Inspector"), cx).panel_view(panel_handle(panels.export.clone()), cx).active_index(0);
+        area.set_dock(DockPlacement::Right, right, window, cx);
+        area.set_dock_size(DockPlacement::Right, px(320.0), window, cx);
+        area.set_dock(DockPlacement::Bottom, tabs(pane("NodeGraph"), cx), window, cx);
+        area.set_dock_size(DockPlacement::Bottom, px(320.0), window, cx);
         for placement in [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom] {
             if !area.is_dock_open(placement) { area.toggle_dock(placement, window, cx); }
         }
@@ -443,13 +472,21 @@ pub fn build(
 
     let info_panel = info.clone();
     register_panel(cx, "Info View", move |_, _, _| panel_handle(info_panel.clone()));
-    let recipes = cx.new(|cx| RecipesPanel::new(editor, registry, cx));
+    let recipes = cx.new(|cx| RecipesPanel::new(editor, registry.clone(), cx));
     let recipes_panel = recipes.clone();
     register_panel(cx, "Samples", move |_, _, _| {
         panel_handle(recipes_panel.clone())
     });
 
-    let panels = PanelSet { project: project.clone(), recipes: recipes.clone(), info: info.clone(), panes };
+    let export = cx.new(|cx| ExportPanel::new(editor, cx));
+    let export_panel = export.clone();
+    register_panel(cx, "Export", move |_, _, _| panel_handle(export_panel.clone()));
+
+    let catalog = cx.new(|cx| CatalogPanel::new(editor, registry, window, cx));
+    let catalog_panel = catalog.clone();
+    register_panel(cx, "Catalog", move |_, _, _| panel_handle(catalog_panel.clone()));
+
+    let panels = PanelSet { project: project.clone(), recipes, info: info.clone(), export, catalog, panes };
     let editor_handle = editor.downgrade();
     let mut skin = None;
     let area = cx.new(|cx| {

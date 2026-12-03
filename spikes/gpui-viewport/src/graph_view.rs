@@ -260,33 +260,35 @@ pub fn category_icon(category: &str) -> IconName {
     }
 }
 
-/// The create-node menu: every registered node type.
+/// The create-node menu: every node type that can be placed directly.
 pub fn catalog(registry: &NodeRegistry) -> Vec<NodeCatalogItem<Kind>> {
     registry
         .schemas()
         .filter(|s| !s.type_id.starts_with("test.") && !s.type_id.starts_with("portal."))
-        .map(|s| {
-            let port = |def: &PortDef, direction| CatalogPort {
-                id: def.key.clone(),
-                label: def.label.clone(),
-                direction,
-                kind: def.into(),
-            };
-            let mut ports: Vec<_> = s.inputs.iter().map(|p| port(p, PortDirection::Input)).collect();
-            ports.extend(s.outputs.iter().map(|p| port(p, PortDirection::Output)));
-            NodeCatalogItem {
-                id: s.type_id.clone(),
-                label: s.label.clone(),
-                category: s.category.clone(),
-                category_color: Some(gpui_node_graph::style::Color::rgb(category_color(&s.category))),
-                description: s.description.clone(),
-                keywords: std::iter::once(s.type_id.clone())
-                    .chain(terrain_core::search::keywords(s))
-                    .collect(),
-                ports,
-            }
-        })
+        .map(catalog_item)
         .collect()
+}
+
+pub fn catalog_item(s: &terrain_core::NodeSchema) -> NodeCatalogItem<Kind> {
+    let port = |def: &PortDef, direction| CatalogPort {
+        id: def.key.clone(),
+        label: def.label.clone(),
+        direction,
+        kind: def.into(),
+    };
+    let mut ports: Vec<_> = s.inputs.iter().map(|p| port(p, PortDirection::Input)).collect();
+    ports.extend(s.outputs.iter().map(|p| port(p, PortDirection::Output)));
+    NodeCatalogItem {
+        id: s.type_id.clone(),
+        label: s.label.clone(),
+        category: s.category.clone(),
+        category_color: Some(gpui_node_graph::style::Color::rgb(category_color(&s.category))),
+        description: s.description.clone(),
+        keywords: std::iter::once(s.type_id.clone())
+            .chain(terrain_core::search::keywords(s))
+            .collect(),
+        ports,
+    }
 }
 
 /// Ranks the add-node search with the engine's node search, the same as

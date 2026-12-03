@@ -15,9 +15,13 @@
 //! and quits. `OT_RES=4096` and `OT_CPU=1` pick the start-up resolution and
 //! evaluation device.
 
+mod catalog_panel;
+mod catalog_preview;
 mod curve_edit;
 mod cursor;
 mod editor_dock;
+mod export;
+mod export_panel;
 mod file_param;
 mod map_view;
 mod polygon_edit;
@@ -63,7 +67,7 @@ use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use terrain_core::gpu::GpuDevice as _;
 use terrain_core::node::PortType;
-use terrain_core::{EditState, EvalCache, History, NodeRegistry, ParamDef, ParamKind, ParamValue, Project};
+use terrain_core::{EditState, EvalCache, GraphFragment, History, NodeRegistry, ParamDef, ParamKind, ParamValue, Project};
 use viewport::{Camera, Lighting};
 
 use graph_view::Kind;
@@ -84,7 +88,8 @@ const CHIP_DELAY: Duration = Duration::from_millis(150);
 actions!(openterrain, [
     NewProject, OpenProject, SaveProject, SaveProjectAs, Undo, Redo, Quit,
     ToggleLeftDock, ToggleRightDock, ToggleBottomDock,
-    ToggleProjectPanel, ToggleSamplesPanel, ToggleInfoPanel, ToggleInspectorPanel, ToggleGraphPanel, ToggleMapPanel, ResetLayout,
+    ToggleProjectPanel, ToggleSamplesPanel, ToggleCatalogPanel, ToggleInfoPanel, ToggleInspectorPanel, ToggleGraphPanel, ToggleMapPanel, ResetLayout,
+    ExportAll, ShowExportPanel, ToggleExportPanel,
 ]);
 
 /// Work to do once unsaved changes are dealt with (see `Editor::confirm_discard`).
@@ -403,6 +408,15 @@ struct Editor {
     /// quick evaluations don't flicker).
     chip_running: bool,
     error: Option<String>,
+
+    /// An export writing files in the background.
+    export_run: Option<export::ExportRun>,
+    /// How the last export went, shown in the Export panel.
+    export_status: Option<export::ExportStatus>,
+    _export_poll: Option<Task<()>>,
+    /// Build settings (size, folder) changed since the last save; they are
+    /// not part of undo.
+    build_dirty: bool,
 }
 
 /// `OT_BENCH_SECS=N`: spin for N seconds, print frame timings, quit.
@@ -520,6 +534,8 @@ impl Editor {
         native.reserve_action::<ToggleLeftDock>();
         native.reserve_action::<ToggleRightDock>();
         native.reserve_action::<ToggleBottomDock>();
+        native.reserve_action::<ExportAll>();
+        native.reserve_action::<ShowExportPanel>();
 
         let number = |label, unit, range, default, cx: &mut Context<Self>| {
             let field = cx.new(|cx| NumberField::new(label, unit, range, default, default, cx));
@@ -564,12 +580,13 @@ impl Editor {
                 .with_wire_drop_filter(graph_view::can_insert_on_wire)
                 .with_catalog_matcher(graph_view::catalog_score);
             view.config.host_port_menu = true;
+            view.config.alt_drag_duplicates = true;
             view.config.compact_node_types = graph_view::compact_types(&registry);
             graph_view::configure(&mut view, defaults.graph);
             view
         });
-        cx.subscribe(&graph_view, |this: &mut Self, _, event: &GraphEvent<String, String, String, Kind>, cx| {
-            this.on_graph_event(event, cx)
+        cx.subscribe_in(&graph_view, window, |this, _, event, window, cx| {
+            this.on_graph_event(event, window, cx);
         })
         .detach();
         cx.subscribe(&graph_view, |this, view, event: &RoutingChanged, cx| {
@@ -669,6 +686,10 @@ impl Editor {
             shown_busy: None,
             chip_running: false,
             error: None,
+            export_run: None,
+            export_status: None,
+            _export_poll: None,
+            build_dirty: false,
         };
         if editor.bench.is_none() {
             store::open(&editor.cache);
@@ -794,8 +815,9 @@ impl Editor {
         self.viewed_output = None;
         self.selected = viewed.clone();
 
-        let mut state = GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &self.registry))
-            .unwrap_or_default();
+        let registry = self.project.registry(&self.registry);
+        let mut state =
+            GraphState::from_snapshot(graph_view::snapshot(&self.project.graph, &registry)).unwrap_or_default();
         state.viewport = fit_graph(&self.project, (1000.0, 300.0));
         if let Some(id) = &viewed {
             state.selected_nodes.insert(id.clone());
@@ -896,6 +918,7 @@ impl Editor {
     /// Unsaved changes: edits, or a changed preview pin.
     fn is_modified(&self) -> bool {
         self.history.is_modified()
+            || self.build_dirty
             || self.preview_pinned != self.saved_pin()
             || (self.preview_pinned
                 && self.viewed.as_deref() != self.project.ui.get("viewed_node").and_then(|value| value.as_str()))
@@ -1047,6 +1070,7 @@ impl Editor {
                 self.project.ui = project.ui;
                 self.project.preview = project.preview;
                 self.history.mark_saved();
+                self.build_dirty = false;
                 self.error = None;
                 self.recent.add(&path);
                 self.project_panel.update(cx, |panel, _| panel.forget(&path));
@@ -1074,12 +1098,15 @@ impl Editor {
 
     /// Show the engine graph's current state in the graph pane.
     fn sync_graph(&mut self, cx: &mut Context<Self>) {
-        let snap = graph_view::snapshot(&self.project.graph, &self.registry);
+        let registry = self.project.registry(&self.registry);
+        let snap = graph_view::snapshot(&self.project.graph, &registry);
+        self.panels.catalog.update(cx, |catalog, cx| catalog.sync_custom_nodes(&registry, cx));
         self.graph_view.update(cx, |v, cx| {
             if let Err(e) = v.reconcile(snap, cx) {
                 eprintln!("graph view rejected an update: {e}");
             }
         });
+        self.sync_badges(cx);
     }
 
     fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
@@ -1101,7 +1128,12 @@ impl Editor {
 
     // ---- graph pane ------------------------------------------------------
 
-    fn on_graph_event(&mut self, event: &GraphEvent<String, String, String, Kind>, cx: &mut Context<Self>) {
+    fn on_graph_event(
+        &mut self,
+        event: &GraphEvent<String, String, String, Kind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if std::env::var_os("OT_DEBUG").is_some()
             && !matches!(event, GraphEvent::PointerMoved { .. } | GraphEvent::NodeHoverChanged { .. })
         {
@@ -1111,6 +1143,25 @@ impl Editor {
             GraphEvent::SelectionChanged { nodes, .. } if nodes.len() == 1 => {
                 let id = nodes.iter().next().cloned();
                 self.select(id, cx);
+            }
+            GraphEvent::NodesCopied { ids } => {
+                if let Some(fragment) = GraphFragment::capture(&self.project, ids) {
+                    match fragment.to_text() {
+                        Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                        Err(error) => {
+                            self.error = Some(format!("Couldn't copy nodes: {error}"));
+                            cx.notify();
+                        }
+                    }
+                }
+            }
+            GraphEvent::NodesPasted { offset } => {
+                self.paste_graph_nodes(window, [offset.x, offset.y], cx);
+            }
+            GraphEvent::DuplicateNodesRequested { ids, offset } => {
+                if let Some(fragment) = GraphFragment::capture(&self.project, ids) {
+                    self.insert_graph_fragment(fragment, [offset.x, offset.y], "Duplicate nodes", cx);
+                }
             }
             GraphEvent::NodesMoved { nodes } => {
                 let before = EditState::of(&self.project);
@@ -1240,6 +1291,57 @@ impl Editor {
         }
     }
 
+    fn paste_graph_nodes(&mut self, window: &Window, nudge: [f32; 2], cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        let fragment = match GraphFragment::from_text(&text) {
+            Ok(fragment) => fragment,
+            Err(error) => {
+                self.error = Some(format!("Couldn't paste nodes: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let pointer = self.graph_view.read(cx).paste_position(window.mouse_position());
+        let anchor = fragment.anchor();
+        let mut offset = [pointer.x - anchor[0], pointer.y - anchor[1]];
+        // Repeated pastes at the same pointer position form a staggered stack.
+        let positions: Vec<_> = self.project.graph.nodes().map(|node| node.pos).collect();
+        for _ in 0..positions.len() {
+            if !positions.contains(&[anchor[0] + offset[0], anchor[1] + offset[1]]) {
+                break;
+            }
+            offset[0] += nudge[0];
+            offset[1] += nudge[1];
+        }
+        self.insert_graph_fragment(fragment, offset, "Paste nodes", cx);
+    }
+
+    fn insert_graph_fragment(
+        &mut self,
+        fragment: GraphFragment,
+        offset: [f32; 2],
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let before = EditState::of(&self.project);
+        match fragment.insert(&mut self.project, &self.registry, offset) {
+            Ok(ids) => {
+                self.record(label, None, before);
+                self.error = None;
+                self.sync_graph(cx);
+                let selected = (ids.len() == 1).then(|| ids[0].clone());
+                self.graph_view.update(cx, |view, cx| {
+                    view.graph.selected_nodes = ids.into_iter().collect();
+                    view.graph.selected_connections.clear();
+                    cx.notify();
+                });
+                self.select(selected, cx);
+            }
+            Err(error) => self.error = Some(format!("{label}: {error}")),
+        }
+        cx.notify();
+    }
+
     /// A port's right-click menu: what it is, the junction commands, and its
     /// links to disconnect.
     fn port_menu(&self, port: &str, mut menu: PopupMenu, editor: WeakEntity<Self>) -> PopupMenu {
@@ -1260,6 +1362,10 @@ impl Editor {
             ports.into_iter().find(|p| p.key == key).map_or_else(|| key.to_string(), |p| p.label)
         };
         menu = menu.label(format!("{} · {}", title(&node), port_label(&node, direction, &key)));
+        if direction == PortDirection::Output {
+            menu = self.export_items(&node, Some(&key), menu, editor.clone());
+            menu = menu.separator();
+        }
 
         let commands = graph_view::junction_commands(graph, &self.registry, port);
         for (label, command) in &commands {
@@ -1302,6 +1408,50 @@ impl Editor {
             let editor = editor.clone();
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                 let _ = editor.update(cx, |this, cx| this.disconnect_inputs(&[(to.clone(), to_port.clone())], cx));
+            }));
+        }
+        menu
+    }
+
+    /// A node's right-click menu: its terrain and export commands.
+    fn node_menu(&self, node: &str, menu: PopupMenu, editor: WeakEntity<Self>) -> PopupMenu {
+        let menu = menu.label(self.node_label(node));
+        self.export_items(node, None, menu, editor)
+    }
+
+    /// Terrain and export commands for `node` (one output, or all of them).
+    fn export_items(&self, node: &str, port: Option<&str>, mut menu: PopupMenu, editor: WeakEntity<Self>) -> PopupMenu {
+        let outputs: Vec<(String, String, PortType)> = self
+            .outputs_of(node)
+            .into_iter()
+            .filter(|(key, ..)| port.is_none_or(|p| p == key))
+            .collect();
+        if outputs.is_empty() {
+            return menu;
+        }
+        let heightfield = outputs.iter().any(|(_, _, ty)| *ty == PortType::Heightfield);
+        if heightfield {
+            let is_terrain = self.terrain_node().as_deref() == Some(node);
+            let marked = self.project.terrain.as_deref() == Some(node);
+            let (editor, id) = (editor.clone(), node.to_string());
+            let label = if is_terrain && !marked { "Use as terrain (picked automatically now)" } else { "Use as terrain" };
+            menu = menu.item(PopupMenuItem::new(label).checked(marked).on_click(move |_, _, cx| {
+                let _ = editor.update(cx, |e, cx| e.set_terrain(if marked { None } else { Some(&id) }, cx));
+            }));
+        }
+        let several = outputs.len() > 1;
+        for (key, label, _) in &outputs {
+            let suffix = if several { format!(" · {label}") } else { String::new() };
+            let (add_editor, id, key2) = (editor.clone(), node.to_string(), key.clone());
+            menu = menu.item(PopupMenuItem::new(format!("Add to exports{suffix}")).on_click(move |_, window, cx| {
+                let _ = add_editor.update(cx, |e, cx| {
+                    e.add_export(&id, &key2, cx);
+                    e.show_export_panel(window, cx);
+                });
+            }));
+            let (once_editor, id, key2) = (editor.clone(), node.to_string(), key.clone());
+            menu = menu.item(PopupMenuItem::new(format!("Export this output{suffix}…")).on_click(move |_, window, cx| {
+                let _ = once_editor.update(cx, |e, cx| e.export_once(&id, &key2, window, cx));
             }));
         }
         menu
@@ -2155,7 +2305,93 @@ impl Editor {
                 controls = controls.child(div().flex().flex_col().gap_1p5().children(items));
             }
         }
-        panel.child(controls)
+        panel.child(controls).child(self.render_inspector_export(&node.id, p, cx))
+    }
+
+    /// The bottom of the inspector: whether this node is the terrain and
+    /// what of it is exported, with shortcuts to the Export panel.
+    fn render_inspector_export(&self, node: &str, p: ui::Palette, cx: &Context<Self>) -> impl IntoElement {
+        let outputs = self.outputs_of(node);
+        let heightfield = outputs.iter().any(|(_, _, ty)| *ty == PortType::Heightfield);
+        let is_terrain = self.terrain_node().as_deref() == Some(node);
+        let marked = self.project.terrain.as_deref() == Some(node);
+        let rows: Vec<String> = self
+            .project
+            .exports
+            .iter()
+            .filter(|e| e.node == node)
+            .map(|e| {
+                let port = outputs.iter().find(|(k, ..)| *k == e.port).map_or(e.port.clone(), |(_, l, _)| l.clone());
+                let format = export::Choice::of(e).map_or(e.format.clone(), |c| c.label().to_string());
+                format!("{port} → {format}")
+            })
+            .collect();
+        let editor = cx.entity().downgrade();
+        let mut section = div().flex().flex_col().gap_1p5().child(ui::divider(p)).child(ui::section("Export", p));
+        if heightfield {
+            let text = match (is_terrain, marked) {
+                (true, true) => "This node is the terrain.",
+                (true, false) => "This node is the terrain (picked automatically).",
+                _ => "Another node is the terrain.",
+            };
+            let id = node.to_string();
+            let weak = editor.clone();
+            section = section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(text))
+                    .children((!marked).then(|| {
+                        ui::button("inspector-use-terrain").ghost().label("Use as terrain").on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |e, cx| e.set_terrain(Some(&id), cx));
+                        })
+                    })),
+            );
+        }
+        let has_rows = !rows.is_empty();
+        for row in rows {
+            section = section.child(div().text_xs().child(row));
+        }
+        let first = outputs.first().map(|(key, ..)| key.clone());
+        let id = node.to_string();
+        section.child(
+            div()
+                .flex()
+                .gap_1()
+                .children(first.map(|key| {
+                    let weak = editor.clone();
+                    let id = id.clone();
+                    ui::button("inspector-add-export").ghost().icon(IconName::Plus).label("Export").on_click(
+                        move |_, window, cx| {
+                            let _ = weak.update(cx, |e, cx| {
+                                e.add_export(&id, &key, cx);
+                                e.show_export_panel(window, cx);
+                            });
+                        },
+                    )
+                }))
+                .children(has_rows.then(|| {
+                    let (weak, id) = (editor.clone(), id.clone());
+                    ui::button("inspector-export-node")
+                        .ghost()
+                        .label(format!("Export {}", self.node_title(&id)))
+                        .disabled(self.export_run.is_some())
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |e, cx| {
+                                e.export_node_rows(&id, window, cx);
+                                e.show_export_panel(window, cx);
+                            });
+                        })
+                }))
+                .children((!self.project.exports.is_empty()).then(|| {
+                    let weak = editor.clone();
+                    ui::button("inspector-show-exports").ghost().label("Export panel").on_click(move |_, window, cx| {
+                        let _ = weak.update(cx, |e, cx| e.show_export_panel(window, cx));
+                    })
+                })),
+        )
     }
 }
 
@@ -2334,9 +2570,11 @@ impl Editor {
                 move |menu, _, cx| {
                     let Some(editor) = editor.upgrade() else { return menu };
                     let port = editor.read(cx).graph_view.read(cx).context_port();
-                    match port {
-                        Some(port) => editor.read(cx).port_menu(&port, menu, editor.downgrade()),
-                        None => menu,
+                    let node = editor.read(cx).graph_view.read(cx).context_node();
+                    match (port, node) {
+                        (Some(port), _) => editor.read(cx).port_menu(&port, menu, editor.downgrade()),
+                        (None, Some(node)) => editor.read(cx).node_menu(&node, menu, editor.downgrade()),
+                        (None, None) => menu,
                     }
                 }
             })
@@ -2512,15 +2750,33 @@ fn update_menus(panels: &editor_dock::PanelSet, dock: &Entity<DockArea>, cx: &mu
     let visible = |name| panels.contains(area, name);
     let menus = [
         Menu::new("OpenTerrain").items([MenuItem::action("Settings…", OpenPreferences), MenuItem::separator(), MenuItem::action("Quit OpenTerrain", Quit)]),
-        Menu::new("File").items([MenuItem::action("New project", NewProject), MenuItem::action("Open…", OpenProject), MenuItem::separator(), MenuItem::action("Save", SaveProject), MenuItem::action("Save as…", SaveProjectAs)]),
-        Menu::new("Edit").items([MenuItem::action("Undo", Undo), MenuItem::action("Redo", Redo)]),
+        Menu::new("File").items([
+            MenuItem::action("New project", NewProject),
+            MenuItem::action("Open…", OpenProject),
+            MenuItem::separator(),
+            MenuItem::action("Save", SaveProject),
+            MenuItem::action("Save as…", SaveProjectAs),
+            MenuItem::separator(),
+            MenuItem::action("Export", ExportAll),
+            MenuItem::action("Export Panel…", ShowExportPanel),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", Undo),
+            MenuItem::action("Redo", Redo),
+            MenuItem::separator(),
+            MenuItem::action("Copy Nodes", gpui_node_graph::actions::CopySelection),
+            MenuItem::action("Paste Nodes", gpui_node_graph::actions::Paste),
+            MenuItem::action("Duplicate Nodes", gpui_node_graph::actions::DuplicateSelection),
+        ]),
         Menu::new("View").items([
             MenuItem::submenu(Menu::new("Panels").items([
                 MenuItem::action("Preview", ToggleMapPanel).checked(true).disabled(true),
                 MenuItem::action("Project", ToggleProjectPanel).checked(visible("Project")),
                 MenuItem::action("Samples", ToggleSamplesPanel).checked(visible("Samples")),
+                MenuItem::action("Catalog", ToggleCatalogPanel).checked(visible("Catalog")),
                 MenuItem::action("Info View", ToggleInfoPanel).checked(visible("Info View")),
                 MenuItem::action("Inspector", ToggleInspectorPanel).checked(visible("Inspector")),
+                MenuItem::action("Export", ToggleExportPanel).checked(visible("Export")),
                 MenuItem::action("Node Graph", ToggleGraphPanel).checked(visible("NodeGraph")),
                 MenuItem::action("Map", ToggleMapPanel).checked(visible("Map")),
             ])),
@@ -2552,6 +2808,8 @@ fn main() {
             KeyBinding::new("cmd-o", OpenProject, None),
             KeyBinding::new("cmd-s", SaveProject, None),
             KeyBinding::new("cmd-shift-s", SaveProjectAs, None),
+            KeyBinding::new("cmd-e", ExportAll, None),
+            KeyBinding::new("cmd-shift-e", ShowExportPanel, None),
             KeyBinding::new("cmd-z", Undo, None),
             KeyBinding::new("cmd-shift-z", Redo, None),
             KeyBinding::new("cmd-q", Quit, None),
@@ -2591,10 +2849,14 @@ fn main() {
         });
         on_editor_action::<ToggleProjectPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Project", w, cx));
         on_editor_action::<ToggleSamplesPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Samples", w, cx));
+        on_editor_action::<ToggleCatalogPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Catalog", w, cx));
         on_editor_action::<ToggleInfoPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Info View", w, cx));
         on_editor_action::<ToggleInspectorPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Inspector", w, cx));
         on_editor_action::<ToggleGraphPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "NodeGraph", w, cx));
         on_editor_action::<ToggleMapPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Map", w, cx));
+        on_editor_action::<ToggleExportPanel>(cx, window, &editor, |e, w, cx| e.panels.toggle(&e.dock, "Export", w, cx));
+        on_editor_action::<ExportAll>(cx, window, &editor, Editor::export_all);
+        on_editor_action::<ShowExportPanel>(cx, window, &editor, Editor::show_export_panel);
         on_editor_action::<ResetLayout>(cx, window, &editor, |e, w, cx| editor_dock::reset(&e.dock, &e.panels, w, cx));
         on_editor_action::<Quit>(cx, window, &editor, |e, window, cx| {
             e.confirm_discard(window, cx, Box::new(|_, _, cx| cx.quit()));
