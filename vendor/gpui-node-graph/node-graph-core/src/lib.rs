@@ -381,6 +381,11 @@ pub enum GraphEvent<N: Eq + Hash, P, C: Eq + Hash, T> {
     NodesPasted {
         offset: Point,
     },
+    /// The host should duplicate these nodes at the original positions plus the offset.
+    DuplicateNodesRequested {
+        ids: Vec<N>,
+        offset: Point,
+    },
     Undo,
     Redo,
     GroupCreated {

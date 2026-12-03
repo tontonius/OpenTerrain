@@ -59,6 +59,7 @@ pub mod actions {
             Cancel,
             CopySelection,
             Paste,
+            DuplicateSelection,
             Undo,
             Redo,
             GroupSelection,
@@ -86,6 +87,7 @@ pub enum NodeGraphCommand {
     Cancel,
     CopySelection,
     Paste,
+    DuplicateSelection,
     Undo,
     Redo,
     GroupSelection,
@@ -103,6 +105,7 @@ impl NodeGraphCommand {
             Self::Cancel => "node-graph.cancel",
             Self::CopySelection => "node-graph.copy-selection",
             Self::Paste => "node-graph.paste",
+            Self::DuplicateSelection => "node-graph.duplicate-selection",
             Self::Undo => "node-graph.undo",
             Self::Redo => "node-graph.redo",
             Self::GroupSelection => "node-graph.group-selection",
@@ -120,6 +123,7 @@ impl NodeGraphCommand {
             Self::Cancel => "Cancel graph interaction",
             Self::CopySelection => "Copy selection",
             Self::Paste => "Paste nodes",
+            Self::DuplicateSelection => "Duplicate selection",
             Self::Undo => "Undo graph edit",
             Self::Redo => "Redo graph edit",
             Self::GroupSelection => "Group selection",
@@ -174,21 +178,26 @@ const DEFAULT_SHORTCUTS: &[NodeGraphShortcut] = &[
         sequence: "escape",
         command: NodeGraphCommand::Cancel,
     },
+    // macOS uses the first binding when the menu key equivalent has a graph context.
+    NodeGraphShortcut {
+        sequence: "cmd-c",
+        command: NodeGraphCommand::CopySelection,
+    },
     NodeGraphShortcut {
         sequence: "ctrl-c",
         command: NodeGraphCommand::CopySelection,
     },
     NodeGraphShortcut {
-        sequence: "cmd-c",
-        command: NodeGraphCommand::CopySelection,
+        sequence: "cmd-v",
+        command: NodeGraphCommand::Paste,
     },
     NodeGraphShortcut {
         sequence: "ctrl-v",
         command: NodeGraphCommand::Paste,
     },
     NodeGraphShortcut {
-        sequence: "cmd-v",
-        command: NodeGraphCommand::Paste,
+        sequence: "cmd-d",
+        command: NodeGraphCommand::DuplicateSelection,
     },
     NodeGraphShortcut {
         sequence: "ctrl-z",
@@ -241,7 +250,8 @@ pub fn init(cx: &mut App) {
             NodeGraphCommand::Cancel => NODE_GRAPH_KEY_CONTEXT,
             NodeGraphCommand::DeleteSelection
             | NodeGraphCommand::CycleRouting
-            | NodeGraphCommand::FitView => NODE_GRAPH_SHORTCUT_CONTEXT,
+            | NodeGraphCommand::FitView
+            | NodeGraphCommand::DuplicateSelection => NODE_GRAPH_SHORTCUT_CONTEXT,
             // World controls still receive these through the graph actions. Inline
             // text editors handle their own keystrokes before changing the graph.
             _ => NODE_GRAPH_COMMAND_CONTEXT,
@@ -267,6 +277,9 @@ pub fn init(cx: &mut App) {
             }
             NodeGraphCommand::Paste => {
                 cx.bind_keys([KeyBinding::new(shortcut.sequence, Paste, context)])
+            }
+            NodeGraphCommand::DuplicateSelection => {
+                cx.bind_keys([KeyBinding::new(shortcut.sequence, DuplicateSelection, context)])
             }
             NodeGraphCommand::Undo => {
                 cx.bind_keys([KeyBinding::new(shortcut.sequence, Undo, context)])
@@ -773,7 +786,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId>
                 window.prevent_default();
                 let _ = graph_down.update(cx, |editor, cx| editor.engage_port(&down_id, cx));
             })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            .on_mouse_up(MouseButton::Left, move |event, _, cx| {
                 cx.stop_propagation();
                 let _ = graph_up.update(cx, |editor, cx| {
                     if editor
@@ -783,7 +796,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId>
                     {
                         editor.finish_draft(&up_id, cx);
                     }
-                    editor.finish_left_gesture(true, &theme_up, cx);
+                    editor.finish_left_gesture(true, editor.local_screen(event.position), &theme_up, cx);
                 });
             });
         let graph = self.graph.clone();
@@ -1176,6 +1189,8 @@ pub struct EditorConfig {
     pub catalog_use_command: bool,
     pub catalog_on_port_drop: bool,
     pub wire_drop_insertion: bool,
+    /// Preview copies during Alt-drag and ask the host to duplicate on drop.
+    pub alt_drag_duplicates: bool,
     /// The host shows port menus itself (e.g. with a context menu around the
     /// view): a right-click on a port records it ([`NodeGraph::context_port`])
     /// and lets the click through instead of opening the built-in menu.
@@ -1215,6 +1230,7 @@ impl Default for EditorConfig {
             catalog_use_command: false,
             catalog_on_port_drop: false,
             wire_drop_insertion: false,
+            alt_drag_duplicates: false,
             host_port_menu: false,
             shake_to_disconnect: false,
             compact_node_types: HashSet::new(),
@@ -1588,7 +1604,17 @@ struct NodeDrag<N> {
     starts: Vec<(N, core::Point)>,
     moved: bool,
     alter_groups: bool,
+    duplicate_from: Option<core::Point>,
     shake: ShakeTracker,
+}
+
+impl<N> NodeDrag<N> {
+    fn duplicate_offset(&self, pointer: core::Point, zoom: f32) -> Option<core::Point> {
+        let start = self.duplicate_from?;
+        let delta = pointer - start;
+        (start.distance(pointer) >= 4.0)
+            .then(|| core::Point::new(delta.x / zoom, delta.y / zoom))
+    }
 }
 
 /// Recognises a sideways shake while one node is dragged: enough quick
@@ -2174,7 +2200,12 @@ pub struct NodeGraph<
     /// With `host_port_menu`: the port under the last right-click, and where
     /// that click was (so outer handlers of the same click keep it).
     context_port: Option<P>,
+    /// With `host_port_menu`: the node under the last right-click.
+    context_node: Option<N>,
     context_click: Option<gpui::Point<Pixels>>,
+    /// Short labels the host shows on nodes (e.g. "Export"), drawn as pills
+    /// at the trailing end of the header.
+    badges: HashMap<N, Vec<NodeBadge>>,
     wire_drop_routes: Option<HashMap<C, Vec<core::Point>>>,
     resize: Option<ResizeDrag<N, P>>,
     panning: Option<core::Point>,
@@ -2284,7 +2315,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             wire_drop_target: None,
             busy: None,
             context_port: None,
+            context_node: None,
             context_click: None,
+            badges: HashMap::new(),
             wire_drop_routes: None,
             resize: None,
             panning: None,
@@ -2443,6 +2476,19 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         self.context_port.clone()
     }
 
+    /// With `host_port_menu`: the node under the last right-click, if any.
+    pub fn context_node(&self) -> Option<N> {
+        self.context_node.clone()
+    }
+
+    /// Replace the badges drawn on nodes.
+    pub fn set_node_badges(&mut self, badges: HashMap<N, Vec<NodeBadge>>, cx: &mut Context<Self>) {
+        if self.badges != badges {
+            self.badges = badges;
+            cx.notify();
+        }
+    }
+
     /// With `host_port_menu`, record the port a right-click at `position` hit
     /// (or none) and return true: the caller then lets the click through. An
     /// inner handler's port wins over outer handlers of the same click.
@@ -2452,6 +2498,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         }
         if self.context_click != Some(position) || port.is_some() {
             self.context_port = port;
+        }
+        if self.context_click != Some(position) {
+            self.context_node = self.node_at_screen(self.local_screen(position));
         }
         self.context_click = Some(position);
         true
@@ -3234,6 +3283,13 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             client.y - f32::from(bounds.origin.y),
         );
         Some(self.graph.viewport.screen_to_world(local))
+    }
+
+    /// Place clipboard content at the pointer or at the center when it is off-canvas.
+    pub fn paste_position(&self, pointer: gpui::Point<Pixels>) -> core::Point {
+        let bounds = self.canvas_bounds.get();
+        let pointer = if bounds.contains(&pointer) { pointer } else { bounds.center() };
+        self.graph.viewport.screen_to_world(self.local_screen(pointer))
     }
 
     /// Convert immutable world/canvas coordinates back into window/client coordinates.
@@ -4436,6 +4492,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
         cx: &mut Context<Self>,
     ) {
         self.commit_group_editor(cx);
+        self.last_pointer_screen = Some(local);
         let cursor = self.graph.viewport.screen_to_world(local);
         let before = (
             self.graph.selected_nodes.clone(),
@@ -4481,11 +4538,12 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     .map(|(id, _, position)| (id, position))
                     .collect(),
                 moved: false,
-                alter_groups: alt,
+                alter_groups: alt && !self.config.alt_drag_duplicates,
+                duplicate_from: (alt && self.config.alt_drag_duplicates).then_some(local),
                 shake: ShakeTracker::default(),
             });
         }
-        if alt && self.drag.is_some() {
+        if self.drag.as_ref().is_some_and(|drag| drag.alter_groups) {
             self.detach_node_from_groups_for_alt_drag(id, cx);
         }
         cx.notify();
@@ -5633,7 +5691,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
             }
         }
 
-        if let Some(drag) = self.drag.clone() {
+        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.duplicate_from.is_none()).cloned() {
             if self.config.wire_drop_insertion && drag.offsets.len() == 1 && self.wire_drop_routes.is_none() {
                 // Test against the wire as it was before the dragged node made the router move it.
                 self.wire_drop_routes = Some(self.connection_routes());
@@ -5733,6 +5791,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
     fn finish_left_gesture(
         &mut self,
         preserve_click_draft: bool,
+        local: core::Point,
         theme: &NodeGraphTheme,
         cx: &mut Context<Self>,
     ) {
@@ -5763,6 +5822,19 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                     size,
                 });
             }
+        }
+        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.duplicate_from.is_some()) {
+            let bounds = self.canvas_bounds.get().size;
+            let inside = local.x >= 0.0 && local.y >= 0.0
+                && local.x <= f32::from(bounds.width) && local.y <= f32::from(bounds.height);
+            if inside && let Some(offset) = drag.duplicate_offset(local, self.graph.viewport.zoom) {
+                cx.emit(core::GraphEvent::DuplicateNodesRequested {
+                    ids: drag.starts.iter().map(|(id, _)| id.clone()).collect(),
+                    offset,
+                });
+            }
+            self.drag = None;
+            cx.notify();
         }
         if let Some(drag) = self.drag.take()
             && (drag.moved || drag.alter_groups)
@@ -6103,16 +6175,34 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> NodeG
                 }
             }
             EditorAction::CopySelection => {
-                if !self.emit_world_control_command("c", None, true, false, cx) {
+                if self.inline_text_state().is_none()
+                    && !self.emit_world_control_command("c", None, true, false, cx)
+                {
                     cx.emit(core::GraphEvent::NodesCopied {
                         ids: self.graph.selected_nodes.iter().cloned().collect(),
                     });
                 }
             }
             EditorAction::Paste => {
-                let text = cx.read_from_clipboard().and_then(|item| item.text());
-                if !self.emit_world_control_command("v", text, true, false, cx) {
+                if self.inline_text_state().is_some() {
+                    return;
+                }
+                if self.last_world_control.is_some() {
+                    let text = cx.read_from_clipboard().and_then(|item| item.text());
+                    self.emit_world_control_command("v", text, true, false, cx);
+                } else {
                     cx.emit(core::GraphEvent::NodesPasted {
+                        offset: core::Point::new(20.0, 20.0),
+                    });
+                }
+            }
+            EditorAction::DuplicateSelection => {
+                if self.inline_text_state().is_none()
+                    && self.last_world_control.is_none()
+                    && !self.graph.selected_nodes.is_empty()
+                {
+                    cx.emit(core::GraphEvent::DuplicateNodesRequested {
+                        ids: self.graph.selected_nodes.iter().cloned().collect(),
                         offset: core::Point::new(20.0, 20.0),
                     });
                 }
@@ -6287,6 +6377,7 @@ enum EditorAction {
     Cancel,
     CopySelection,
     Paste,
+    DuplicateSelection,
     Undo,
     Redo,
     GroupSelection,
@@ -6845,7 +6936,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                             || local.x > f32::from(canvas.size.width)
                             || local.y > f32::from(canvas.size.height);
                         if outside {
-                            editor.finish_left_gesture(false, &wire_up_theme, cx);
+                            editor.finish_left_gesture(false, local, &wire_up_theme, cx);
                         }
                     });
                 });
@@ -6958,6 +7049,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
             }))
             .on_action(cx.listener(|this, _: &actions::Paste, _, cx| {
                 this.perform_editor_action(EditorAction::Paste, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::DuplicateSelection, _, cx| {
+                this.perform_editor_action(EditorAction::DuplicateSelection, cx);
             }))
             .on_action(cx.listener(|this, _: &actions::Undo, _, cx| {
                 this.perform_editor_action(EditorAction::Undo, cx);
@@ -7809,6 +7903,11 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                 .as_ref()
                 .filter(|(busy, _)| *busy == id)
                 .map(|(_, fraction)| busy_overlay(&id, *fraction, &theme, viewport.zoom));
+            let badge_overlay = self
+                .badges
+                .get(&id)
+                .filter(|badges| !badges.is_empty() && !compact)
+                .map(|badges| badge_overlay(badges, &theme, viewport.zoom));
             let node_radius = if compact {
                 model_size.height * 0.5
             } else {
@@ -7937,6 +8036,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     })
                     .child(body_element)
                     .children(busy_overlay)
+                    .children(badge_overlay)
                     .on_mouse_down(MouseButton::Left, {
                         let theme = Arc::clone(&theme);
                         cx.listener({
@@ -7974,63 +8074,13 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                     this.engage_port(&port_id, cx);
                                     return;
                                 }
-                                let cursor = this.graph.viewport.screen_to_world(local);
-                                let before = (
-                                    this.graph.selected_nodes.clone(),
-                                    this.graph.selected_connections.clone(),
+                                this.begin_node_drag(
+                                    &id,
+                                    local,
+                                    event.modifiers.shift,
+                                    event.modifiers.alt,
+                                    cx,
                                 );
-                                if event.modifiers.shift {
-                                    if !this.graph.selected_nodes.remove(&id) {
-                                        this.graph.selected_nodes.insert(id.clone());
-                                    }
-                                } else if !this.graph.selected_nodes.contains(&id) {
-                                    this.graph.selected_nodes.clear();
-                                    this.graph.selected_connections.clear();
-                                    this.graph.selected_nodes.insert(id.clone());
-                                } else {
-                                    this.graph.selected_connections.clear();
-                                }
-                                if before
-                                    != (
-                                        this.graph.selected_nodes.clone(),
-                                        this.graph.selected_connections.clone(),
-                                    )
-                                {
-                                    this.emit_selection(cx);
-                                }
-                                if this.graph.selected_nodes.contains(&id) {
-                                    let selected: Vec<_> = this
-                                        .graph
-                                        .selected_nodes
-                                        .iter()
-                                        .filter_map(|selected_id| {
-                                            let node = this.graph.nodes.get(selected_id)?;
-                                            Some((
-                                                selected_id.clone(),
-                                                cursor - node.position,
-                                                node.position,
-                                            ))
-                                        })
-                                        .collect();
-                                    this.drag = Some(NodeDrag {
-                                        primary: id.clone(),
-                                        offsets: selected
-                                            .iter()
-                                            .map(|(id, offset, _)| (id.clone(), *offset))
-                                            .collect(),
-                                        starts: selected
-                                            .into_iter()
-                                            .map(|(id, _, position)| (id, position))
-                                            .collect(),
-                                        moved: false,
-                                        alter_groups: event.modifiers.alt,
-                                        shake: ShakeTracker::default(),
-                                    });
-                                }
-                                if event.modifiers.alt && this.drag.is_some() {
-                                    this.detach_node_from_groups_for_alt_drag(&id, cx);
-                                }
-                                cx.notify();
                             }
                         })
                     }),
@@ -8304,7 +8354,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                         )
                         .on_mouse_up(
                             MouseButton::Left,
-                            cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
                                 cx.stop_propagation();
                                 if this
                                     .draft
@@ -8313,7 +8363,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                 {
                                     this.finish_draft(&label_up_id, cx);
                                 }
-                                this.finish_left_gesture(true, &label_up_theme, cx);
+                                this.finish_left_gesture(true, this.local_screen(event.position), &label_up_theme, cx);
                             }),
                         )
                 })
@@ -8372,14 +8422,14 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     )
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                        cx.listener(move |this, event: &MouseUpEvent, _, cx| {
                             cx.stop_propagation();
                             if this.draft.as_ref().is_some_and(|draft| draft.origin != id) {
                                 this.finish_draft(&id, cx);
                             }
                             // The port stops bubbling, so it must also terminate any
                             // node, box, pan, or draft gesture owned by the root.
-                            this.finish_left_gesture(true, &dot_up_theme, cx);
+                            this.finish_left_gesture(true, this.local_screen(event.position), &dot_up_theme, cx);
                         }),
                     ),
             );
@@ -8600,7 +8650,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                                 .unwrap_or(false);
                             this.wire_drop_target = this.wire_drop_at(local);
                             if preserve_click_draft || !this.open_catalog_for_port_drop(local, &world_up_theme) {
-                                this.finish_left_gesture(preserve_click_draft, &world_up_theme, cx);
+                                this.finish_left_gesture(preserve_click_draft, local, &world_up_theme, cx);
                             } else {
                                 cx.notify();
                             }
@@ -8866,6 +8916,31 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .bg(rgb(theme.selection_box.background.rgb)
                         .opacity(theme.selection_box.background.alpha)),
             );
+        }
+
+        if let Some(drag) = &self.drag
+            && let Some(offset) = self.last_pointer_screen.and_then(|pointer| {
+                drag.duplicate_offset(pointer, viewport.zoom)
+            })
+        {
+            let color = theme.selection_box.border.color;
+            for (id, start) in &drag.starts {
+                let Some(size) = self.resolved_node_size(id) else { continue };
+                let position = viewport.world_to_screen(*start + offset);
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(position.x))
+                        .top(px(position.y))
+                        .w(px(viewport.scale_length(size.width)))
+                        .h(px(viewport.scale_length(size.height)))
+                        .rounded(px(viewport.scale_length(theme.node.border_radius)))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(rgb(color.rgb).opacity(color.alpha))
+                        .bg(rgb(color.rgb).opacity(0.10)),
+                );
+            }
         }
 
         let world_root = div()
@@ -9701,7 +9776,7 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
                     .unwrap_or(false);
                 this.wire_drop_target = this.wire_drop_at(local);
                 if preserve_click_draft || !this.open_catalog_for_port_drop(local, &root_up_theme) {
-                    this.finish_left_gesture(preserve_click_draft, &root_up_theme, cx);
+                    this.finish_left_gesture(preserve_click_draft, local, &root_up_theme, cx);
                 } else {
                     cx.notify();
                 }
@@ -9709,9 +9784,9 @@ impl<T: PortType, N: core::NodeId, P: core::PortId, C: core::ConnectionId> Rende
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
                 this.wire_drop_target = None;
-                this.finish_left_gesture(false, &root_up_out_theme, cx)
+                this.finish_left_gesture(false, this.local_screen(event.position), &root_up_out_theme, cx)
             }),
         )
         .on_mouse_up(
@@ -10087,6 +10162,38 @@ fn busy_overlay(id: &impl Hash, fraction: f32, theme: &NodeGraphTheme, zoom: f32
             .bg(light(0.55))
     });
     div().absolute().inset_0().child(band).children(line).into_any_element()
+}
+
+/// A short label the host shows on a node (see `NodeGraph::set_node_badges`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeBadge {
+    pub label: String,
+    /// Fill colour, `0xRRGGBB`; the label is drawn in the node's background
+    /// colour over it.
+    pub color: u32,
+}
+
+fn badge_overlay(badges: &[NodeBadge], theme: &NodeGraphTheme, zoom: f32) -> AnyElement {
+    let scale = |v: f32| px(v * zoom);
+    let text = theme.node.background;
+    div()
+        .absolute()
+        .top(scale(5.0))
+        .right(scale(6.0))
+        .flex()
+        .gap(scale(3.0))
+        .children(badges.iter().map(|badge| {
+            div()
+                .px(scale(5.0))
+                .rounded(scale(3.0))
+                .bg(rgb(badge.color))
+                .text_color(rgb(text.rgb))
+                .text_size(scale(9.0))
+                .line_height(scale(13.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(badge.label.clone())
+        }))
+        .into_any_element()
 }
 
 fn stable_hash(value: &impl Hash) -> u64 {
@@ -11243,7 +11350,7 @@ mod tests {
             editor.start_draft(&"out".into(), cx);
             editor.panning = Some(core::Point::new(10.0, 10.0));
             let theme = Arc::clone(cx.node_graph_theme());
-            editor.finish_left_gesture(false, &theme, cx);
+            editor.finish_left_gesture(false, core::Point::default(), &theme, cx);
             assert!(editor.panning.is_none());
             assert_eq!(
                 editor.draft.as_ref().map(|draft| draft.origin.as_str()),
@@ -11339,6 +11446,7 @@ mod tests {
                 starts: vec![(String::from("a"), core::Point::new(0.0, 0.0))],
                 moved: true,
                 alter_groups: false,
+                duplicate_from: None,
                 shake: ShakeTracker::default(),
             },
             &theme,
@@ -11387,6 +11495,7 @@ mod tests {
             starts,
             moved: true,
             alter_groups: false,
+            duplicate_from: None,
             shake: ShakeTracker::default(),
         });
         editor.cancel_gestures();
@@ -11443,6 +11552,40 @@ mod tests {
             assert!(editor.edit_inline_text_key("backspace", None, Modifiers::default(), cx));
             assert_eq!(editor.catalog_menu.as_ref().unwrap().query.text, "Zc");
         });
+    }
+
+    #[gpui::test]
+    fn graph_clipboard_shortcuts_dispatch_to_the_host(cx: &mut gpui::TestAppContext) {
+        cx.update(|app| {
+            set_node_graph_theme(app, NodeGraphTheme::default());
+            init(app);
+        });
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let mut editor = NodeGraph::new(interactive_graph(), cx);
+            editor.graph.selected_nodes.insert("a".into());
+            editor.focus(window, cx);
+            editor
+        });
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let observed = events.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(
+                &editor,
+                move |_, event: &core::GraphEvent<String, String, String, Kind>, _| match event {
+                    core::GraphEvent::NodesCopied { ids } if ids == &["a"] => {
+                        observed.borrow_mut().push("copy");
+                    }
+                    core::GraphEvent::NodesPasted { .. } => observed.borrow_mut().push("paste"),
+                    core::GraphEvent::DuplicateNodesRequested { ids, .. } if ids == &["a"] => {
+                        observed.borrow_mut().push("duplicate");
+                    }
+                    _ => {}
+                },
+            )
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-c cmd-v cmd-d");
+        assert_eq!(&*events.borrow(), &["copy", "paste", "duplicate"]);
     }
 
     #[gpui::test]
@@ -11896,6 +12039,52 @@ mod tests {
         assert_eq!(
             editor.group_label_at(core::Point::new(20.0, 20.0), &NodeGraphTheme::default()),
             None
+        );
+    }
+
+    #[gpui::test]
+    fn alt_drag_requests_one_duplicate_at_drop_and_keeps_originals(cx: &mut gpui::TestAppContext) {
+        let start = core::Point::new(10.0, 10.0);
+        let end = core::Point::new(54.0, 42.0);
+        let mut graph = interactive_graph();
+        graph.selected_nodes = HashSet::from(["a".into(), "b".into()]);
+        graph.viewport.zoom = 2.0;
+        let editor = cx.new(|_| NodeGraph::new_for_test(graph));
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let observed = requests.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(
+                &editor,
+                move |_, event: &core::GraphEvent<String, String, String, Kind>, _| {
+                    if let core::GraphEvent::DuplicateNodesRequested { ids, offset } = event {
+                        observed.borrow_mut().push((ids.iter().cloned().collect::<HashSet<_>>(), *offset));
+                    }
+                },
+            )
+        });
+        editor.update(cx, |editor, cx| {
+            let theme = NodeGraphTheme::default();
+            let original_nodes = editor.graph.nodes.clone();
+            editor.config.alt_drag_duplicates = true;
+            editor.canvas_bounds.set(Bounds::new(
+                point(px(0.0), px(0.0)),
+                gpui::size(px(500.0), px(500.0)),
+            ));
+            editor.begin_node_drag(&"a".into(), start, false, true, cx);
+            editor.finish_left_gesture(false, start, &theme, cx);
+            editor.begin_node_drag(&"a".into(), start, false, true, cx);
+            editor.handle_pointer_move(end, &theme, cx);
+            assert_eq!(editor.graph.nodes, original_nodes);
+            editor.cancel_gestures();
+            editor.finish_left_gesture(false, end, &theme, cx);
+            editor.begin_node_drag(&"a".into(), start, false, true, cx);
+            editor.handle_pointer_move(end, &theme, cx);
+            editor.finish_left_gesture(false, end, &theme, cx);
+            assert_eq!(editor.graph.nodes, original_nodes);
+        });
+        assert_eq!(
+            &*requests.borrow(),
+            &[(HashSet::from(["a".into(), "b".into()]), core::Point::new(22.0, 16.0))]
         );
     }
 

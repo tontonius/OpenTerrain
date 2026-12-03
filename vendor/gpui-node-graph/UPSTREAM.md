@@ -51,6 +51,9 @@ Not taken: the audits, browser (Trunk/WebAssembly) packaging and CI.
   instead of the built-in anchor menu.
 - `set_busy_node`: the host marks the node it is computing; it gets a moving
   shine and a progress line along its bottom edge.
+- `context_node`: with `host_port_menu`, the node under the last right-click,
+  for a host node menu. `set_node_badges`: short host labels drawn as pills
+  in a node's header (OpenTerrain marks the terrain and exported nodes).
 
 To pull upstream changes, diff upstream against the commit above and apply
 them here by hand.
