@@ -22,6 +22,7 @@ pub mod biome;
 pub mod bomber;
 pub mod climate;
 pub mod colour;
+pub mod colour_transport;
 pub mod common;
 pub mod data;
 pub mod disturbance;
@@ -147,6 +148,7 @@ pub fn registry() -> NodeRegistry {
     // Colour
     r.register(texture::Texture::default());
     r.register(colour::Colourise::default());
+    r.register(colour_transport::ColourTransport::default());
     r.register(satmap::SatMapNode::default());
     r.register(colour::Blend::default());
     r.register(colour::Layers::default());

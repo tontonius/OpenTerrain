@@ -135,6 +135,18 @@ fn tiles_cover_every_sample_once() {
     assert!(t[2].owns(999.0, 6.0));
 }
 
+#[test]
+fn colour_erosion_keeps_flow_paths_across_tile_edges() {
+    let reg = registry();
+    let dir = temp_dir("tiled-colour-erosion");
+    let (p, id) = support::project_for(&reg, "colour.downhill", &dir);
+    let res = 97;
+    let spec = GridSpec::full_world(&p.world, res).unwrap();
+    let whole = evaluate_node(&p.graph, &reg, &p.world, spec, &id, &EvalOptions::default()).unwrap();
+    let tiled = tiled_outputs(&p, &reg, &id, res, 24);
+    assert_eq!(whole["out"].samples(), tiled["out"].samples());
+}
+
 /// The main check on every node's [`NodeKind::reach`]: for each node type
 /// that says it is local, a tiled evaluation (tiles that don't divide the
 /// grid evenly) is bit-identical to an untiled one. Global nodes must come

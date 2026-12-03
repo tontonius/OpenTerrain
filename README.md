@@ -32,7 +32,11 @@ engine, and a command-line tool that builds terrains without the editor.
   - **Data masks:** slope, aspect, curvature, flow, wetness, soil, climate,
     sun exposure and occlusion.
   - **Colour:** gradients, layered materials, and ground colours sampled
-    from Copernicus Sentinel-2 satellite imagery.
+    from Copernicus Sentinel-2 satellite imagery. For sediment-like streaks,
+    connect a heightfield and a colour map (such as SatMap) to **Colour Erosion**.
+    Carry distance controls how far pigment travels and Strength controls the
+    tint. An optional application mask, such as an erosion node's Deposition
+    output, limits where the tint appears.
   - **Vegetation:** biome classification, ecosystem simulation and plant
     placement.
   - **Output:** normal maps, splat maps and packed masks.
