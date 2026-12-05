@@ -8,7 +8,7 @@ command line.
 
 [Quick start](#quick-start) · [Sample projects](#sample-projects) · [Contribute](#contribute) · [Roadmap](ROADMAP.md)
 
-![A rocky ridge cuts through the Asterfall Crown landscape, rendered in OpenTerrain](crates/viewport/shot-asterfall.png)
+![The OpenTerrain editor showing a mountain with lakes and rivers in the 3D viewport, with the node graph below and the Inspector on the right](docs/images/openterrain-editor.jpeg)
 
 **Early development.** The engine and CLI can be built from source today. The
 GPUI editor is a prototype focused on Apple Silicon. See the [roadmap](ROADMAP.md)
