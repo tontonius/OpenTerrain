@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   rust-tests:
-    name: Rust tests
+    name: Rust workspace tests (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -21,4 +21,18 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --workspace --release --locked
+      # The bit-for-bit reference test runs on macOS ARM below.
+      - run: cargo +stable test --workspace --release --locked --no-fail-fast -- --skip golden_hashes
+
+  reference-hashes:
+    name: Terrain reference hashes (macOS ARM)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --release -p terrain-nodes --test nodes golden_hashes -- --exact
