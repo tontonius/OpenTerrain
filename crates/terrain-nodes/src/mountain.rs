@@ -52,7 +52,7 @@ impl Default for Mountain {
             ],
         )];
         params.push(shape(
-            ParamDef::metres("radius_m", "Radius", 3500.0, 10.0, 1_000_000.0)
+            ParamDef::metres("radius_m", "Radius", 3500.0, 10.0, 1_000_000.0).scrub_logarithmic()
                 .describe("Radius of the mountain's footprint, in metres."),
         ));
         params.extend(height_params(1800.0, 0.0).into_iter().map(shape));

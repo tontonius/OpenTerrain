@@ -47,26 +47,26 @@ impl Default for Multiscale {
                 ],
                 outputs,
                 params: vec![
-                    ParamDef::float("duration", "Duration", 0.3, 0.0, 10.0).describe(
+                    ParamDef::float("duration", "Duration", 0.3, 0.0, 10.0).scrub_curve(0.1).describe(
                         "How long erosion runs. Longer reshapes the terrain more; shorter keeps the \
                          original forms.",
                     ),
-                    ParamDef::float("downcutting", "Downcutting", 0.25, 0.0, 20.0)
+                    ParamDef::float("downcutting", "Downcutting", 0.25, 0.0, 20.0).scrub_curve(0.1)
                         .describe("How deeply water cuts into the terrain: deeper valleys and gullies."),
                     ParamDef::float("gully_depth", "Gully depth", 0.2, 0.0, 2.0).describe(
                         "How deeply the finest gullies cut compared with the big valleys: 1 cuts every \
                          scale alike; lower keeps the valleys and makes fine gullies shallower, \
                          higher deepens them. Scales in between are blended.",
                     ),
-                    ParamDef::metres("erosion_scale_m", "Erosion scale", 1000.0, 20.0, 20_000.0).describe(
+                    ParamDef::metres("erosion_scale_m", "Erosion scale", 1000.0, 20.0, 20_000.0).scrub_logarithmic().describe(
                         "Size of the largest erosion features, from fine gullies to wide ravines. Larger \
                          scales add coarser levels.",
                     ),
-                    ParamDef::metres("detail_m", "Detail size", 4.0, 1.0, 1000.0).describe(
+                    ParamDef::metres("detail_m", "Detail size", 4.0, 1.0, 1000.0).scrub_logarithmic().describe(
                         "Finest scale simulated (cell size in metres). Larger is faster and leaves fine \
                          detail to later nodes.",
                     ),
-                    ParamDef::float("shape", "Shape", 0.7, 0.0, 20.0).describe(
+                    ParamDef::float("shape", "Shape", 0.7, 0.0, 20.0).scrub_curve(0.3).describe(
                         "How much slopes collapse to their angle of repose: low keeps sharp, original \
                          shapes, high rounds and reshapes peaks into talus.",
                     ),
@@ -77,7 +77,7 @@ impl Default for Multiscale {
                         "How much the angle of repose varies with position and height. Breaks up uniform \
                          slopes and bands steep faces with altitude.",
                     ),
-                    ParamDef::float("deposition", "Deposition", 0.05, 0.0, 10.0).describe(
+                    ParamDef::float("deposition", "Deposition", 0.05, 0.0, 10.0).scrub_curve(0.02).describe(
                         "How readily sediment settles in hollows and valley floors. Higher values fill \
                          closed hollows into flat-floored basins. Zero disables it.",
                     ),

@@ -44,11 +44,11 @@ impl Default for Hydraulic {
                         .describe("Share of the water lost per kilometre it flows."),
                     ParamDef::float("downcutting", "Downcutting", 1.0, 0.0, 4.0)
                         .describe("Multiplier on river erosion. Zero stops new wear."),
-                    ParamDef::metres("detail_m", "Detail size", 8.0, 1.0, 1000.0).describe(
+                    ParamDef::metres("detail_m", "Detail size", 8.0, 1.0, 1000.0).scrub_logarithmic().describe(
                         "Cell size the rivers are simulated at, in metres: about the width of the smallest \
                          valleys. Smaller is slower. The result is the same at any preview or build resolution.",
                     ),
-                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.002, 0.0, 1.0)
+                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.002, 0.0, 1.0).scrub_curve(0.001)
                         .unit("m²/yr")
                         .describe("Soil creep that rounds hillslopes and smooths small rills between rivers."),
                 ],

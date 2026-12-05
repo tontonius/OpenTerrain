@@ -19,7 +19,7 @@ use basis::Basis;
 /// Parameters shared by every noise node.
 fn common_params() -> Vec<ParamDef> {
     vec![
-        ParamDef::metres("feature_size_m", "Feature size", 3000.0, 10.0, 100_000.0)
+        ParamDef::metres("feature_size_m", "Feature size", 3000.0, 10.0, 100_000.0).scrub_logarithmic()
             .describe("Size of the largest features, in metres."),
         ParamDef::metres("height_m", "Height", 1000.0, 0.0, 20_000.0)
             .describe(

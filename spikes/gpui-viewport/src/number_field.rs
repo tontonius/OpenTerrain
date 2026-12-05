@@ -15,17 +15,27 @@ const SCRUB_PIXELS: f64 = 240.0;
 const FINE_SPEED: f64 = 0.1;
 
 #[derive(Clone, Copy, Debug)]
+enum Scale { Linear, Logarithmic, ShiftedLog(f64) }
+
+#[derive(Clone, Copy, Debug)]
 pub struct NumberRange {
     pub min: f64,
     max: f64,
     step: f64,
     integer: bool,
-    logarithmic: bool,
+    scrub_span: Option<f64>,
+    scale: Scale,
 }
 
 impl NumberRange {
     pub fn new(min: f64, max: f64, step: f64) -> Self {
-        Self { min, max, step, integer: false, logarithmic: false }
+        Self { min, max, step, integer: false, scrub_span: None, scale: Scale::Linear }
+    }
+
+    /// Change drag sensitivity and the displayed fill without narrowing valid values.
+    pub fn scrub_span(mut self, span: f64) -> Self {
+        if span.is_finite() && span > 0.0 { self.scrub_span = Some(span); }
+        self
     }
 
     pub fn integer(mut self) -> Self {
@@ -34,9 +44,19 @@ impl NumberRange {
     }
 
     pub fn logarithmic(mut self) -> Self {
-        self.logarithmic = self.min > 0.0 && self.max > self.min;
+        if self.min > 0.0 && self.max > self.min { self.scale = Scale::Logarithmic; }
         self
     }
+
+    pub fn shifted_log(mut self, knee: f64) -> Self {
+        if knee.is_finite() && knee > 0.0 && self.max > self.min {
+            self.scale = Scale::ShiftedLog(knee);
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scrub_distance(self) -> f64 { self.scrub_span.unwrap_or(self.max - self.min) }
 
     fn clamp(self, value: f64) -> f64 {
         let value = if self.integer { value.round() } else { value };
@@ -48,29 +68,48 @@ impl NumberRange {
         value.is_finite().then(|| self.clamp(value))
     }
 
-    fn fraction(self, value: f64) -> f32 {
-        if self.min == self.max {
-            return 0.0;
-        }
-        let fraction = if self.logarithmic {
-            (value / self.min).ln() / (self.max / self.min).ln()
-        } else {
-            (value - self.min) / (self.max - self.min)
-        };
-        fraction.clamp(0.0, 1.0) as f32
+    fn position(self, value: f64) -> f64 {
+        if self.min >= self.max { return 0.0; }
+        let value = value.clamp(self.min, self.max);
+        match self.scale {
+            Scale::Linear => (value - self.min) / (self.max - self.min),
+            Scale::Logarithmic => (value / self.min).ln() / (self.max / self.min).ln(),
+            Scale::ShiftedLog(knee) => ((value - self.min) / knee).ln_1p()
+                / ((self.max - self.min) / knee).ln_1p(),
+        }.clamp(0.0, 1.0)
     }
 
-    // Keep an unrounded accumulator, so small movements still add up when
-    // scrubbing integers. Clamp it at the edges so reversing responds at once.
-    fn scrub(self, raw: f64, pixels: f64, fine: bool) -> f64 {
-        let fraction = pixels * if fine { FINE_SPEED } else { 1.0 } / SCRUB_PIXELS;
-        let next = if self.logarithmic {
-            raw * (self.max / self.min).powf(fraction)
-        } else {
-            raw + (self.max - self.min) * fraction
-        };
-        next.clamp(self.min, self.max)
+    fn value_at(self, position: f64) -> f64 {
+        let t = position.clamp(0.0, 1.0);
+        if t == 0.0 { return self.min; }
+        if t == 1.0 { return self.max; }
+        match self.scale {
+            Scale::Linear => self.min + (self.max - self.min) * t,
+            Scale::Logarithmic => self.min * (t * (self.max / self.min).ln()).exp(),
+            Scale::ShiftedLog(knee) => self.min + knee * (t * ((self.max - self.min) / knee).ln_1p()).exp_m1(),
+        }
     }
+
+    fn fraction(self, value: f64) -> f32 {
+        if let Some(span) = self.scrub_span {
+            (0.5 + value / span).clamp(0.0, 1.0) as f32
+        } else {
+            self.position(value) as f32
+        }
+    }
+
+    // Accumulate without rounding, and clamp at bounds so reversing responds immediately.
+    fn scrub(self, raw: f64, pixels: f64, fine: bool) -> f64 {
+        let delta = pixels * if fine { FINE_SPEED } else { 1.0 } / SCRUB_PIXELS;
+        if matches!(self.scale, Scale::Linear) {
+            (raw + self.scrub_span.unwrap_or(self.max - self.min) * delta).clamp(self.min, self.max)
+        } else {
+            self.value_at(self.position(raw) + delta)
+        }
+    }
+
+    fn nonlinear(self) -> bool { !matches!(self.scale, Scale::Linear) }
+
 }
 
 fn round_significant(value: f64, digits: i32) -> f64 {
@@ -313,12 +352,12 @@ impl Render for NumberField {
         let set_value = cx.weak_entity();
         let pressed = self.drag.is_some();
         let track = if pressed { p.scrub_track_pressed } else { p.scrub_track };
-        let fill = self.range.fraction(self.value);
+        let fill_fraction = self.range.fraction(self.value);
         // Coincident color stops create the hard edge while the field keeps its rounded corners.
         let background = linear_gradient(
             90.0,
-            linear_color_stop(rgb(p.scrub_fill), fill),
-            linear_color_stop(rgb(track), fill),
+            linear_color_stop(rgb(p.scrub_fill), fill_fraction),
+            linear_color_stop(rgb(track), fill_fraction),
         );
         let reset = (self.value != self.default_value).then(|| {
             let label = format!("Reset {} to default", self.label);
@@ -346,7 +385,30 @@ impl Render for NumberField {
                 .track_focus(&self.focus)
                 .tab_index(0)
                 .cursor_col_resize()
+                .relative()
                 .bg(background)
+                .children(self.range.nonlinear().then(|| {
+                    let range = self.range;
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let width = f32::from(bounds.size.width);
+                            if width < 24.0 { return; }
+                            // Equal value intervals make the changing sensitivity visible.
+                            let mut last_x = -10.0_f32;
+                            for i in 1..100 {
+                                let value = range.min + (range.max - range.min) * i as f64 / 100.0;
+                                let x = width * range.fraction(value);
+                                if x - last_x < 3.0 || x > width - 3.0 { continue; }
+                                last_x = x;
+                                window.paint_quad(fill(
+                                    Bounds::new(point(bounds.origin.x + px(x), bounds.origin.y + bounds.size.height - px(3.0)), size(px(1.0), px(1.0))),
+                                    rgba(0xffffff70),
+                                ));
+                            }
+                        },
+                    ).absolute().inset_0().size_full()
+                }))
                 .when(!pressed, |control| {
                     control
                         .hover(|style| style.border_color(rgb(p.muted)))
@@ -448,6 +510,41 @@ mod tests {
         assert_eq!(range.parse("inf"), None);
         assert_eq!(range.parse("NaN"), None);
         assert_eq!(range.parse("-"), None);
+    }
+
+    #[test]
+    fn world_sized_scrubbing_keeps_the_full_value_range() {
+        let range = NumberRange::new(-1_000_000.0, 1_000_000.0, 1.0).scrub_span(8192.0);
+        assert_eq!(range.scrub(0.0, 240.0, false), 8192.0);
+        assert_eq!(range.scrub(50_000.0, -120.0, false), 45_904.0);
+        assert_eq!(range.scrub(0.0, 240.0, true), 819.2);
+        assert_eq!(range.fraction(0.0), 0.5);
+        assert_eq!(range.fraction(-4096.0), 0.0);
+        assert_eq!(range.fraction(4096.0), 1.0);
+        assert_eq!(range.parse("50000"), Some(50_000.0));
+    }
+
+    #[test]
+    fn nonlinear_mapping_round_trips_and_reverses_at_bounds() {
+        for range in [NumberRange::new(0.0, 10.0, 0.01).shifted_log(0.1),
+                      NumberRange::new(1.0, 1000.0, 1.0).logarithmic()] {
+            assert_eq!(range.value_at(0.0), range.min);
+            assert_eq!(range.value_at(1.0), range.max);
+            let mut last = range.min;
+            for i in 1..100 {
+                let t = i as f64 / 100.0;
+                let value = range.value_at(t);
+                assert!(value > last);
+                assert!((range.position(value) - t).abs() < 1e-12);
+                last = value;
+            }
+            assert!(range.scrub(range.max, -1.0, false) < range.max);
+            assert!(range.scrub(range.min, 1.0, false) > range.min);
+            assert!(range.scrub(range.min, 1.0, true) < range.scrub(range.min, 1.0, false));
+        }
+        let zero = NumberRange::new(0.0, 10.0, 0.01).shifted_log(0.1);
+        assert_eq!(zero.parse("0"), Some(0.0));
+        assert_eq!(zero.parse("2.34567"), Some(2.34567));
     }
 
     #[test]

@@ -57,11 +57,11 @@ impl Default for Transport {
                     ParamDef::int("time_steps", "Time steps", 1000, 10, 20_000)
                         .describe("Steps the duration is split into. Each runs every particle once."),
                     ParamDef::float("rainfall_m_yr", "Rainfall", 1.0, 0.0, 10.0).unit("m/yr"),
-                    ParamDef::float("erosion", "Erosion strength", 30.0, 0.0, 10_000.0).describe(
+                    ParamDef::float("erosion", "Erosion strength", 30.0, 0.0, 10_000.0).scrub_curve(15.0).describe(
                         "Multiplies the paper's suspension coefficient. Erosion grows with velocity⁴ and \
                          finer detail sizes run deeper, faster water, so lower it at small detail sizes.",
                     ),
-                    ParamDef::float("deposition", "Deposition", 0.001, 0.0, 1.0)
+                    ParamDef::float("deposition", "Deposition", 0.001, 0.0, 1.0).scrub_curve(0.0005)
                         .unit("m/s")
                         .describe("How quickly slowing water drops its sediment. Higher values build fans and \
                                    braided channels closer to the source."),
@@ -69,7 +69,7 @@ impl Default for Transport {
                         "Friction of the river bed. Lower values let rivers keep their momentum longer, \
                          so they meander more.",
                     ),
-                    ParamDef::float("evaporation", "Evaporation", 0.0005, 0.0, 0.1)
+                    ParamDef::float("evaporation", "Evaporation", 0.0005, 0.0, 0.1).scrub_curve(0.00025)
                         .unit("1/s")
                         .describe("How quickly water is lost as it flows."),
                     ParamDef::float("uplift_mm_yr", "Uplift", 0.0, 0.0, 20.0)

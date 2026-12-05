@@ -81,6 +81,17 @@ pub enum ParamKind {
     Polygons,
 }
 
+/// Optional inspector mapping for a numeric parameter. Values remain in physical units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScrubScale {
+    /// A zero-compatible logarithmic curve; `knee` controls low-end sensitivity.
+    ShiftedLog { knee: f64 },
+    Logarithmic,
+    /// A position offset, scrubbed across one world dimension.
+    WorldPosition { axis: usize },
+}
+
 /// Declaration of one node parameter. The Godot inspector is built from these.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ParamDef {
@@ -106,6 +117,9 @@ pub struct ParamDef {
     /// keep their values. `None` = always shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown_when: Option<ShownWhen>,
+    /// Explicit inspector scrub mapping, independent of stored values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrub_scale: Option<ScrubScale>,
 }
 
 /// When a setting is shown (see [`ParamDef::shown_when`]).
@@ -134,6 +148,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -155,6 +170,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -169,6 +185,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -188,6 +205,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -203,6 +221,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -218,6 +237,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -235,6 +255,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -250,6 +271,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -265,6 +287,7 @@ impl ParamDef {
             drivable: false,
             group: String::new(),
             shown_when: None,
+            scrub_scale: None,
         }
     }
 
@@ -275,6 +298,26 @@ impl ParamDef {
             "only floats are drivable"
         );
         self.drivable = true;
+        self
+    }
+
+    /// Give a numeric field a zero-compatible logarithmic scrub curve.
+    pub fn scrub_curve(mut self, knee: f64) -> Self {
+        assert!(knee.is_finite() && knee > 0.0);
+        self.scrub_scale = Some(ScrubScale::ShiftedLog { knee });
+        self
+    }
+
+    /// Match position dragging to the corresponding world dimension.
+    pub fn scrub_world_position(mut self, axis: usize) -> Self {
+        assert!(axis < 2);
+        self.scrub_scale = Some(ScrubScale::WorldPosition { axis });
+        self
+    }
+
+    /// Use a logarithmic scrub curve for a positive numeric range.
+    pub fn scrub_logarithmic(mut self) -> Self {
+        self.scrub_scale = Some(ScrubScale::Logarithmic);
         self
     }
 

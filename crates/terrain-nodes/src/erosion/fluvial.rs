@@ -58,7 +58,7 @@ impl Default for Fluvial {
                         "How strongly water gathers into the steepest path. Low values spread it over \
                          slopes; high values make sharp single channels.",
                     ),
-                    ParamDef::float("channel_area_m2", "Channel threshold", 2_000.0, 0.0, 10_000_000.0)
+                    ParamDef::float("channel_area_m2", "Channel threshold", 2_000.0, 0.0, 10_000_000.0).scrub_curve(1000.0)
                         .unit("m²")
                         .describe(
                             "Drained area where water starts cutting channels. Above it rivers carve valleys; \
@@ -68,7 +68,7 @@ impl Default for Fluvial {
                     ParamDef::float("uplift_mm_yr", "Uplift", 0.0, 0.0, 20.0)
                         .unit("mm/yr")
                         .describe("Tectonic uplift, raising the land while rivers cut it. Scaled by the Uplift mask."),
-                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.002, 0.0, 1.0)
+                    ParamDef::float("creep_m2_yr", "Hillslope creep", 0.002, 0.0, 1.0).scrub_curve(0.001)
                         .unit("m²/yr")
                         .describe("Soil creep that rounds ridges and fills small rills."),
                     ParamDef::float("talus_soft_deg", "Soft rock angle", 40.0, 5.0, 80.0)

@@ -1634,7 +1634,7 @@ impl Editor {
                 continue;
             }
             let value = params.get(&def.key).cloned().unwrap_or_else(|| def.default.clone());
-            let number = settings::number_range(&def).map(|range| {
+            let number = settings::number_range(&def, self.project.world.size_m).map(|range| {
                 let state = cx.new(|cx| {
                     let default = def.default.as_f64().unwrap_or(range.min);
                     NumberField::new(

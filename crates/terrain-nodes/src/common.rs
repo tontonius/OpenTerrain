@@ -24,9 +24,9 @@ pub fn mask_out(mut grid: Grid) -> Result<Outputs> {
 /// "Position X/Y" parameters: an offset from the world centre, in metres.
 pub fn position_params() -> Vec<ParamDef> {
     vec![
-        ParamDef::metres("pos_x_m", "Position X", 0.0, -1_000_000.0, 1_000_000.0)
+        ParamDef::metres("pos_x_m", "Position X", 0.0, -1_000_000.0, 1_000_000.0).scrub_world_position(0)
             .describe("East/west offset from the centre of the world, in metres."),
-        ParamDef::metres("pos_y_m", "Position Y", 0.0, -1_000_000.0, 1_000_000.0)
+        ParamDef::metres("pos_y_m", "Position Y", 0.0, -1_000_000.0, 1_000_000.0).scrub_world_position(1)
             .describe("North/south offset from the centre of the world, in metres."),
     ]
 }

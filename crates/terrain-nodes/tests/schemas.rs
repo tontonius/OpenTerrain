@@ -44,7 +44,7 @@ fn contract(schema: &terrain_core::NodeSchema) -> Value {
         .map(|p| {
             let mut v = serde_json::to_value(p).unwrap();
             let o = v.as_object_mut().unwrap();
-            for k in ["key", "label", "unit", "description", "step"] {
+            for k in ["key", "label", "unit", "description", "step", "scrub_scale"] {
                 o.remove(k);
             }
             // Enum option keys are stored in projects; their labels are not.
