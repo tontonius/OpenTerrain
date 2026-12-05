@@ -116,9 +116,6 @@ const DEFAULT_HAZE: f64 = viewport::DEFAULT_HAZE as f64;
 const PREVIEW_RES: u32 = 512;
 /// Resolution evaluated while a number is being scrubbed.
 const DRAG_RES: u32 = 256;
-/// Memory for cached node results (upstream nodes aren't recomputed when a
-/// downstream setting changes).
-const CACHE_BYTES: usize = 3 << 30;
 /// Column spacing and vertical gap for the automatic graph layout.
 const LAYOUT_DX: f32 = 240.0;
 const LAYOUT_GAP: f32 = 30.0;
@@ -478,7 +475,12 @@ impl Editor {
         let use_gpu = store.device() == EvaluationDevice::Gpu;
         ui::apply_appearance(defaults.appearance.theme, window, cx);
         let preferences = cx.new(|_| store);
-        let preferences_view = cx.new(|cx| PreferencesView::new(preferences.clone(), cx));
+        let cache = Arc::new(EvalCache::new((defaults.cache.memory_gb as usize).saturating_mul(1 << 30)));
+        let bench = Bench::from_env();
+        let cache_error = if bench.is_none() {
+            store::configure(&cache, defaults.cache).err().map(|error| format!("Could not configure cache: {error:#}"))
+        } else { None };
+        let preferences_view = cx.new(|cx| PreferencesView::new(preferences.clone(), cache.clone(), cache_error, cx));
         let mut previous_theme = defaults.appearance.theme;
         let mut previous_graph = defaults.graph;
         let mut previous_follow = defaults.viewport.follow_selection;
@@ -610,7 +612,6 @@ impl Editor {
         })
         .detach();
 
-        let bench = Bench::from_env();
         let lens = number("Focal length", "mm", NumberRange::new(14.0, 400.0, 1.0), DEFAULT_LENS_MM, cx);
         // A new lens keeps the framing: the camera steps back or in.
         cx.subscribe(&lens, |this: &mut Self, _, edit: &NumberEdit, cx| {
@@ -655,7 +656,7 @@ impl Editor {
             water_controls,
             avg_interval: 0.0,
             registry,
-            cache: Arc::new(EvalCache::new(CACHE_BYTES)),
+            cache,
             project: Project::default(),
             project_path: None,
             recent: recent::Recent::load(),
@@ -691,9 +692,6 @@ impl Editor {
             _export_poll: None,
             build_dirty: false,
         };
-        if editor.bench.is_none() {
-            store::open(&editor.cache);
-        }
         // The last project worked on, else the first sample.
         let last = editor.recent.projects.first().map(|r| r.path.clone()).filter(|p| p.exists());
         let opened = last.is_some_and(|path| editor.open_path(path, true, cx));

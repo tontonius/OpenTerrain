@@ -56,6 +56,20 @@ pub struct EvaluationPreferences {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CachePreferences {
+    pub memory_gb: u32,
+    pub disk_enabled: bool,
+    pub disk_gb: u32,
+}
+
+impl Default for CachePreferences {
+    fn default() -> Self {
+        Self { memory_gb: 3, disk_enabled: true, disk_gb: 20 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ViewportPreferences {
     pub statistics: bool,
     pub startup_shadows: bool,
@@ -199,6 +213,7 @@ pub enum SettingsPage {
     #[serde(rename = "node_graph")]
     Graph,
     Evaluation,
+    Cache,
     KeyboardShortcuts,
     #[default]
     #[serde(other)]
@@ -212,6 +227,7 @@ pub struct Preferences {
     pub viewport: ViewportPreferences,
     pub graph: GraphPreferences,
     pub evaluation: EvaluationPreferences,
+    pub cache: CachePreferences,
     pub settings_page: SettingsPage,
 }
 
@@ -323,6 +339,7 @@ mod tests {
         assert_eq!(values.graph, GraphPreferences::default());
         assert_eq!(values.graph.wire_style, WireStyle::Curved);
         assert_eq!(values.evaluation, EvaluationPreferences::default());
+        assert_eq!(values.cache, CachePreferences::default());
         assert_eq!(values.settings_page, SettingsPage::Appearance);
     }
 
@@ -342,6 +359,7 @@ mod tests {
         store.change(|values| values.appearance.theme = ThemePreference::System);
         store.change(|values| values.graph.wire_style = WireStyle::AutoRoute);
         store.change(|values| values.settings_page = SettingsPage::Graph);
+        store.change(|values| { values.cache.memory_gb = 6; values.cache.disk_enabled = false; values.cache.disk_gb = 50; });
         assert_eq!(store.resolution(), 1536);
         assert_eq!(store.device(), EvaluationDevice::Cpu);
 

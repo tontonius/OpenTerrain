@@ -1,6 +1,8 @@
 //! Native settings dialog and its category navigation.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use terrain_core::EvalCache;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
@@ -19,8 +21,8 @@ use crate::ui::{self, Palette};
 actions!(openterrain, [OpenPreferences]);
 
 impl SettingsPage {
-    const ALL: [Self; 5] =
-        [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation, Self::KeyboardShortcuts];
+    const ALL: [Self; 6] =
+        [Self::Appearance, Self::Viewport, Self::Graph, Self::Evaluation, Self::Cache, Self::KeyboardShortcuts];
 
     fn label(self) -> &'static str {
         match self {
@@ -28,6 +30,7 @@ impl SettingsPage {
             Self::Viewport => "Viewport",
             Self::Graph => "Node Graph",
             Self::Evaluation => "Evaluation",
+            Self::Cache => "Cache",
             Self::KeyboardShortcuts => "Keyboard Shortcuts",
         }
     }
@@ -38,6 +41,7 @@ impl SettingsPage {
             Self::Viewport => IconName::Eye,
             Self::Graph => IconName::Network,
             Self::Evaluation => IconName::Cpu,
+            Self::Cache => IconName::FolderOpen,
             Self::KeyboardShortcuts => IconName::Keyboard,
         }
     }
@@ -47,6 +51,7 @@ pub fn open(view: Entity<PreferencesView>, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
+    view.update(cx, |_, cx| cx.notify());
     ui::open_modal(window, cx, move |dialog, _, _| {
         dialog
             .w(px(1040.0))
@@ -65,13 +70,75 @@ pub struct PreferencesView {
     store: Entity<PreferenceStore>,
     page: SettingsPage,
     scroll: HashMap<SettingsPage, ScrollHandle>,
+    cache: Arc<EvalCache>,
+    cache_error: Option<String>,
 }
 
 impl PreferencesView {
-    pub fn new(store: Entity<PreferenceStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<PreferenceStore>, cache: Arc<EvalCache>, cache_error: Option<String>, cx: &mut Context<Self>) -> Self {
         let page = store.read(cx).values.settings_page;
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store, page, scroll: HashMap::new() }
+        Self { store, page, scroll: HashMap::new(), cache, cache_error }
+    }
+
+    fn change_cache(&mut self, edit: impl FnOnce(&mut crate::preferences::CachePreferences), cx: &mut Context<Self>) {
+        let saved = self.store.update(cx, |store, cx| {
+            let saved = store.change(|values| edit(&mut values.cache));
+            cx.notify();
+            saved
+        });
+        if saved {
+            self.cache_error = crate::store::configure(&self.cache, self.store.read(cx).values.cache)
+                .err().map(|error| format!("Could not configure cache: {error:#}"));
+        }
+        cx.notify();
+    }
+
+    fn cache_page(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {
+        let stats = self.cache.stats();
+        let disk_bytes = if values.cache.disk_enabled { stats.disk_bytes } else { crate::store::retained_bytes() };
+        let memory = ui::segmented(p).children([1, 3, 6, 12].into_iter().map(|gb| {
+            ui::choice(ui::button(("cache-memory", gb as usize)).ghost().label(format!("{gb} GB"))
+                .on_click(cx.listener(move |this, _, _, cx| this.change_cache(|cache| cache.memory_gb = gb, cx))),
+                values.cache.memory_gb == gb)
+        }));
+        let disk = ui::segmented(p).children([5, 20, 50, 100].into_iter().map(|gb| {
+            ui::choice(ui::button(("cache-disk", gb as usize)).ghost().label(format!("{gb} GB"))
+                .on_click(cx.listener(move |this, _, _, cx| this.change_cache(|cache| cache.disk_gb = gb, cx))),
+                values.cache.disk_gb == gb)
+        }));
+        let enabled = Switch::new("cache-enabled").accessibility_label("Disk cache")
+            .color(rgb(p.switch_on)).checked(values.cache.disk_enabled)
+            .on_change(cx.listener(|this, checked: &bool, _, cx| this.change_cache(|cache| cache.disk_enabled = *checked, cx)));
+        let clear = ui::button("clear-cache").label("Clear cache").on_click(cx.listener(|_this, _, window, cx| {
+            let answer = window.prompt(PromptLevel::Warning, "Clear the cache?", Some("Cached results will be removed and terrain may need to be recomputed."), &["Clear cache", "Cancel"], cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if matches!(answer.await, Ok(0)) {
+                    let _ = this.update(cx, |this, cx| {
+                        let disk_enabled = this.store.read(cx).values.cache.disk_enabled;
+                        this.cache_error = crate::store::clear(&this.cache, disk_enabled).err().map(|error| format!("Could not clear cache: {error:#}"));
+                        cx.notify();
+                    });
+                }
+            }).detach();
+        }));
+        let path = crate::store::location();
+        let location = path.as_ref().map(|path| path.display().to_string()).unwrap_or_else(|| "Unavailable".into());
+        let reveal = ui::button("reveal-cache").ghost().label("Reveal in Finder").on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(path) = &path {
+                match std::fs::create_dir_all(path) {
+                    Ok(()) => cx.reveal_path(path),
+                    Err(error) => { this.cache_error = Some(format!("Could not open cache location: {error}")); cx.notify(); }
+                }
+            }
+        }));
+        div()
+            .child(row("Memory limit", "Maximum RAM used for cached results.", memory, p))
+            .child(row("Disk cache", "Keep results on disk between sessions.", enabled, p))
+            .child(row("Disk limit", "Older cached results are removed as needed.", disk, p))
+            .child(row("Usage", format!("Memory: {} / {} GB · Disk: {} / {} GB", format_bytes(stats.bytes as u64), values.cache.memory_gb, format_bytes(disk_bytes), values.cache.disk_gb), clear, p))
+            .child(row("Cache location", location, reveal, p))
+            .children(self.cache_error.clone().map(|message| div().pt_4().text_sm().text_color(rgb(p.error)).child(message)))
     }
 
     fn toggle(
@@ -496,6 +563,7 @@ impl Render for PreferencesView {
             SettingsPage::Viewport => self.viewport(values, p, cx),
             SettingsPage::Graph => self.graph(values, p, cx),
             SettingsPage::Evaluation => self.evaluation(store, p, cx),
+            SettingsPage::Cache => self.cache_page(values, p, cx),
             SettingsPage::KeyboardShortcuts => keyboard_shortcuts(p),
         };
         let body = div()
@@ -565,7 +633,12 @@ fn shortcut_row(label: &'static str, keys: impl IntoIterator<Item = &'static str
         ))
 }
 
-fn row(label: &'static str, detail: &'static str, control: impl IntoElement, p: Palette) -> Div {
+fn format_bytes(bytes: u64) -> String {
+    if bytes < (1 << 30) { format!("{:.1} MB", bytes as f64 / (1 << 20) as f64) }
+    else { format!("{:.1} GB", bytes as f64 / (1_u64 << 30) as f64) }
+}
+
+fn row(label: &'static str, detail: impl Into<SharedString>, control: impl IntoElement, p: Palette) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -579,7 +652,7 @@ fn row(label: &'static str, detail: &'static str, control: impl IntoElement, p: 
                 .flex_1()
                 .min_w(px(150.0))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
-                .child(div().mt_1().text_xs().text_color(rgb(p.muted)).child(detail)),
+                .child(div().mt_1().text_xs().text_color(rgb(p.muted)).child(detail.into())),
         )
         .child(control)
 }
