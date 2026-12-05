@@ -26,7 +26,8 @@ jobs:
 
   reference-hashes:
     name: Terrain reference hashes (macOS ARM)
-    runs-on: macos-26
+    # The stored reference hashes match macOS 27 on ARM.
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
