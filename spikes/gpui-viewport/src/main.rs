@@ -2069,7 +2069,7 @@ impl Editor {
                     let key = c.def.key.clone();
                     let switch = Switch::new(("bool", i))
                         .accessibility_label(label.clone())
-                        .color(rgb(p.accent))
+                        .color(rgb(p.switch_on))
                         .checked(on)
                         .on_change(cx.listener(move |this, checked: &bool, _, cx| {
                             this.set_param(&key, ParamValue::Bool(*checked), JobKind::Full, cx)

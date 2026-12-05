@@ -133,7 +133,7 @@ impl Editor {
                     .child(
                         Switch::new("auto-exposure")
                             .accessibility_label("Auto exposure")
-                            .color(rgb(p.accent))
+                            .color(rgb(p.switch_on))
                             .checked(self.preferences.read(cx).values.viewport.auto_exposure)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                                 let checked = *checked;

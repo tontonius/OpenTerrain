@@ -83,7 +83,7 @@ impl PreferencesView {
         p: Palette,
         cx: &Context<Self>,
     ) -> Switch {
-        Switch::new(id).accessibility_label(label).color(rgb(p.accent)).checked(checked).on_change(
+        Switch::new(id).accessibility_label(label).color(rgb(p.switch_on)).checked(checked).on_change(
             cx.listener(move |this, checked: &bool, _, cx| {
                 this.change(|preferences| edit(preferences, *checked), cx);
             }),
@@ -141,14 +141,14 @@ impl PreferencesView {
     fn viewport(&self, values: Preferences, p: Palette, cx: &Context<Self>) -> Div {
         let statistics = Switch::new("viewport-statistics")
             .accessibility_label("Viewport statistics")
-            .color(rgb(p.accent))
+            .color(rgb(p.switch_on))
             .checked(values.viewport.statistics)
             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                 this.change(|preferences| preferences.viewport.statistics = *checked, cx);
             }));
         let shadows = Switch::new("startup-shadows")
             .accessibility_label("Shadows on startup")
-            .color(rgb(p.accent))
+            .color(rgb(p.switch_on))
             .checked(values.viewport.startup_shadows)
             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                 this.change(|preferences| preferences.viewport.startup_shadows = *checked, cx);

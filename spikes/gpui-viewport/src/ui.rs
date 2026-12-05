@@ -20,6 +20,7 @@ pub struct Palette {
     pub text: u32,
     pub muted: u32,
     pub accent: u32,
+    pub switch_on: u32,
     pub error: u32,
     pub scrub_track: u32,
     pub scrub_track_pressed: u32,
@@ -46,6 +47,7 @@ const DARK: Palette = Palette {
     text: 0xe9e9e9,
     muted: 0xb1b1b1,
     accent: 0xd0d0d0,
+    switch_on: 0x287bdc,
     error: 0xff9992,
     scrub_track: 0x494949,
     scrub_track_pressed: 0x3f3f3f,
@@ -71,6 +73,7 @@ const LIGHT: Palette = Palette {
     text: 0x171717,
     muted: 0x626262,
     accent: 0x262626,
+    switch_on: 0x262626,
     error: 0x9f332e,
     scrub_track: 0xe5e5e5,
     scrub_track_pressed: 0xcdcdcd,
@@ -147,6 +150,10 @@ pub fn apply_appearance(appearance: ThemePreference, window: &Window, cx: &mut A
         colors.secondary_foreground = rgb(p.muted).into();
         colors.secondary_hover = rgb(p.hover).into();
         colors.secondary_active = rgb(p.selected).into();
+        if mode.is_dark() {
+            colors.switch = rgb(0x484848).into();
+            colors.switch_thumb = rgb(0xffffff).into();
+        }
         colors.button_secondary_foreground = rgb(p.selected_text).into();
         colors.button_secondary_active = rgb(p.selected).into();
     });
