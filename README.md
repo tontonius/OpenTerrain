@@ -1,129 +1,139 @@
 # OpenTerrain
 
-An open-source, node-based terrain generator, written in Rust and built to be
-fast on Apple Silicon.
+OpenTerrain is an open-source, node-based terrain generator for games, film, and
+visualisation, built in Rust. Build a landscape from shapes and noise, carve it
+with erosion and water, then use the resulting masks to drive colour and
+vegetation. Edit the graph in a native macOS app or run it headlessly from the
+command line.
 
-You build a landscape as a graph of nodes: shapes and noise for the base
-relief, erosion and water simulations that weather it, then masks, colours
-and vegetation on top. The result is heightmaps, masks and colour maps for
-games, film and visualisation. Everything is open: the project format, the
-engine, and a command-line tool that builds terrains without the editor.
+[Quick start](#quick-start) · [Sample projects](#sample-projects) · [Contribute](#contribute) · [Roadmap](ROADMAP.md)
 
-> **Status: early and moving fast.** The engine and CLI work today. The
-> editor is usable but still a prototype, and nothing is released yet. See
-> [ROADMAP.md](ROADMAP.md).
+![A rocky ridge cuts through the Asterfall Crown landscape, rendered in OpenTerrain](crates/viewport/shot-asterfall.png)
 
-## What it does
+**Early development.** The engine and CLI can be built from source today. The
+GPUI editor is a prototype focused on Apple Silicon. See the [roadmap](ROADMAP.md)
+for current priorities and known limitations.
 
-- **About 100 nodes**, in these groups:
-  - **Terrain and shapes:** mountains, ridges, canyons, craters, dunes,
-    islands and plateaus, plus primitives and imported heightmaps.
-  - **Noise:** Perlin, simplex, value, fBm, ridged, billow, domain warp and
-    Voronoi.
-  - **Adjust and combine:** levels, curves, terraces, rock strata, warp,
-    blur and sharpen; Combine and Insert merge terrains.
-  - **Simulate:**
-    - erosion (thermal, hydraulic, fluvial, multiscale, and transport
-      erosion after McDonald & Cordonnier 2026);
-    - water (lakes, rivers, sea and coasts);
-    - snow, and sediments (sand, scree and snow settling on slopes).
-  - **Surface detail:** rock fields, shattered rock floors, and scattered
-    stamps.
-  - **Data masks:** slope, aspect, curvature, flow, wetness, soil, climate,
-    sun exposure and occlusion.
-  - **Colour:** gradients, layered materials, and ground colours sampled
-    from Copernicus Sentinel-2 satellite imagery. For sediment-like streaks,
-    connect a heightfield and a colour map (such as SatMap) to **Colour Erosion**.
-    Carry distance controls how far pigment travels and Strength controls the
-    tint. An optional application mask, such as an erosion node's Deposition
-    output, limits where the tint appears.
-  - **Vegetation:** biome classification, ecosystem simulation and plant
-    placement.
-  - **Output:** normal maps, splat maps and packed masks.
-- **GPU evaluation.** Noise, erosion, sediments and the heavier filters run as
-  compute shaders on the GPU, through wgpu on Metal. Each one has a CPU
-  reference implementation, and tests check that the two agree.
-- **Resolution-independent results.** Parameters are in metres and degrees,
-  so a quick 512² preview looks like the 4096² build.
-- **Large builds.** A graph evaluates in tiles, up to 65,537² samples. Results
-  are cached by content, so changing one node only re-evaluates what depends
-  on it.
-- **A real-time 3D viewport:** clipmap level of detail, shadows, sky, and
-  water shaded by depth. It runs at 120 fps on a 4096² terrain.
-- **An open project format.** `.lterrain` is compact binary, and `.jlterrain`
-  is the same project as readable JSON, for diffs and review.
+## What you can build
 
-## The CLI
+- **Shape the landscape.** Combine mountains, ridges, canyons, islands, imported
+  heightmaps, and procedural noise. Refine them with curves, warps, terraces,
+  and rock strata.
+- **Simulate natural processes.** Use hydraulic, thermal, fluvial, multiscale, and
+  sediment transport erosion. Add rivers, lakes, coastlines, and snow.
+- **Turn terrain into usable assets.** Use slope, flow, wetness, and other masks
+  to drive colour and vegetation. Export heightmaps, colour maps, masks, normal
+  maps, and placement points. The editor includes heightmap presets for Unreal
+  Landscape and Unity Terrain.
+- **Iterate in 3D.** Inspect the terrain, water, and colour in a real-time
+  viewport. The engine caches intermediate results, supports tiled builds, and
+  accelerates supported nodes with wgpu.
 
-`openterrain` creates, edits, checks and renders projects with no window.
-That makes it scriptable, and easy for AI agents to drive (see
-[the agent skill](.claude/skills/openterrain/SKILL.md)).
+## Quick start
 
-```bash
-# Build a terrain from scratch
-cargo run --release -p openterrain-cli -- new output/demo.jlterrain --size 8192 --height 2000
-cargo run --release -p openterrain-cli -- add output/demo.jlterrain terrain.mountain
-cargo run --release -p openterrain-cli -- add output/demo.jlterrain simulate.multiscale --from n_0001
-cargo run --release -p openterrain-cli -- shot output/demo.jlterrain output/demo.png --node n_0002 --res 2048
+Clone the repository and run the commands below from its root.
 
-# Explore the nodes, and render an existing project
-cargo run --release -p openterrain-cli -- nodes --search erosion
-cargo run --release -p openterrain-cli -- shot tests/format/v1/river_coast.lterrain output/river.png --node n_0006 --res 4096
+```sh
+git clone https://github.com/tontonius/OpenTerrain.git
+cd OpenTerrain
 ```
 
-Run `openterrain help` for every command:
-- `new`, `add`, `connect`, `set` and `export` edit a project;
-- `validate` and `stats` check one;
-- `render` writes an image of any output;
-- `shot` renders a 3D view.
+### Render a heightmap from the CLI
 
-## The editor
+The Rust workspace declares Rust **1.94 or newer**. This command builds the CLI
+and writes a 16-bit PNG heightmap from the fluvial erosion node in the bundled
+Alpine Valleys project. `--cpu` runs the graph without a GPU.
 
-The editor is a native macOS app built with GPUI, the UI framework of the Zed
-editor.
-The 3D viewport sits on top, the node graph below, and the selected node's
-settings beside them. It evaluates in the background, so dragging a slider
-never blocks the UI. It lives in [`spikes/gpui-viewport`](spikes/gpui-viewport),
-pins Rust 1.100.1, and is built and launched with:
-
-```bash
-spikes/gpui-viewport/bundle.sh && open spikes/gpui-viewport/target/OpenTerrainM0.app
+```sh
+mkdir -p output
+cargo run --release --locked -p openterrain-cli -- render \
+  assets/samples/alpine_valleys.jlterrain output/alpine-height.png \
+  --node n_0004 --port height --res 513 --png16 --cpu
 ```
 
-## Building
+The CLI can also create and edit graphs, inspect node types, validate projects,
+and render 3D views with `shot`. The 3D renderer needs a compatible wgpu adapter,
+even when graph evaluation runs on the CPU. Run `help` to browse the commands.
 
-- **Engine and CLI:** stable Rust 1.94 or newer, and `cargo build --release`.
-  GPU evaluation and `shot` need a wgpu-capable GPU. Without one, nodes
-  evaluate on the CPU (`--cpu` forces it).
-- **Editor:** macOS (Apple Silicon is the target).
-- **Tests:** `cargo test --release`.
+```sh
+cargo run --release --locked -p openterrain-cli -- help
+```
 
-## Layout
+Projects use either `.jlterrain` (readable JSON for diffs and review) or
+`.lterrain` (compact binary). Both the CLI and editor can open either format.
+For scripted workflows, see the [CLI recipes](.claude/skills/openterrain/SKILL.md).
 
-| Path | What it is |
-|---|---|
-| `crates/terrain-field` | Grids, point sets, noise, seeds |
-| `crates/terrain-sim` | Simulations: erosion, sediments, hydrology, ecosystems |
-| `crates/terrain-core` | Node graph, evaluator, cache, tiling, project files, export |
-| `crates/terrain-nodes` | The node library |
-| `crates/terrain-wgpu` | Runs the engine's GPU kernels through wgpu |
-| `crates/viewport` | The real-time 3D terrain renderer |
-| `crates/openterrain-cli` | The `openterrain` command-line tool |
-| `shaders/` | GPU compute kernels (GLSL and WGSL) |
-| `spikes/gpui-viewport` | The editor app |
-| `assets/` | Example projects, test scenes and the satellite colour library |
+### Launch the macOS editor
 
-## Origins
+On macOS, install the Xcode command-line tools and use `rustup` to pick up the
+editor's pinned Rust **1.100.1** toolchain. Build and open the app from the
+repository root.
 
-The engine (graph evaluation, caching, tiling, project files, export and the
-first node library) is forked from
-[LibreTerrain](https://gitlab.com/libreterrain/libreterrain). See
-[UPSTREAM.md](UPSTREAM.md) for what was taken and what has changed since.
-OpenTerrain adds the GPU backend, the viewport, the editor, the CLI, and the
-newer erosion, water and surface nodes.
+```sh
+./spikes/gpui-viewport/bundle.sh && open spikes/gpui-viewport/target/OpenTerrainM0.app
+```
 
-## License
+Open a project from **Samples**, select a node to preview its output, and change
+its settings in the **Inspector**. Use **Export** to choose outputs, formats,
+and build resolution.
 
-MIT OR Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and
-[LICENSE-APACHE](LICENSE-APACHE). Work this project includes or derives
-from is credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Sample projects
+
+| Project | What to explore |
+| --- | --- |
+| [Alpine Valleys](assets/samples/alpine_valleys.jlterrain) | Compare fluvial and hydraulic erosion on the same mountain. |
+| [Island Coast](assets/samples/island_coast.jlterrain) | Follow an island shape through shoreline erosion and water depth. |
+| [Scottish Highlands](assets/examples/scottish_highlands.jlterrain) | Explore a larger graph with lochs, snow, vegetation, and colour. |
+
+## Contribute
+
+OpenTerrain is looking for collaborators. Whether you build landscapes, work on
+simulation or rendering, or enjoy making tools easier to use, there are ways to
+help.
+
+- **Share a terrain.** Post a screenshot and a `.jlterrain` project. A small scene
+  that shows what works or where a result breaks down is a great starting point.
+- **Test a workflow.** Try a sample, an editor interaction, or an import into
+  Unreal or Unity. In a bug report, include the commit, your OS and GPU, the
+  steps to reproduce it, and a small project or screenshot if possible.
+- **Improve the project.** Sample graphs, tutorials, editor fixes, export checks,
+  GPU/CPU parity tests, and erosion experiments are all welcome. If you have a
+  larger change in mind or want to collaborate on an area over time, open an
+  issue describing what you'd like to work on.
+
+[Browse issues](https://github.com/tontonius/OpenTerrain/issues) · [Open an issue](https://github.com/tontonius/OpenTerrain/issues/new)
+
+### Develop locally
+
+Build and test the Rust workspace from the repository root.
+
+```sh
+cargo build --release --locked
+cargo test --release --locked
+```
+
+For pull requests, describe the change and how you checked it. Include a
+before-and-after image for terrain or editor changes when it helps reviewers see
+what changed. If you touch node behaviour or project files, read the compatibility
+notes for [node schemas and outputs](tests/golden/README.md) and the
+[project format](tests/format/README.md).
+
+| Area | Where to start |
+| --- | --- |
+| Graph evaluation, caching, project files, and export | [`terrain-core`](crates/terrain-core) |
+| Grids, seeds, and noise | [`terrain-field`](crates/terrain-field) |
+| Erosion, hydrology, climate, and ecosystems | [`terrain-sim`](crates/terrain-sim) and [`terrain-nodes`](crates/terrain-nodes) |
+| GPU evaluation and shaders | [`terrain-wgpu`](crates/terrain-wgpu) and [`shaders`](shaders) |
+| 3D rendering and macOS editor | [`viewport`](crates/viewport) and [`gpui-viewport`](spikes/gpui-viewport) |
+| Headless tooling | [`openterrain-cli`](crates/openterrain-cli) |
+
+## Origins and license
+
+OpenTerrain's engine starts from the [LibreTerrain](https://gitlab.com/libreterrain/libreterrain)
+engine by EllisonDigital. OpenTerrain adds the wgpu backend, 3D viewport, GPUI
+editor, CLI, and additional terrain nodes. See the [upstream notes](UPSTREAM.md)
+for the fork point and the [third-party notices](THIRD_PARTY_NOTICES.md) for
+attribution.
+
+OpenTerrain is dual-licensed under [MIT](LICENSE-MIT) or
+[Apache 2.0](LICENSE-APACHE), at your option.
