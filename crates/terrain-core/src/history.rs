@@ -239,6 +239,7 @@ mod tests {
             },
             graph: Graph::new(),
             exports: Vec::new(),
+            terrain: None,
             water_appearance: WaterAppearance::default(),
             custom_nodes: BTreeMap::new(),
         }
