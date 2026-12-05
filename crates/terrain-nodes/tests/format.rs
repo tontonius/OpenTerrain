@@ -11,25 +11,15 @@ use terrain_core::{EvalOptions, GridSpec, Project, Tab, evaluate_node};
 
 use support::registry;
 
-fn fixtures() -> Vec<PathBuf> {
+fn fixtures() -> impl Iterator<Item = PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/format/v1");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| {
-            matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("lterrain" | "jlterrain")
-            )
+    // These are the three projects saved by LibreTerrain 2026.1.
+    ["alpine_range", "asterfall_crown", "river_coast"]
+        .into_iter()
+        .flat_map(move |name| {
+            let path = dir.join(name);
+            [path.with_extension("jlterrain"), path.with_extension("lterrain")]
         })
-        .collect();
-    files.sort();
-    assert!(
-        files.len() >= 6,
-        "format 1 fixtures missing from {}",
-        dir.display()
-    );
-    files
 }
 
 /// The project as JSON, without `app_version` (which changes every release).
@@ -69,7 +59,6 @@ fn format_1_projects_open_without_warnings() {
 fn binary_and_json_fixtures_hold_the_same_project() {
     let reg = registry();
     for json in fixtures()
-        .into_iter()
         .filter(|p| p.extension().unwrap() == "jlterrain")
     {
         let binary = json.with_extension("lterrain");
@@ -88,7 +77,6 @@ fn binary_and_json_fixtures_hold_the_same_project() {
 fn saving_reproduces_format_1() {
     let reg = registry();
     for path in fixtures()
-        .into_iter()
         .filter(|p| p.extension().unwrap() == "jlterrain")
     {
         let original = std::fs::read_to_string(&path).unwrap();
@@ -115,7 +103,6 @@ fn saving_reproduces_format_1() {
 fn comment_frames_survive_save_and_reload() {
     let reg = registry();
     let path = fixtures()
-        .into_iter()
         .find(|p| p.extension().unwrap() == "jlterrain")
         .unwrap();
     let (mut p, _) = Project::load(&path, &reg).unwrap();

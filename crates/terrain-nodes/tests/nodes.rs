@@ -61,6 +61,9 @@ fn tolerance(type_id: &str) -> (f64, f64) {
         "data.curvature" | "adjust.sharpen" | "data.occlusion" => (0.01, 0.08),
         // Slope and position index, then a world-wide autolevel.
         "colour.texture" => (0.01, 0.08),
+        // Downhill pigment follows different cell-scale paths as the routing
+        // grid changes (mean 0.00322, p99 0.02321 at 513² vs 2049²).
+        "colour.downhill" => (0.004, 0.03),
         // Rocks gather below a slope threshold, spread by a blur.
         "vegetation.debris" => (0.01, 0.08),
         // Anti-aliased: each sample is the mean of the lines across its own

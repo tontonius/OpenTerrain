@@ -765,6 +765,45 @@
     },
     "type_version": 1
   },
+  "colour.downhill": {
+    "inputs": {
+      "color": {
+        "optional": false,
+        "type": "color_map"
+      },
+      "mask": {
+        "optional": true,
+        "type": "mask"
+      },
+      "terrain": {
+        "optional": false,
+        "type": "heightfield"
+      }
+    },
+    "outputs": {
+      "out": {
+        "optional": false,
+        "type": "color_map"
+      }
+    },
+    "params": {
+      "distance_m": {
+        "default": 600.0,
+        "drivable": false,
+        "kind": "float",
+        "max": 100000.0,
+        "min": 1.0
+      },
+      "strength": {
+        "default": 0.8,
+        "drivable": false,
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    "type_version": 1
+  },
   "colour.image": {
     "inputs": {},
     "outputs": {
